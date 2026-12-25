@@ -102,7 +102,7 @@ export function invalidateRateLimits(client: HermesClient, profile?: string) {
   }
 }
 
-export function useRateLimits(params: RateLimitParams = {}) {
+export function useRateLimits(params: RateLimitParams = {}, enabled = true) {
   const client = useHermesClient(), auth = useAuthState();
   const owner = useSyncExternalStore(onAccountChange, currentAccount);
   const profile = params.profile || chatProfile();
@@ -116,12 +116,12 @@ export function useRateLimits(params: RateLimitParams = {}) {
   }
   const { data, pending, checkedAt, error, canRetry } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const offline = auth.state !== 'connected';
-  useEffect(() => { if (!offline) void store.load(); }, [offline, store]);
+  useEffect(() => { if (enabled && !offline) void store.load(); }, [enabled, offline, store]);
   useEffect(() => {
-    if (offline || !canRetry || hasUsageData(data, params.provider)) return;
+    if (!enabled || offline || !canRetry || hasUsageData(data, params.provider)) return;
     const timer = setTimeout(() => void store.load('retry'), 3000);
     return () => clearTimeout(timer);
-  }, [offline, canRetry, data, params.provider, store]);
+  }, [enabled, offline, canRetry, data, params.provider, store]);
   const [, tick] = useState(0);
   useEffect(() => {
     if (!data) return;

@@ -19,6 +19,8 @@ export interface WorldScene {
   draft?: { id: string; look: MateAppearance };
   /** Only the Team and Welcome heaps apply contact pressure. */
   heap?: boolean;
+  /** Chat shrinks the unselected outlines in place; they no longer press against one another. */
+  shrinkingCast?: boolean;
   /** Motion outside the Mate springs, e.g. a gesture or the moving sky. */
   activity?(world: AgentWorld): 'active' | 'idle' | undefined;
   /** Explicit handoff: hide the surface, unlike sleeping with a retained picture. */
@@ -180,7 +182,9 @@ export class AgentWorld implements MateWorld {
     if (S?.covers) return;
     const r = S?.region;
     const region = typeof r === 'function' ? r.call(S) : r;
-    this.contacts(region ?? null);
+    if (S?.shrinkingCast) {
+      for (const m of this.mates) m.contacts.length = 0;
+    } else this.contacts(region ?? null);
     for (const m of this.mates) {
       if (!m.away || m.R.x >= 3 || m.e.x > 0.01) {
         m.update(dt, this.t, this, still, S?.draft?.id === m.id ? S.draft.look : undefined);

@@ -27,6 +27,7 @@ export interface Pointer extends Point { t: number; }
 
 /** The small part of the world a Mate reads while updating. */
 export interface MateWorld {
+  scene?: { shrinkingCast?: boolean } | null;
   W: number; H: number; t: number;
   press: { x: number }; dark: { t: number };
   ptr: Pointer; face: FaceAnchor; reducedMotion: boolean;

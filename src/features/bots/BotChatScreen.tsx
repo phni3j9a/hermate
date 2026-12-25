@@ -12,7 +12,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useReducedMotion as useInitialMotion, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useReducedMotion as useInitialMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, EmptyState, hapticLight, PressableRow, PrimaryButton, Spinner, Tap, useDockFoot, useKeyboardHeight, useReducedMotion } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -27,7 +27,7 @@ import type { ReasoningLevel } from '../../storage/prefs-store';
 import { useDraft, useReading } from '../../storage/use-drafts';
 import { agentColor, agentSurface, fontStyle, mix, useTheme } from '../../theme';
 import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
-import { ChatScene } from '../agent-world';
+import { ChatScene } from '../agent-world/chat-scene';
 import { agentLook } from './team-model';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
@@ -41,8 +41,8 @@ import { ApprovalPromptCard, ClarifyPromptCard, type ApprovalCardVisual } from '
 import { CardCollapseGhost, ChatCardMotion, type CardMotionItem } from '../chat/thread/ChatCardMotion';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
-import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
-import { liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
+import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController, type ChatLivePanelAutoInput } from '../live/ChatLivePanel';
+import { isLiveToolName, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
@@ -125,19 +125,32 @@ type SwitchOptions = { archived?: boolean; initialPrompt?: string; literal?: boo
 
 /** Route component: owns the current conversation, its remount key, archived state, param sync and the profile's
  *  side-chat list (for read marks and the header badge). The conversation itself is remounted per switch. */
-export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotChat'>) {
+export function BotChatScreen(props: BotsStackScreenProps<'BotChat'>) {
+  return <ChatShell key={props.route.params.profile} {...props} />;
+}
+
+function ChatShell({ navigation, route }: BotsStackScreenProps<'BotChat'>) {
   const { profile } = route.params;
+  const [scene] = useState(() => new ChatScene());
+  const [stage, setStage] = useState(0);
+  const showingHistory = stage >= 3;
+  const advance = useCallback((next: number) => setStage(prev => Math.max(prev, next)), []);
+  const top = useSafeAreaInsets().top;
   const { theme } = useTheme();
   const client = useHermesClient();
   const bot = useBot(profile);
   const canonical = useMemo(() => (bot.row ? canonicalIds(bot.row) : []), [bot.row]);
-  const sessions = useSessions({ archived: false, profile });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [initial] = useState<AgentConversation>(() => conversationFromParams(route.params));
+  const sessions = useSessions({ archived: false, profile, enabled: stage >= (initial.kind === 'session' ? 2 : 4) });
   const { refresh: refreshSessions } = sessions;
   // Keep pinned archive rows for read-only route resolution, never for active search results.
   const knownSides = useMemo(() => sideChatRows(sessions.rows, canonical), [sessions.rows, canonical]);
   const sideRows = useMemo(() => knownSides.filter((r) => !r.archived), [knownSides]);
   const local = useBotsLocal();
-  const [initial] = useState<AgentConversation>(() => conversationFromParams(route.params));
+  // Claim once in the shell: popping before the first picture must not send old words on a later open.
+  const quick = useRef<QuickSend | undefined>(undefined);
+  useLayoutEffect(() => { quick.current ??= takeQuickSend(initial); }, [initial]);
   const [conversation, setConversation] = useState<AgentConversation>(initial);
   const conversationRef = useRef(conversation);
   conversationRef.current = conversation;
@@ -150,7 +163,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const [literalPrompt, setLiteralPrompt] = useState(false);
   const [pendingSearch, setPendingSearch] = useState<string | undefined>(() => route.params.searchQuery?.trim() || undefined);
   const [searchRequest, setSearchRequest] = useState<{ id: number; query?: string }>({ id: 0 });
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [draftModel, setDraftModel] = useState<ConversationDraftModel | undefined>(undefined);
   const [archivedTitles, setArchivedTitles] = useState<readonly string[]>([]);
   const [queueCount, setQueueCount] = useState(0);
@@ -229,7 +241,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (next.kind === 'session' && !sideRowsRef.current.some((r) => r.id === next.storedSessionId)) void refreshSessions();
   }, [navigation, refreshSessions, remount]);
 
-  const openSidebar = useCallback(() => setSidebarOpen(true), []);
+  const openSidebar = useCallback(() => { advance(4); setSidebarOpen(true); }, [advance]);
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   /** The sidebar's in-conversation search row closes the drawer and hands off to the inner search bar. */
   const openSearch = useCallback((query?: string) =>
@@ -295,7 +307,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     lastRouteKey.current = routeKey;
     const next = conversationFromParams(route.params);
     const token = ++checkSeq.current;
-    if (sameConversation(next, conversationRef.current)) {
+    if (!checking && sameConversation(next, conversationRef.current)) {
       setChecking(false);
       if (search) setSearchRequest((r) => ({ id: r.id + 1, query: search }));
       return;
@@ -325,7 +337,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (token !== checkSeq.current) return;
       apply(isArchived === true);
     });
-  }, [routeKey, route.params, client, profile, refreshSessions, remount]);
+  }, [routeKey, route.params, client, profile, checking, refreshSessions, remount]);
 
   // Consume searchQuery from the route so a later conversation switch cannot inherit it.
   useEffect(() => {
@@ -342,20 +354,19 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const currentRow = conversation.kind === 'session' ? knownSides.find((r) => r.id === conversation.storedSessionId) : undefined;
   const currentSideId = currentRow?.id, currentSideCount = currentRow?.messageCount;
   useFocusEffect(useCallback(() => {
-    if (!currentSideId || currentSideCount == null || archived) return;
+    if (!showingHistory || checking || !currentSideId || currentSideCount == null || archived) return;
     const mark = () => {
       void updateBotsLocal((s) => markSessionSeen(s, profile, currentSideId, currentSideCount, Date.now())).catch(() => {});
     };
     mark();
     return mark;
-  }, [profile, currentSideId, currentSideCount, archived]));
+  }, [profile, currentSideId, currentSideCount, archived, checking, showingHistory]));
 
   const sideBadge = useMemo(() => otherSideChatActivity(local, profile, sideRows,
     conversation.kind === 'session' ? conversation.storedSessionId : undefined)
     || (conversation.kind !== 'main' && (!!bot.row && unreadCount({ seen: local.seen }, bot.row) > 0
       || sessions.rows.some((r) => canonical.includes(r.id) && r.running))),
   [local, profile, sideRows, conversation, bot.row, sessions.rows, canonical]);
-  const shellLook = useMemo(() => agentLook(bot.row ?? { name: profile, path: '' }, bot.meta), [bot.row, bot.meta, profile]);
   const sideTitle = currentRow ? (currentRow.title.trim() || currentRow.preview.trim() || undefined) : undefined;
 
   const openMain = useCallback((searchQuery?: string) =>
@@ -379,26 +390,33 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     },
   }), [sessions, onSessionGone]);
 
-  const [pendingScene] = useState(() => new ChatScene());
-  if (checking) {
-    return (
-      <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <ChatBackdrop profile={profile} scene={pendingScene} ground={agentSurface(shellLook.color, theme)} />
-        <Spinner size={24} />
-      </View>
-    );
-  }
-
   return (
     <>
-      <BotConversation key={mountKey} navigation={navigation} conversation={conversation} archived={archived}
-        initialPrompt={initialPrompt} initialPromptLiteral={literalPrompt} knownTitles={knownTitles}
+      <ChatBackdrop profile={profile} scene={scene}
+        running={activeRunning} stage={stage} onStage={advance} />
+      {checking || !stage ? (
+        <View style={{ flex: 1 }}>
+          <Tap accessibilityRole="button" accessibilityLabel="チームに戻る"
+            onPress={() => { if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack(); }}
+            style={{ position: 'absolute', left: 8, top: top + 4, ...HEADER_SIDE }}>
+            <AppIcon name="arrow-left" size={26} strokeWidth={2} color={theme.fg} />
+          </Tap>
+          <Text numberOfLines={1} style={{ position: 'absolute', top: chatHeaderLayout(top).nameTop + 2,
+            left: 22, right: 22, textAlign: 'center', fontSize: 18, ...fontStyle('800'), lineHeight: 30, color: theme.fg }}>
+            {bot.name}
+          </Text>
+          {stage >= 3 && <View accessible accessibilityLabel="読み込んでいます"
+            style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }} pointerEvents="none"><Spinner size={24} /></View>}
+        </View>
+      ) : <BotConversation key={mountKey} scene={scene} stage={stage} navigation={navigation} conversation={conversation} archived={archived}
+        initialPrompt={initialPrompt ?? (mountKey === 0 ? quick.current?.text : undefined)}
+        initialPromptLiteral={initialPrompt !== undefined ? literalPrompt : quick.current?.literal} knownTitles={knownTitles}
         initialSearchQuery={pendingSearch} searchRequest={searchRequest} draftModel={draftModel}
         sidebarOpen={sidebarOpen}
         sideTitle={sideTitle} sideBadge={sideBadge} onOpenSidebar={openSidebar} onPromoted={onPromoted}
         onRestored={onRestored} onDraftModel={setDraftModel} switchTo={switchTo}
-        onPendingCount={setQueueCount} onRunningChange={setActiveRunning} />
-      <AgentSidebar
+        onPendingCount={setQueueCount} onRunningChange={setActiveRunning} />}
+      {(stage >= 4 || sidebarOpen) && !checking && <AgentSidebar
         visible={sidebarOpen}
         onClose={closeSidebar}
         profile={profile}
@@ -418,15 +436,16 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         onArchivedTitles={onArchivedTitles}
         queueCount={queueCount}
         activeRunning={activeRunning}
-      />
+      />}
     </>
   );
 }
 
 /** Also expand during the archived-session lookup, without mounting the writable conversation early. */
-const ChatBackdrop = memo(function ChatBackdrop({ profile, scene, ground, running = false }: {
-  profile: string; scene: ChatScene; ground: string; running?: boolean;
+const ChatBackdrop = memo(function ChatBackdrop({ profile, scene, running, stage, onStage }: {
+  profile: string; scene: ChatScene; running: boolean; stage: number; onStage: (stage: number) => void;
 }) {
+  const { theme } = useTheme();
   const bot = useBot(profile);
   const look = useMemo(() => agentLook(bot.row ?? { name: profile, path: '' }, bot.meta), [bot.row, profile]);
   const avatars = useMemo(() => [{ id: profile, row: bot.row, meta: bot.meta }], [profile, bot.row]);
@@ -467,10 +486,17 @@ const ChatBackdrop = memo(function ChatBackdrop({ profile, scene, ground, runnin
     };
   }, [worldActive, scene, world, worldScene, invalidate, profile, bot.name, bot.tag, look.face, look.color, look.darkColor, outlineKey, faceY]);
 
-  return <WorldSceneLayer active={worldActive} scene={scene} ground={ground} avatars={avatars} />;
+  const captureFrame = useCallback(() => {
+    return scene.captureStage(world, stage, onStage);
+  }, [world, scene, stage, onStage]);
+
+  return <WorldSceneLayer active={worldActive} scene={scene} ground={theme.bg} chatGround={{ id: profile, color: agentSurface(look.color, theme) }}
+    captureFrame={captureFrame} avatars={avatars} />;
 });
 
 interface BotConversationProps {
+  scene: ChatScene;
+  stage: number;
   navigation: BotsStackScreenProps<'BotChat'>['navigation'];
   conversation: AgentConversation;
   archived: boolean;
@@ -492,7 +518,7 @@ interface BotConversationProps {
   onRunningChange?: (running: boolean) => void;
 }
 
-function BotConversation({ navigation, conversation, archived, sidebarOpen, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo, onPendingCount, onRunningChange }: BotConversationProps) {
+function BotConversation({ scene, stage, navigation, conversation, archived, sidebarOpen, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo, onPendingCount, onRunningChange }: BotConversationProps) {
   const { profile } = conversation;
   // The mount-time conversation decides the open path; promotion (draft → session) keeps this instance alive.
   const initial = useRef(conversation).current;
@@ -518,8 +544,21 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const accent = agentColor(look.color, theme.dark);
   const worldActive = useAgentWorldFocus();
   const { world, invalidate } = useAgentWorld();
-  const chatScene = useRef<ChatScene | null>(null);
-  if (!chatScene.current) chatScene.current = new ChatScene();
+  const showComposer = stage >= 2;
+  const showHistory = stage >= 3;
+  const auxiliary = stage >= 4;
+  const chatScene = useRef<ChatScene | null>(scene);
+  useLayoutEffect(() => {
+    chatScene.current = scene;
+    return () => {
+      chatScene.current = null;
+      scene.cardsMoving = false;
+      scene.cue = {};
+      scene.setExpansion(1);
+      if (scene.target === profile) world.matesById.get(profile)?.mouth.set(0);
+      invalidate();
+    };
+  }, [scene, profile, world, invalidate]);
   const { show: toast, node: toastNode } = useToast();
   // Under the test guard only the test Bot is opened for real; others are a read of their stored transcript.
   const canWrite = !TEST_PROFILE_ONLY || profile === TEST_PROFILE;
@@ -528,7 +567,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
 
   const [phase, setPhase] = useState<'loading' | 'error' | 'ready'>('loading');
   const [history, setHistory] = useState<{
-    rows: TranscriptMessage[]; cursor: string | null; sessionId: string | null;
+    rows: TranscriptMessage[]; cursor: string | null; sessionId: string | null; latest?: number;
   }>({ rows: [], cursor: null, sessionId: null });
   const { rows, cursor } = history;
   const [liveStoredId, setLiveStoredId] = useState<string | null>(null);
@@ -594,7 +633,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const searchSeen = useRef(searchRequest.id);
   const [provider, setProvider] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
-  const limits = useRateLimits({ profile, provider });
+  const limits = useRateLimits({ profile, provider }, auxiliary || contextOpen);
   const storedSid = useRef<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
@@ -611,6 +650,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   // history/resume replay when deciding whether a tool frame should auto-open the live panel.
   const sessionWatermark = useRef<{ sid: string; epoch: string | null; seq: number } | null>(null);
   const liveRef = useRef<ChatLivePanelController | null>(null);
+  const earlyTool = useRef<{ session: string; input: ChatLivePanelAutoInput & { now: number } } | null>(null);
   const canContinueRef = useRef(false);
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
@@ -719,14 +759,20 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const detach = useCallback((s: { sid: string; id: string }) => {
     void detachChat(client, s.sid, s.id, profile).catch(() => {});
   }, [client, profile]);
+  const pendingRead = useRef(false);
   const markRead = useCallback(() => {
     // Main keeps the canonical seen mark; side chats are marked per session by the shell.
     if (!isMain) return;
     const owner = currentAccount();
-    void client.refreshProfiles().catch(() => client.getSnapshot().profiles).then((all) => {
+    // A completed reply needs a count newer than any already in-flight lookup.
+    const joinPending = !pendingRead.current;
+    pendingRead.current = false;
+    void client.refreshProfiles(joinPending).catch(() => client.getSnapshot().profiles).then((all) => {
       if (owner !== currentAccount()) return;
       const row = all.find((r) => r.name === profile);
-      if (row) return updateBotsLocal((s) => markSeen(s, profile, row.canonical_session?.message_count ?? 0, Date.now()));
+      if (!row) return;
+      const count = row.canonical_session?.message_count ?? 0;
+      return updateBotsLocal((s) => s.seen[profile]?.count === count ? s : markSeen(s, profile, count, Date.now()));
     }).catch(() => {});
   }, [client, isMain, profile]);
   /** Hold this conversation's runtime session for the Inbox (main also feeds BotDetail's live session). */
@@ -761,16 +807,18 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     const first = page.find((r) => r.row_id != null)?.row_id;
     setHistory((old) => {
       if (!fresh && old.sessionId === owner && first != null && old.rows.some((r) => r.row_id != null && r.row_id >= first))
-        return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page],
+        return { ...old, latest: seq, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page],
           cursor: old.rows.some((r) => r.row_id != null && r.row_id < first) ? old.cursor : res.cursor };
-      return { ...res, sessionId: owner };
+      return { ...res, latest: seq, sessionId: owner };
     });
     setTail((t) => settleTail(t, page, settled, fresh));
-    // under the tab bar this chat stays mounted behind other tabs: what arrives there is not read until it shows
-    if (navigation.isFocused()) markRead();
-  }, [readPage, markRead, navigation]);
-  // back in view: what loaded meanwhile is read now (the first open reads from load, once the transcript is in)
-  useFocusEffect(useCallback(() => { if (phaseRef.current === 'ready') markRead(); }, [markRead]));
+  }, [readPage]);
+  // Read only a displayed latest page, never an interrupted shell, background load or older-page fetch.
+  useFocusEffect(useCallback(() => {
+    if (worldActive && showHistory && phase === 'ready' && history.latest) markRead();
+  }, [worldActive, showHistory, phase, history.latest, markRead]));
+  // Back may cancel the 150 ms transcript reload after a streamed reply was already displayed.
+  useFocusEffect(useCallback(() => () => { if (pendingRead.current) markRead(); }, [markRead]));
   // ModelPicker consumes the session-model handoff at mount; clear any leftover when this chat regains focus
   // (e.g. the picker was dismissed without taking it) so it cannot leak to another conversation.
   useFocusEffect(useCallback(() => { clearSessionModelSwitch(); }, []));
@@ -823,6 +871,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     if (!alive.current) return;
     const g = ++openSeq.current;
     sessionWatermark.current = null;
+    earlyTool.current = null;
     // A draft makes no server call until its first send; once promoted it opens like a side chat.
     if (initialKind === 'draft' && !promoted.current && !storedSid.current) {
       if (g === openSeq.current) setPhase('ready');
@@ -837,15 +886,20 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       if (writable) {
         let snap: CanonicalSnapshot;
         if (initialKind === 'main') {
+          const profiles = client.getSnapshot().profiles;
+          const cached = profiles.find(row => row.name === profile);
           snap = await openCanonicalChat({ listProfiles: () => client.refreshProfiles(),
-            write: <T,>(m: string, p: Record<string, unknown>) => client.writeRpc<T>(m, p) }, profile);
+            write: <T,>(m: string, p: Record<string, unknown>) => {
+              if (!alive.current || g !== openSeq.current) throw Error('Cancelled');
+              return client.writeRpc<T>(m, p);
+            } }, profile, cached && canonicalIds(cached).length ? profiles : undefined);
           // openCanonicalChat talks to the socket directly: count its subscription in the shared lease registry.
           retainChatLease(client, snap.subscription_id);
         } else {
           snap = (await resumeChat(client, targetStored ?? '', profile)) as unknown as CanonicalSnapshot;
         }
         const next = { sid: snap.session_id, id: snap.subscription_id };
-        if (!alive.current) return detach(next);
+        if (!alive.current || g !== openSeq.current) return detach(next);
         // A re-open (replay gap, reconnect) acquires a fresh lease; release the previous one (even if Hermes reused
         // the same subscription id on this socket, each acquisition holds its own count).
         if (sub.current) detach(sub.current);
@@ -956,9 +1010,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       heldSession.current = null;
       sub.current = undefined;
       sessionWatermark.current = null;
-      markRead();
     };
-  }, [open, detach, markRead, profile, isMain]);
+  }, [open, detach, profile, isMain]);
 
   // Back from a dropped connection: the subscription went with the socket, so resume and reload.
   const wasOnline = useRef(online);
@@ -986,7 +1039,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   // Leaving never clears an unanswered prompt (the Bots list / Inbox still carry it), as the old Chat did; only a
   // conversation with no pending cards clears its report.
   useEffect(() => () => {
-    if (!cardsRef.current.length) reportAttention(profile, false, '', false, attentionKey);
+    if (snapped.current && !cardsRef.current.length) reportAttention(profile, false, '', false, attentionKey);
   }, [profile, attentionKey]);
 
   // A same-session resubscribe must not drop the last delta.
@@ -1011,12 +1064,16 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     if ((type === 'tool.start' || type === 'tool.generating') && liveRef.current) {
       const snapWatermark = sessionWatermark.current?.sid === sid.current ? sessionWatermark.current : null;
       const watermark = liveWatermark(snapWatermark ? { epoch: snapWatermark.epoch, seq: snapWatermark.seq } : null, beforeMark);
-      liveRef.current.maybeAutoOpen({
+      const input = {
         currentSession: true, eventType: type, toolName: typeof p.name === 'string' ? p.name : null,
         admissionId: id ?? null, endedAdmission: !!id && (ended.current.has(id) || stuck.current.has(id)),
         replayed: e.replayed === true, seq: typeof e.seq === 'number' ? e.seq : null,
         replayEpoch: typeof e.replay_epoch === 'string' ? e.replay_epoch : null, watermark, now: Date.now(),
-      });
+      };
+      const panel = liveRef.current;
+      if (!panel.botAvailable && panel.engaged && !panel.covered && watermark && !input.replayed && isLiveToolName(input.toolName)) {
+        earlyTool.current = { session: sid.current, input };
+      } else panel.maybeAutoOpen(input);
     }
     if (id && typeof e.execution_generation === 'number') {
       gens.current.set(id, e.execution_generation);
@@ -1061,6 +1118,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         break;
       }
       case 'message.complete':
+        if (isMain && worldActive && showHistory && phaseRef.current === 'ready' && navigation.isFocused() && !e.replayed) {
+          pendingRead.current = true;
+        }
         setBusy(false);
         if (id) { ended.current.add(id); setTail((t) => completeTail(t, id, p)); }
         if (o && (!id || o.admission === id)) {
@@ -1087,7 +1147,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         void openRef.current();
         break;
     }
-  }), [client, profile, finish, load, setOwn, setBusy, publishPending, toast]);
+  }), [client, profile, finish, load, setOwn, setBusy, publishPending, toast, isMain, worldActive, showHistory, navigation]);
 
   /** `retry`: an unsent bubble sent again. `same` (uncertain): its submission id replayed with exactly what it was
    *  sent with into the session it went to (S-6: the server dedupes it to the admission it may already have; nothing
@@ -1303,7 +1363,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   }, [running, archived, worldActive, world, profile, invalidate]);
   const contextSession = writable && phase === 'ready' ? sid.current ?? null : null;
   const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
-    sessionId: contextSession, profile, connected: online, running, compacting, contextEpoch, liveUsage: usage, visible: contextOpen,
+    sessionId: contextSession, profile, connected: online && (auxiliary || contextOpen), running, compacting, contextEpoch, liveUsage: usage, visible: contextOpen,
   });
   // 思考の深さ shown beside the model in the context sheet: the Agent default for the main chat / drafts, this
   // conversation's value for a side chat. Read only while the sheet opens; a failed or offline read shows —.
@@ -1350,7 +1410,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       const done = compactNote(r);
       note(done.text, done.ok ? 'ok' : 'error');
       if (r.status !== 'noop') await openRef.current();
-      markRead();
       return done.ok;
     } catch (e) {
       if (alive.current) {
@@ -1363,7 +1422,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       compactingRef.current = false;
       if (alive.current) setCompacting(false);
     }
-  }, [client, profile, writable, markRead]);
+  }, [client, profile, writable]);
 
   const dismissCommand = useCallback((id: string) => setTail((t) => t.filter((x) => x.t !== 'command' || x.item.id !== id)), []);
   /** ModelPicker route params carrying this chat's profile and session (or draft) context, so its Fast / Approve
@@ -1439,9 +1498,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     initialPrompt !== undefined ? { text: initialPrompt, literal: !!initialPromptLiteral } : undefined,
   );
   useEffect(() => {
-    if (held.current !== undefined) return;
-    const pending = takeQuickSend(initial);
-    if (pending) held.current = pending;
+    held.current ??= takeQuickSend(initial);
   }, [initial]);
   useEffect(() => {
     const value = held.current;
@@ -1454,7 +1511,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     else setText((v) => v ? `${value.text}\n${v}` : value.text);
   }, [phase, canWrite, startedAsDraft, writable, online, send, runSlash]);
 
-  const content = useMemo(() => buildConversationItems(rows, new Date()), [rows]);
+  const content = useMemo(() => buildConversationItems(showHistory ? rows : [], new Date()), [showHistory, rows]);
   const base = content.items;
   const stepsByAnchor = content.stepsByAnchor;
   const chatBase = useMemo(() => base.filter((x): x is ChatItem => x.kind !== 'steps'), [base]);
@@ -1648,7 +1705,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   }, [base, tail, notes, cards, cardMotions]);
   const streamingLiveKey = data.find((x) => x.kind === 'bot' && x.live && x.text.trim())?.key;
   const list = useRef<FlatList<Row>>(null);
-  const reading = useReading(entry, list, data, phase === 'ready', search || !!edit);
+  const reading = useReading(entry, list, data, showHistory && phase === 'ready', search || !!edit);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? data.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.text.toLowerCase().includes(q) ? [i] : []) : [];
@@ -1657,9 +1714,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const retryScroll = useRef<ReturnType<typeof setTimeout>>(undefined), retries = useRef(0);
   useEffect(() => {
     retries.current = 0;
-    if (index !== undefined) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    if (showHistory && phase === 'ready' && index !== undefined) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
     return () => clearTimeout(retryScroll.current);
-  }, [index, highlight, search, room]);
+  }, [showHistory, phase, index, highlight, search, room]);
   const closeSearch = useCallback(() => {
     setSearch(false); setQuery(''); setHit(0); setPastOpen(false);
   }, []);
@@ -1881,6 +1938,18 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const suppressed = search || sidebarOpen || !!selection || contextOpen || modelChoiceOpen || draft.menu || pastOpen;
   const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
   liveRef.current = live;
+  // A fresh tool event can beat the deferred display.status. Recheck the original watermark and admission.
+  useEffect(() => {
+    const pending = earlyTool.current;
+    if (!pending) return;
+    if (!live.engaged || live.covered || !online || pending.session !== runtimeSessionId) {
+      earlyTool.current = null;
+    } else if (live.botAvailable) {
+      earlyTool.current = null;
+      const { input } = pending, id = input.admissionId;
+      if (Date.now() - input.now < 3000 && !(id && (ended.current.has(id) || stuck.current.has(id)))) live.maybeAutoOpen(input);
+    }
+  }, [live.engaged, live.covered, live.botAvailable, live.maybeAutoOpen, online, runtimeSessionId]);
   // The full-screen Bot Screen / preview covers the composer like a sheet: do not keep recording underneath it.
   useEffect(() => {
     if (live.covered || live.panel?.view === 'full') draft.endDictation();
@@ -1949,6 +2018,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     invalidate();
   }, [swipe, invalidate]);
   const closeConversation = useCallback(() => {
+    if (!navigation.isFocused()) return;
     // Mock closeChat: one boing(200) as the body collapses back to the Team.
     chatScene.current?.close(world);
     invalidate();
@@ -1985,17 +2055,25 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   });
   const eating = cardMotions.some((m) => m.kind === 'eat');
   const headerFade = useAnimatedStyle(() => ({ opacity: eating ? 0 : swipe.value }));
-  const contentFade = useAnimatedStyle(() => ({ opacity: swipe.value }));
+  const reveal = useSharedValue(0);
+  useEffect(() => {
+    if (showHistory && phase !== 'loading') reveal.value = reducedMotion ? 1 : withTiming(1, { duration: 160 });
+  }, [showHistory, phase, reducedMotion, reveal]);
+  const contentFade = useAnimatedStyle(() => ({ opacity: swipe.value * (phase === 'loading' ? 1 : reveal.value) }));
+  const composerFade = useAnimatedStyle(() => ({
+    opacity: reducedMotion ? 1 : withTiming(showComposer ? 1 : 0, { duration: 130 }),
+  }));
 
   return (
     <ArtifactHost><View style={{ flex: 1 }}
       onTouchStart={(e) => updatePointer(e.nativeEvent.pageX, e.nativeEvent.pageY)}
       onTouchMove={(e) => updatePointer(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
-      <ChatBackdrop profile={profile} scene={chatScene.current} ground={pageBg} running={running} />
-      <Animated.View style={[{ flex: 1, marginTop: headerBottom }, contentFade]}>
+      {showHistory && <Animated.View style={[{ flex: 1, marginTop: headerBottom }, contentFade]}>
         {phase === 'ready' && data.length ? (
           <FlatList
             ref={list} inverted showsVerticalScrollIndicator={false}
+            initialNumToRender={Math.max(6, Math.ceil((winH - headerBottom) / 88))}
+            maxToRenderPerBatch={5} updateCellsBatchingPeriod={24}
             {...reading.props}
             // Search scrolls to the centre of the visible area, excluding both the keyboard and action card.
             style={search ? { marginBottom: room } : undefined}
@@ -2029,8 +2107,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         ) : (
           <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
         )}
-      </Animated.View>
+      </Animated.View>}
 
+      {showComposer && <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', inset: 0 }, composerFade]}>
       {writable && draft.dictation ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: room + 4, alignItems: 'center' }}>
           <DictationStatus phase={draft.dictation} />
@@ -2141,7 +2220,10 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />
       ) : null}
 
+      </Animated.View>}
+
       <ChatLivePanel
+        viewerReady={auxiliary}
         live={live}
         profile={profile}
         botName={bot.name}
@@ -2207,6 +2289,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         </View>
       </GestureDetector>
 
+      {(auxiliary || contextOpen || draft.menu || pastOpen || selectedTool || selection || modelChoiceOpen) && <>
       <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()}
@@ -2275,6 +2358,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           </PressableRow>
         ))}
       </BottomSheet>
+
+      </>}
 
       {cardMotions.map((m) => (
         <ChatCardMotion key={m.id} item={m} onOpen={openMouth} onLand={landCard} onDone={finishCard} />

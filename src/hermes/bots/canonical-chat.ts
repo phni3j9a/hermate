@@ -15,10 +15,22 @@ export async function openCanonicalChat(deps: ChatDeps, profile: string, rows?: 
     return row && canonicalIds(row)[0];
   };
   const resume = (id: string) => deps.write<Snapshot>('session.resume', { session_id: id, profile, omit_messages: true });
-  const id = lookup(rows ?? await deps.listProfiles());
-  let snapshot: Snapshot;
-  if (id) snapshot = await resume(id);
-  else {
+  const cached = rows?.find(r => r.name === profile);
+  let id = cached ? canonicalIds(cached)[0] : lookup(await deps.listProfiles());
+  let snapshot: Snapshot | undefined;
+  if (id) {
+    try { snapshot = await resume(id); }
+    catch (error) {
+      if (!cached) throw error;
+      // The canonical tip may have been compacted, replaced or deleted on another device.
+      const fresh = await deps.listProfiles();
+      const next = lookup(fresh);
+      if (next === id || !fresh.some(r => r.name === profile)) throw error;
+      id = next;
+      if (id) snapshot = await resume(id);
+    }
+  }
+  if (!id) {
     try { snapshot = await deps.write<Snapshot>('session.create', { profile, title: 'Bot Chat', hidden: true, follow_profile_config: true }); }
     catch (e) {
       if (!/already in use/i.test(String(e))) throw e;

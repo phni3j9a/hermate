@@ -210,11 +210,24 @@ export class Mate {
   /** Advance one body: springs, soft contact deformation, centroid, expansion, face/gaze. */
   update(dt: number, t: number, world: MateWorld, reducedMotion = world.reducedMotion, look: MateAppearance = this): void {
     const still = reducedMotion;
+    const previousR = this.R.x;
     const R = this.R.step(dt, still);
     const e = this.e.step(dt, still);
     // Match the renderer's visibility threshold. A chat may have dozens of
     // collapsed bystanders; keep their size springs alive without rebuilding 96 points.
     if (R < 3 && e < 0.01 && this.R.t === 0 && this.e.t === 0) return;
+    // Chat bystanders keep their last silhouette. Scale it down instead of solving the ring again.
+    if (world.scene?.shrinkingCast && !this.offstage && this.R.t === 0 && previousR >= 3 && e <= 0.001 && !still) {
+      const scale = R / previousR;
+      this.ox *= scale; this.oy *= scale; this.vis *= scale; this.extent *= scale;
+      for (let i = 0; i < N; i++) {
+        this.r[i] *= scale;
+        this.rv[i] = 0;
+        this.px[i] = this.x + COS[i] * this.r[i];
+        this.py[i] = this.y + SIN[i] * this.r[i];
+      }
+      return;
+    }
     // Keep translation and size live. Include both the last deformed outline
     // and a fully stretched 1.5x custom shape; never cull an expanding face.
     const reach = Math.max(this.extent, R * 2.1) *

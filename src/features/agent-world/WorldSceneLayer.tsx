@@ -14,13 +14,15 @@ import type { AgentWorld, WorldScene } from './world';
 
 interface Drawing {
   ground?: string;
+  /** Wash the base paper with the selected agent's colour, including the return to Team. */
+  chatGround?: { id: string; color: string };
   under?: (canvas: SkCanvas) => void;
   over?: (canvas: SkCanvas) => void;
   clip?: Region;
   photos?: WorldPhotos;
   onFrame?: () => void;
   /** Capture immutable overlay inputs now, apply them only if this picture is published. */
-  captureFrame?: () => () => void;
+  captureFrame?: () => (() => void) | undefined;
   onRest?: (resting: boolean) => void;
 }
 
@@ -78,12 +80,12 @@ export function WorldSceneLayer({ active, scene, lock, world: sceneWorld, profil
   }, [rows, syncMates]);
 
   const entry = useMemo<SceneEntry>(() => ({ scene, lock, world: sceneWorld, drawing: {} }), [scene, lock, sceneWorld]);
-  const { ground, under, over, clip, onFrame, captureFrame, onRest } = drawing;
+  const { ground, chatGround, under, over, clip, onFrame, captureFrame, onRest } = drawing;
   useLayoutEffect(() => {
     if (!active) return;
-    entry.drawing = { ground, under, over, clip, onFrame, captureFrame, onRest, photos: photos.current };
+    entry.drawing = { ground, chatGround, under, over, clip, onFrame, captureFrame, onRest, photos: photos.current };
     invalidate();
-  }, [active, entry, invalidate, ground, under, over, clip?.x0, clip?.y0, clip?.x1, clip?.y1, onFrame, captureFrame, onRest]);
+  }, [active, entry, invalidate, ground, chatGround?.id, chatGround?.color, under, over, clip?.x0, clip?.y0, clip?.x1, clip?.y1, onFrame, captureFrame, onRest]);
   useLayoutEffect(() => {
     if (!active) return;
     const remove = layers.register(entry);

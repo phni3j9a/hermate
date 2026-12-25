@@ -160,13 +160,12 @@ function KeyboardAwareTabs({ replaced, ...props }: React.ComponentProps<typeof F
   const asking = useSyncExternalStore(subscribeAskOpen, isAskOpen);
   const focused = props.state.routes[props.state.index];
   const root = tabBarVisible(focused.name, getFocusedRouteNameFromRoute(focused));
-  const hidden = useKeyboardHeight() > 0 || asking;
+  const hidden = useKeyboardHeight() > 0 || asking || !root || replaced;
   const travel = TAB_ROW + useDockFoot() + 16;
   const motion = useAnimatedStyle(() => ({
     opacity: withSpring(hidden ? 0 : 1, SPRING_PILL),
     transform: [{ translateY: withSpring(hidden ? travel : 0, SPRING_PILL) }],
   }));
-  if (!root || replaced) return null;
   return (
     <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={hidden}

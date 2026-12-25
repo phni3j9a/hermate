@@ -6,8 +6,8 @@ import { groupSessions, mergeSessions, type SessionSummary } from '../logic/hist
 type Paging = { offset: number; editing: number; busy: Promise<void> | null; again: boolean };
 const freshPaging = (): Paging => ({ offset: 0, editing: 0, busy: null, again: false });
 export function useSessions({
-  archived = false, approvals = false, profile = api.chatProfile(),
-}: { archived?: boolean; approvals?: boolean; profile?: string } = {}) {
+  archived = false, approvals = false, profile = api.chatProfile(), enabled = true,
+}: { archived?: boolean; approvals?: boolean; profile?: string; enabled?: boolean } = {}) {
   const client = useHermesClient(),
     auth = useAuthState();
   const [rows, setRows] = useState<SessionSummary[]>([]),
@@ -15,14 +15,14 @@ export function useSessions({
     [error, setError] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<Set<string>>(() => new Set());
   useEffect(() => {
-    if (!approvals) return;
+    if (!enabled || !approvals) return;
     let live = true;
     setWaiting(new Set());
     if (auth.state === 'connected') void fetchApprovals(client, [profile]).then((cards) => {
       if (live) setWaiting(new Set(cards.map((card) => card.sessionId)));
     }).catch(() => {});
     return () => { live = false; };
-  }, [approvals, profile, auth.state, auth.origin, auth.username, client]);
+  }, [enabled, approvals, profile, auth.state, auth.origin, auth.username, client]);
   const seq = useRef(0),
     epoch = useRef(0);
   const [hasMore, setHasMore] = useState(false),
@@ -65,8 +65,9 @@ export function useSessions({
       }
     })());
   }, [client, archived, profile]);
-  const refresh = useCallback(() => read(false), [read]);
+  const refresh = useCallback(() => enabled ? read(false) : Promise.resolve(), [enabled, read]);
   useEffect(() => {
+    if (!enabled) return;
     paging.current = freshPaging();
     setHasMore(false);
     setLoadingMore(false);
@@ -88,7 +89,7 @@ export function useSessions({
       paging.current = freshPaging(); // a refresh still queued must not run after unmount
       off();
     };
-  }, [client, profile, auth.state, auth.origin, auth.username, auth.runtime?.instance_id, refresh]);
+  }, [enabled, client, profile, auth.state, auth.origin, auth.username, auth.runtime?.instance_id, refresh]);
   // a turn ending on another device sends this socket no message.complete: re-read the running flags while a
   // row still runs. Only the flags: rows a pending edit hid or renamed stay as they are, and errors stay quiet.
   const busy = rows.some((r) => r.running);
