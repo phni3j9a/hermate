@@ -122,6 +122,8 @@ export class ProfileScene implements WorldScene {
     target.eyeUp.t = PROFILE_EYE_UP;
     target.crewUp = PROFILE_CREW_UP;
     target.eyeK.t = profileEyeK(this.depth);
+    // Static frames have no clock to expire a temporary expression.
+    if (world.reducedMotion) target.happyUntil = 0;
     target.awake = true;
     target.dozing = false;
     target.stuck = false;
@@ -137,7 +139,7 @@ export class ProfileScene implements WorldScene {
     if (!m) return false;
     const angle = Math.atan2(y - (m.y + m.oy), x - (m.x + m.ox));
     m.poke(angle, 240, world.reducedMotion);
-    m.smile(0.9);
+    if (!world.reducedMotion) m.smile(0.9);
     return true;
   }
 
@@ -145,7 +147,7 @@ export class ProfileScene implements WorldScene {
   react(world: AgentWorld, sec = 1.2): boolean {
     const m = this.target(world);
     if (!m) return false;
-    m.smile(sec);
+    if (!world.reducedMotion) m.smile(sec);
     m.boing(160, world.reducedMotion);
     return true;
   }

@@ -249,6 +249,20 @@ export class BoardScene implements WorldScene {
   layouts = new Map<string, BoardSceneCardLayout>();
   drag: BoardSceneDrag | null = null;
   restDrop = 0;
+  clip?: Region;
+
+  /** Scrolling and cell layout both wake the host. Wait for the springs before hiding the last frame. */
+  resting(world: AgentWorld): boolean {
+    const clip = this.clip;
+    if (!clip) return false;
+    return world.mates.every(m => {
+      if (Math.abs(m.vx) + Math.abs(m.vy) > 1 || Math.abs(m.R.x - m.R.t) > 0.1 || m.e.x > 0.001) return false;
+      return (m.y < clip.y0 && m.py.every(y => y < clip.y0))
+        || (m.y > clip.y1 && m.py.every(y => y > clip.y1))
+        || (m.x < clip.x0 && m.px.every(x => x < clip.x0))
+        || (m.x > clip.x1 && m.px.every(x => x > clip.x1));
+    });
+  }
 
   setGeometry(patch: Partial<BoardSceneGeometry>): void {
     Object.assign(this.geometry, patch);

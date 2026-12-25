@@ -63,14 +63,23 @@ const matesOf = (world: AgentWorld, ...ids: string[]) => new Map(ids.map(id => [
 
 // same time: only the selected profile grows; an agent's later same-time selection stays highlighted
 {
-  const events = [ev(12, 'a1', 'a'), ev(12, 'b1', 'b'), ev(12, 'a2', 'a')];
-  const world = worldOf(true), mates = matesOf(world, 'a', 'b');
+  const events = [ev(12, 'a1', 'a'), ev(12, 'b1', 'b'), ev(12, 'a2', 'a'), ev(12, 'c1', 'c')];
+  const world = worldOf(true), mates = matesOf(world, 'a', 'b', 'c');
   const scene = new MoonScene({ events, selectedIndex: 2, initialHour: 12, geometry: GEO, theme: THEMES.light });
   world.setScene(scene); world.frame(DT);
   const a = mates.get('a')!, b = mates.get('b')!;
   near(a.x, GEO.cx); near(a.y, GEO.cy - (GEO.R + SELECTED_RADIUS * 0.84)); near(a.R.x, SELECTED_RADIUS);
-  near(b.x, GEO.cx); near(b.y, GEO.cy - (GEO.R + OTHER_RADIUS * 0.84)); near(b.R.x, OTHER_RADIUS);
+  const c = mates.get('c')!;
+  for (const other of [b, c]) {
+    near(other.R.x, OTHER_RADIUS);
+    near(Math.hypot(other.x - GEO.cx, other.y - GEO.cy), GEO.R + OTHER_RADIUS * 0.84);
+    assert.ok(Math.hypot(other.x - a.x, other.y - a.y) >= SELECTED_RADIUS + OTHER_RADIUS - 1);
+    assert.ok(a.z > other.z);
+  }
+  assert.ok(b.x < a.x && c.x > a.x);
   assert.equal(scene.selectedIndex, 2); assert.equal(a.awake, true); assert.equal(b.awake, false);
+  scene.setSelection(1); world.frame(DT);
+  near(b.x, GEO.cx); assert.ok(b.z > a.z && b.z > c.z);
 }
 
 // focus change: boing(190) once, onSelect once per crossing, only the new schedule's Mate boings

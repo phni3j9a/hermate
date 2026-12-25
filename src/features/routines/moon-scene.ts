@@ -93,9 +93,9 @@ export function rimAngle(hour: number, rot: number): number {
  * Mate centre on the rim for an occurrence at `hour` when the ring is at `rot`.
  * Mock: `a = gap(q.h, rot) / 24 * TAU`, `d = R + radius * .84`, `x = cx + sin(a) * d`, `y = cy - cos(a) * d`.
  */
-export function rimTarget(geo: MoonGeometry, hour: number, rot: number, radius: number): RimTarget {
-  const angle = rimAngle(hour, rot);
+export function rimTarget(geo: MoonGeometry, hour: number, rot: number, radius: number, arcOffset = 0): RimTarget {
   const distance = geo.R + radius * 0.84;
+  const angle = rimAngle(hour, rot) + arcOffset / distance;
   return {
     x: geo.cx + Math.sin(angle) * distance,
     y: geo.cy - Math.cos(angle) * distance,
@@ -327,7 +327,11 @@ export class MoonScene implements WorldScene {
     const selected = this.selectedIndex >= 0 ? this.events[this.selectedIndex] : undefined;
     const selectedProfile = selected ? profileOf(selected) : null;
     const exit = exitTarget(geo);
+    // Reserve the centre for the selection, then fan ties out on alternating sides of the flag.
+    const slots = new Map<number, number>();
+    if (selected) slots.set(selected.hour, 1);
     for (const m of world.mates) {
+      m.z = 0;
       if (m.away) continue;
       const mine = this.byProfile.get(m.id);
       if (this.view !== 'ok' || !mine?.length) {
@@ -345,7 +349,12 @@ export class MoonScene implements WorldScene {
       const on = !!selected && selectedProfile === m.id
         && Math.abs(hourGap(selected.hour, rot) - hourGap(q.hour, rot)) < 1e-6;
       const radius = on ? SELECTED_RADIUS : OTHER_RADIUS;
-      const target = rimTarget(geo, q.hour, rot, radius);
+      const slot = on ? 0 : slots.get(q.hour) ?? 0;
+      if (!on) slots.set(q.hour, slot + 1);
+      const gap = q.hour === selected?.hour ? SELECTED_RADIUS - OTHER_RADIUS : 0;
+      const offset = slot ? (slot % 2 ? -1 : 1) * (Math.ceil(slot / 2) * OTHER_RADIUS * 2 + gap) : 0;
+      const target = rimTarget(geo, q.hour, rot, radius, offset);
+      m.z = on ? 9 : 0;
       toward(m, target.x, target.y, radius, dt, MATE_SPRING_K, MATE_SPRING_C);
       m.rot.t = target.angle;
       m.eyeUp.t = GAZE_EYE_UP;

@@ -149,7 +149,7 @@ function makeWorld(reducedMotion: boolean) {
   assert.equal(target.look, null);
 }
 
-// Tap and open/return reactions: poke/smile; reduced motion keeps the expression but drops the motion.
+// Tap and open/return reactions: poke/smile; reduced motion leaves no time-limited expression on a sleeping clock.
 {
   const { world, scene, target } = makeWorld(false);
   scene.enter(world);
@@ -170,11 +170,14 @@ function makeWorld(reducedMotion: boolean) {
   still.target.rv.fill(0);
   still.target.happyUntil = 0;
   assert.equal(still.scene.tap(still.world, still.target.x + 60, still.target.y), true);
-  assert.ok(still.target.happyUntil > still.world.t);
+  assert.equal(still.target.happyUntil, 0);
   assert.ok(still.target.rv.every((v) => v === 0), 'reduced motion does not deform on tap');
   still.target.rv.fill(0);
   assert.equal(still.scene.react(still.world, 1.2), true);
-  assert.ok(still.target.happyUntil >= still.world.t + 1.2);
+  assert.equal(still.target.happyUntil, 0);
+  still.target.smile(1); // switching to reduced motion mid-smile
+  still.world.frame(1 / 60);
+  assert.equal(still.target.happy.x, 0);
   assert.ok(still.target.rv.every((v) => v === 0), 'reduced motion does not pop on return');
 
   // A missing target is a no-op for reactions but still clears the others off screen.

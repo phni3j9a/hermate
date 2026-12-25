@@ -185,6 +185,7 @@ export function KanbanBoard({
     scene.retainCardLayouts(ids);
   }, [columns, scene]);
   useLayoutEffect(() => {
+    scene.clip = boardListClip(listRect);
     scene.setCards(owners);
     scene.setGeometry({
       windowWidth: window.width, windowHeight: window.height, listLeft: listRect.x, listTop: listRect.y,

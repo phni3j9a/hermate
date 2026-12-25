@@ -102,6 +102,9 @@ mock.module('../src/features/groups/group-parts', () => ({ SheetRow: noop }));
 mock.module('expo-constants', () => ({ default: { expoConfig: { extra: { pushEnabled: true } } } }));
 mock.module('../src/features/notifications/use-push', () => ({ syncBotMutes: noop }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
+mock.module('../src/features/agent-world/react', () => ({
+  WorldSceneLayer: noop, useAgentWorldFocus: () => true, useAgentWorld: () => ({ world: { mates: [] }, invalidate: noop }),
+}));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
 mock.module('../src/features/bots/bot-parts', () => ({
   AreaField: noop, CardRow: noop, EffortRow: noop, EffortSlider: noop, HeaderAction: noop, QuietAction: noop,
