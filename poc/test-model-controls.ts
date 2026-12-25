@@ -1,7 +1,8 @@
 // bun poc/test-model-controls.ts — ModelPicker Fast/Approve card logic, RPCs, HTTP fallback and demo contract.
 import assert from 'node:assert/strict';
 import {
-  getProfileApprovalMode, getSessionFast, setProfileApprovalMode, setSessionFast, type ChatTransport,
+  getBotDesktopAutoStart, getProfileApprovalMode, getSessionFast, setBotDesktopAutoStart, setProfileApprovalMode,
+  setSessionFast, type ChatTransport,
 } from '../src/features/chat/logic/api';
 import {
   approvalErrorMessage, approvalModeLabel, approvalOffBody, approvalOffTitle, approvalRowSub, approvalScope,
@@ -377,6 +378,47 @@ assert.equal(out.ok, false);
 if (!out.ok) { assert.equal(out.reason, 'reload'); assert.equal(out.value, undefined); }
 assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'read']);
 
+// ---- Agent edit's 画面を自動起動 (bot_desktop.auto_start) ----
+reset(); jsonReply = { bot_desktop: { auto_start: true } };
+assert.equal(await getBotDesktopAutoStart(client, 'new bot'), true);
+assert.deepEqual(calls.splice(0), [['json', '/api/config?profile=new%20bot']]);
+for (const [cfg, expected] of [[{}, false], [{ bot_desktop: {} }, false], [{ bot_desktop: { auto_start: true } }, true], [{ bot_desktop: { auto_start: false } }, false]] as const) {
+  reset(); jsonReply = cfg; assert.equal(await getBotDesktopAutoStart(client, 'bot'), expected, JSON.stringify(cfg));
+}
+for (const bad of [null, [], { bot_desktop: null }, { bot_desktop: [] }, { bot_desktop: { auto_start: 'true' } }, { bot_desktop: { auto_start: 1 } }, { bot_desktop: { auto_start: null } }] as const) {
+  reset(); jsonReply = bad; await assert.rejects(getBotDesktopAutoStart(client, 'bot'), /取得できませんでした/);
+}
+for (const profile of ['', '   ', 'current', ' Current ']) {
+  reset();
+  await assert.rejects(getBotDesktopAutoStart(client, profile), /空|current/); await assert.rejects(setBotDesktopAutoStart(client, profile, true), /空|current/);
+  assert.equal(calls.length, 0);
+}
+reset(); jsonReply = { bot_desktop: { auto_start: true } };
+await setBotDesktopAutoStart(client, 'bot', true);
+assert.deepEqual(calls.splice(0), [['http', '/api/config?profile=bot', 'PUT', { config: { bot_desktop: { auto_start: true } } }], ['json', '/api/config?profile=bot']]);
+reset(); await assert.rejects(setBotDesktopAutoStart(client, 'bot', 'false' as unknown as boolean), /true か false/); assert.equal(calls.length, 0);
+// Read-back must contain the boolean; missing/non-boolean never counts as a successful false.
+for (const bad of [{}, { bot_desktop: {} }, { bot_desktop: { auto_start: 'false' } }, { bot_desktop: { auto_start: null } }, null]) {
+  reset(); jsonReply = bad; await assert.rejects(setBotDesktopAutoStart(client, 'bot', false), /反映されませんでした/); assert.deepEqual(calls.map(c => c[0]), ['http', 'json']);
+}
+reset(); jsonReply = { bot_desktop: { auto_start: true } }; await assert.rejects(setBotDesktopAutoStart(client, 'bot', false), /反映されませんでした/);
+for (const [err, setText, getText] of [
+  [Error('No HTTP session'), /保存できません.*HTTP セッション/, /取得できません.*HTTP セッション/],
+  [Object.assign(Error('Gateway HTTP 404'), { status: 404 }), /対応していません.*HTTP 404/, /対応していません.*HTTP 404/],
+  [Object.assign(Error('Gateway HTTP 501'), { status: 501 }), /対応していません.*HTTP 501/, /対応していません.*HTTP 501/],
+  [Error('Not connected'), /保存できませんでした.*Not connected/, /取得できませんでした.*Not connected/],
+] as const) {
+  reset(); httpError = err; await assert.rejects(setBotDesktopAutoStart(client, 'bot', true), setText); assert.deepEqual(calls.map(c => c[0]), ['http']);
+  reset(); jsonError = err; await assert.rejects(getBotDesktopAutoStart(client, 'bot'), getText);
+}
+for (const [err, pattern] of [
+  [Error('No HTTP session'), /保存結果を確認できませんでした.*HTTP セッション/],
+  [Object.assign(Error('Gateway HTTP 405'), { status: 405 }), /保存結果を確認できませんでした.*対応していません/],
+  [Error('Not connected'), /保存結果を確認できませんでした.*Not connected/],
+] as const) {
+  reset(); jsonError = err; await assert.rejects(setBotDesktopAutoStart(client, 'bot', true), pattern);
+}
+
 // ---- demo backend contract: Fast session-scoped, Approve profile-scoped, unsupported model, HTTP fallback ----
 const demo = new DemoBackend();
 try {
@@ -397,7 +439,7 @@ try {
   assert.throws(() => demo.rpc('config.set', { profile: 'default', key: 'approvals.mode', value: 'auto' }),
     (e: { data?: { reason?: string } }) => e?.data?.reason === 'invalid_params');
   // HTTP /api/config exposes the effective approval mode and writes it.
-  const httpGet = async (profile: string) => (await demo.http(`/api/config?profile=${profile}`).json()) as { approvals?: { mode?: string } };
+  const httpGet = async (profile: string) => (await demo.http(`/api/config?profile=${profile}`).json()) as { approvals?: { mode?: string }; bot_desktop?: { auto_start?: boolean } };
   assert.equal((await httpGet('research-bot')).approvals?.mode, 'smart');
   demo.http('/api/config?profile=daily-helper', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -405,6 +447,17 @@ try {
   });
   assert.equal((await httpGet('daily-helper')).approvals?.mode, 'off');
   assert.equal((await httpGet('default')).approvals?.mode, 'manual');
+  // bot_desktop.auto_start: profile-scoped, default off, other config preserved, non-booleans ignored.
+  const putConfig = (config: unknown) => demo.http('/api/config?profile=default', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config }),
+  });
+  putConfig({ bot_desktop: { auto_start: true } });
+  assert.equal((await httpGet('default')).bot_desktop?.auto_start, true);
+  putConfig({ approvals: { mode: 'off' }, bot_desktop: { auto_start: 'false' } });
+  assert.equal((await httpGet('default')).approvals?.mode, 'off');
+  assert.equal((await httpGet('default')).bot_desktop?.auto_start, true);
+  putConfig({ bot_desktop: { auto_start: false } });
+  assert.equal((await httpGet('default')).bot_desktop?.auto_start, false);
   // A model without fast support advertises no options and refuses turning fast on.
   // The main chat follows the profile default, while existing side chats retain their own model.
   demo.rpc('profiles.configure', { name: 'default', model: 'Sonnet', provider: 'anthropic-demo' });

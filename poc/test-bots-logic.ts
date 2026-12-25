@@ -154,8 +154,9 @@ assert.equal(bot.key,'77'); assert.deepEqual(bot.routine,routine); assert.equal(
 assert.equal(isOwnTurnEvent({session_id:'a'},'a'),false);
 assert.equal(isOwnTurnEvent({session_id:'a',admission_id:'b'},'a','b'),true);
 assert.equal(isOwnTurnEvent({session_id:'a',admission_id:'b'},'a','c'),false);
-// New Bot names: Hermes' reserved names (hermes_cli/profiles.py _RESERVED_NAMES), as typed, and existing profiles
-for (const name of ['test', ' Test ', 'DEFAULT', 'hermes', 'tmp', 'root', 'sudo']) assert.equal(profileNameProblem(botProfileIdentity(name).slug), 'reserved', name);
+// New Bot names: Hermes' reserved names (hermes_cli/profiles.py _RESERVED_NAMES), the HTTP serving-profile alias
+// `current` (never addressable as ?profile=current), as typed, and existing profiles
+for (const name of ['test', ' Test ', 'DEFAULT', 'hermes', 'tmp', 'root', 'sudo', 'current', ' Current ', 'CURRENT']) assert.equal(profileNameProblem(botProfileIdentity(name).slug), 'reserved', name);
 assert.equal(profileNameProblem(botProfileIdentity('コハル').slug, ['u30b3-u30cf-u30eb']), 'exists');
 assert.equal(profileNameProblem(botProfileIdentity('My Bot').slug, ['my-bot-2']), null);
 assert.equal(profileNameProblem(botProfileIdentity('!!!').slug), 'invalid');

@@ -85,7 +85,7 @@ mock.module('../src/components', () => ({
   Card: noop, ConfirmDialog: noop, HeaderBack: noop, PillButton: noop, PressableRow: noop, ScreenHeader: noop,
   Separator: noop, Spinner: noop, Tap: noop, useHeaderPad: noop, AppIcon: noop, AppSwitch: noop, FloatingPopover: noop, BotFace: noop, BottomSheet: noop,
   BrandMark: noop, hapticSelection: noop, FieldNote: noop, HeaderCircleButton: noop, TextField: noop, faceOf: noop, EmptyState: noop,
-  useKeyboardHeight: () => 0, SegmentedControl: noop, PrimaryButton: noop,
+  useKeyboardHeight: () => 0, SegmentedControl: noop, PrimaryButton: noop, SwitchRow: noop,
 }));
 mock.module('../src/hermes/client-context', () => ({
   useAuthState: () => ({ state: 'connected' }), useHermesClient: () => client, useProfiles: () => [row],
