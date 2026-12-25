@@ -171,7 +171,7 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
 
   if (today) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <View style={{ flex: 1 }}>
         <TodayScreen
           jobs={jobs}
           error={error}
