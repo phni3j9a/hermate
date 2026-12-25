@@ -50,12 +50,19 @@ export function useSharedPicture() {
       });
     }
 
+    function canPublish() { return live && retired.length < 3; }
+
+    function discardPending() {
+      if (pending) dispose(pending.picture);
+      pending = null;
+    }
+
     function publish(next: SkPicture, onPublish?: () => void) {
       if (!live) return dispose(next);
       // Bound the backlog even if the UI stalls. Only an unpublished frame
       // may be dropped immediately; keep the last one for a stopped scene.
-      if (retired.length >= 3) {
-        if (pending) dispose(pending.picture);
+      if (!canPublish()) {
+        discardPending();
         pending = { picture: next, onPublish };
         return;
       }
@@ -73,14 +80,13 @@ export function useSharedPicture() {
         live = false;
         scheduleOnUI(afterDraw, () => {
           if (generation !== token) return; // Strict Mode effect replay
-          if (pending) dispose(pending.picture);
-          pending = null;
+          discardPending();
           dispose(current);
         });
       };
     }
-    return { mount, publish };
+    return { mount, publish, canPublish, discardPending };
   });
   useEffect(queue.mount, [queue]);
-  return { pictureSV, publish: queue.publish };
+  return { pictureSV, publish: queue.publish, canPublish: queue.canPublish, discardPending: queue.discardPending };
 }

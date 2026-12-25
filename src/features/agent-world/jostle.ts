@@ -1,11 +1,11 @@
 // Team-screen weights, jostling, instant settling (initial/reduced motion),
 // hit testing and the row helper used by future list/chat scenes.
-import { clamp, weight } from './constants';
+import { clamp, ease, weight } from './constants';
 import type { Mate } from './mate';
 import type { Region } from './types';
 
 /** Pointer-down state; jostle() reads .m/.x/.y/.moved while dragging. */
-export interface HeldMate { m: Mate; x: number; y: number; sx: number; sy: number; moved: boolean; }
+export interface HeldMate { m: Mate; x: number; y: number; sx: number; sy: number; moved: boolean; offset?: { dx: number; dy: number }; }
 
 export interface JostleOptions {
   asking?: boolean;
@@ -77,8 +77,8 @@ export function jostle(
     }
     const moveHeld = held && held.moved;
     if (moveHeld) {
-      held.m.x = clamp(held.x, g.x0 + 10, g.x1 - 10);
-      held.m.y = clamp(held.y, g.y0 + 10, g.y1 - 10);
+      held.m.x = clamp(held.x - (held.offset?.dx ?? 0), g.x0 + 10, g.x1 - 10);
+      held.m.y = clamp(held.y - (held.offset?.dy ?? 0), g.y0 + 10, g.y1 - 10);
       dirty = true;
     }
     if (!dirty) {
@@ -111,6 +111,9 @@ export function jostle(
 
 function advance(L: readonly Mate[], g: Region, dt: number, held: HeldMate | null, pinned: boolean) {
   const cx = (g.x0 + g.x1) / 2, cy = (g.y0 + g.y1) / 2, h = dt / 3;
+  const damping = Math.exp(-5.5 * h);
+  // Only Team captures an offset; keep the Intro/Welcome choreography unchanged.
+  const follow = held?.offset && !pinned ? ease(34, h) / h : 16;
   for (let q = 0; q < 3; q++) {
     for (let i = 0; i < L.length; i++) {
       const a = L[i];
@@ -142,13 +145,12 @@ function advance(L: readonly Mate[], g: Region, dt: number, held: HeldMate | nul
       }
     }
     for (const m of L) {
-      const f = Math.exp(-5.5 * h);
-      m.vx *= f;
-      m.vy *= f;
+      m.vx *= damping;
+      m.vy *= damping;
       if (held && held.m === m && held.moved) {
         if (pinned) { m.vx = m.vy = 0; continue; }
-        m.vx = (held.x - m.x) * 16;
-        m.vy = (held.y - m.y) * 16;
+        m.vx = (held.x - (held.offset?.dx ?? 0) - m.x) * follow;
+        m.vy = (held.y - (held.offset?.dy ?? 0) - m.y) * follow;
       }
       // A body returning from another scene can start outside this region.
       // Let the wall force pull it in instead of snapping it to the edge.

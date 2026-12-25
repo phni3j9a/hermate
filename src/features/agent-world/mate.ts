@@ -7,6 +7,9 @@ import { Spring } from './spring';
 import type { FaceAnchor, MateState, MateWorld, Point, Region, RGB } from './types';
 
 const N = RING_POINTS;
+// Three fixed waves around the ring; only their common phase changes per frame.
+const WOB_COS = COS.map((_, i) => COS[(i * 3) % N]);
+const WOB_SIN = SIN.map((_, i) => SIN[(i * 3) % N]);
 const DEFAULT_DAY: RGB = [122, 186, 220];
 const DEFAULT_FACE: FaceAnchor = { x: 195, y: 90, h: 42, gap: 31 };
 
@@ -237,14 +240,20 @@ export class Mate {
     const pace = this.state === 'sleep' ? 1.1 : this.state === 'work' ? 2.6 : 1.7;
     const br = still ? 1 : 1 + 0.014 * Math.sin(t * pace + this.ph);
     const fill = lerp(1, 1.34, world.press.x);
-    const turn = (this.rot.x / TAU) * N;
+    const turn = ((-this.rot.x / TAU * N) % N + N) % N;
+    let a = Math.floor(turn);
+    const fraction = turn - a;
+    const phase = t * 1.3 + this.ph;
+    const waveX = still ? 0 : 0.012 * Math.sin(phase);
+    const waveY = still ? 0 : 0.012 * Math.cos(phase);
     const s = this.s, goal = look.goal, tr = this.tr, r = this.r, rv = this.rv;
     for (let i = 0; i < N; i++) s[i] += (goal[i] - s[i]) * shapeM;
 
     for (let i = 0; i < N; i++) {
-      const f = ((i - turn) % N + N) % N, a = Math.floor(f);
-      const sv = lerp(s[a % N], s[(a + 1) % N], f - a);
-      const wob = still ? 0 : 0.012 * Math.sin(t * 1.3 + this.ph + (i / N) * TAU * 3);
+      const next = a + 1 === N ? 0 : a + 1;
+      const sv = fraction ? lerp(s[a], s[next], fraction) : s[a];
+      a = next;
+      const wob = waveX * WOB_COS[i] + waveY * WOB_SIN[i];
       tr[i] = Math.max(4, R * sv * (br + wob) * fill);
     }
 
@@ -256,7 +265,8 @@ export class Mate {
         if (q < 0.04) continue;
         const lim = Math.max(6, c.d / q);
         if (tr[i] - lim > -40) {
-          tr[i] = Math.max(3, -Math.log(Math.exp(-kContact * tr[i]) + Math.exp(-kContact * lim)) / kContact);
+          const soft = Math.log1p(Math.exp(-kContact * Math.abs(tr[i] - lim))) / kContact;
+          tr[i] = Math.max(3, Math.min(tr[i], lim) - soft);
         }
       }
     }
@@ -279,14 +289,14 @@ export class Mate {
 
     // Keep the face at the visual centroid even when contacts squash one side.
     let A = 0, gx0 = 0, gy0 = 0, speed = 0, extent = 0;
+    let x0 = COS[N - 1] * r[N - 1], y0 = SIN[N - 1] * r[N - 1];
     for (let i = 0; i < N; i++) {
       extent = Math.max(extent, r[i]);
       speed = Math.max(speed, Math.abs(rv[i]));
-      const j = i + 1 === N ? 0 : i + 1;
-      const x0 = COS[i] * r[i], y0 = SIN[i] * r[i];
-      const x1 = COS[j] * r[j], y1 = SIN[j] * r[j];
+      const x1 = COS[i] * r[i], y1 = SIN[i] * r[i];
       const q = x0 * y1 - x1 * y0;
       A += q; gx0 += (x0 + x1) * q; gy0 += (y0 + y1) * q;
+      x0 = x1; y0 = y1;
     }
     this.extent = extent;
     if (speed > Math.max(10, R * 0.12)) this.deforming = true;

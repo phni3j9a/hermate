@@ -28,7 +28,7 @@ mock.module('react-native', () => ({
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 mock.module('@shopify/react-native-skia', () => ({ Canvas: 'canvas', Picture: 'picture' }));
 mock.module('../src/components/useSharedPicture', () => ({
-  useSharedPicture: () => ({ pictureSV: lastFrame.picture, publish: () => paints++ }),
+  useSharedPicture: () => ({ pictureSV: lastFrame.picture, publish: () => paints++, canPublish: () => true, discardPending: noop }),
 }));
 mock.module('../src/components', () => ({ AppIcon: noop, useReducedMotion: () => false }));
 mock.module('../src/theme', () => ({ fontStyle: noop, useTheme: () => ({ theme: THEMES.light }) }));

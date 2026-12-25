@@ -17,7 +17,6 @@ import {
   type LabelLayout, type Mate, type Region, type RowTarget, type ViewState,
 } from './index';
 import { LABEL_LINE_HEIGHT, nextLabelPosition, type LabelPosition } from './labels';
-import { pointInView } from './team-feed';
 import type { FeedLookSource } from './team-feed';
 
 export type TeamItem = AgentWorldMateInput & {
@@ -79,13 +78,17 @@ function sameRowTargets(a: ReadonlyMap<string, RowTarget>, b: ReadonlyMap<string
   return true;
 }
 
+type LabelSync = (layout: LabelLayout, originX: number, originY: number) => void;
+
 interface TeamLabelProps {
-  item: TeamItem;
+  id: string;
+  name: TeamItem['name'];
+  state: TeamItem['state'];
   line: string;
   labelInk: string;
   themeDark: boolean;
   hasPhoto: boolean;
-  syncs: React.MutableRefObject<Map<string, (layout: LabelLayout) => void>>;
+  syncs: React.MutableRefObject<Map<string, LabelSync>>;
   onOpen: (id: string) => void;
   onMenu: (id: string) => void;
 }
@@ -93,19 +96,18 @@ interface TeamLabelProps {
 type LabelBox = Pick<LabelLayout, 'tier' | 'height' | 'lineCount' | 'showReply'>;
 const SMALL_BOX: LabelBox = { tier: 'small', height: 23, lineCount: 0, showReply: false };
 
-function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, onMenu }: TeamLabelProps) {
-  const id = item.id;
+const TeamLabel = React.memo(function TeamLabel({ id, name, state, line, labelInk, themeDark, hasPhoto, syncs, onOpen, onMenu }: TeamLabelProps) {
+  const width = useSharedValue(0);
   const position = useSharedValue<LabelPosition>({ x: 0, y: 0, width: 0, opacity: 0 });
   const written = useRef<LabelPosition>({ x: 0, y: 0, width: 0, opacity: 0 });
   const boxRef = useRef<LabelBox>(SMALL_BOX);
   const [box, setBox] = useState<LabelBox>(SMALL_BOX);
 
-  // Only width/position animate per frame; text metrics update React state only when
-  // the tier or actual preview line count changes (no native text measurement loop).
-  // Width snaps to 2 dp steps and SharedValues are written only after a visible change.
-  const sync = useCallback((layout: LabelLayout) => {
-    const next = nextLabelPosition(written.current, layout);
+  // A translation must not write a layout prop or trigger a text remeasure.
+  const sync = useCallback<LabelSync>((layout, originX, originY) => {
+    const next = nextLabelPosition(written.current, layout, originX, originY);
     if (next) {
+      if (next.width !== written.current.width) width.value = next.width;
       written.current = next;
       position.value = next;
     }
@@ -114,7 +116,7 @@ function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, o
       boxRef.current = { tier, height, lineCount, showReply };
       setBox(boxRef.current);
     }
-  }, [position]);
+  }, [position, width]);
 
   useLayoutEffect(() => {
     syncs.current.set(id, sync);
@@ -123,9 +125,9 @@ function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, o
     };
   }, [id, sync, syncs]);
 
+  const size = useAnimatedStyle(() => ({ width: width.value }));
   const motion = useAnimatedStyle(() => ({
     opacity: position.value.opacity,
-    width: position.value.width,
     transform: [{ translateX: position.value.x }, { translateY: position.value.y }],
   }));
 
@@ -137,11 +139,11 @@ function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, o
   const nameLH = tier === 'big' ? 31 : tier === 'mid' ? 23 : 18;
   const lineLH = LABEL_LINE_HEIGHT[tier];
 
-  const stateWord = item.state === 'wait' ? '返信待ち'
-    : item.state === 'news' ? '新着'
-      : item.state === 'work' ? '作業中'
-        : item.state === 'sleep' ? '休止中' : '待機中';
-  const spoken = [item.name, stateWord, line, showReply ? LABEL_REPLY_TEXT : ''].filter(Boolean).join('、');
+  const stateWord = state === 'wait' ? '返信待ち'
+    : state === 'news' ? '新着'
+      : state === 'work' ? '作業中'
+        : state === 'sleep' ? '休止中' : '待機中';
+  const spoken = [name, stateWord, line, showReply ? LABEL_REPLY_TEXT : ''].filter(Boolean).join('、');
 
   return (
     <Animated.View
@@ -169,7 +171,7 @@ function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, o
           paddingHorizontal: hasPhoto ? 4 : 0,
           backgroundColor: hasPhoto ? (themeDark ? PHOTO_SCRIM_DARK : PHOTO_SCRIM_LIGHT) : 'transparent',
         },
-        motion,
+        size, motion,
       ]}
     >
       <Text
@@ -181,7 +183,7 @@ function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, o
           letterSpacing: -nameSize * 0.01, color: labelInk,
         }]}
       >
-        {item.name}
+        {name}
       </Text>
       {lineCount > 0 ? (
         <Text
@@ -210,7 +212,7 @@ function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, o
       ) : null}
     </Animated.View>
   );
-}
+});
 
 export function TeamView({
   items, view = 'ok', onOpen, onMenu, bounds, rowTargets = null, onRowsSettled, skipHandoff,
@@ -252,7 +254,10 @@ export function TeamView({
     };
   }, [feedLook, scene, invalidate]);
 
-  const labelSyncsRef = useRef(new Map<string, (layout: LabelLayout) => void>());
+  const labelSyncsRef = useRef(new Map<string, LabelSync>());
+  const publishedLabels = useRef(new Map<string, LabelLayout>());
+  const openLabel = useCallback((id: string) => onOpenRef.current(id), []);
+  const menuLabel = useCallback((id: string) => onMenuRef.current(id), []);
 
   // Shared roster + world state plumbing. Only the focused Team scene mutates the shared
   // world: empty/error hides every body (mock sift()); offline makes non-group bodies doze.
@@ -314,15 +319,20 @@ export function TeamView({
     onRowsSettledRef.current?.(true);
   }, []);
 
-  const syncLabels = useCallback(() => {
-    const syncs = labelSyncsRef.current;
-    if (!syncs.size) return;
+  const captureLabels = useCallback(() => {
+    // Layouts are replaced, not mutated. The live cast can advance or change
+    // while this picture waits for the UI fence.
+    const labels = new Map<string, LabelLayout>();
     for (const m of world.mates) {
       if (m.away) continue;
       const layout = scene.labelFor(m);
-      if (layout) syncs.get(m.id)?.({ ...layout, ...pointInView(layout, bounds) });
+      if (layout) labels.set(m.id, layout);
     }
-  }, [world, scene, bounds]);
+    return () => {
+      publishedLabels.current = labels;
+      for (const [id, layout] of labels) labelSyncsRef.current.get(id)?.(layout, x, y);
+    };
+  }, [world, scene, x, y]);
 
   // Pointer hit: the topmost label box first (mock labels have pointer-events:none, so the
   // RN gesture layer hit-tests both labels and the rendered 96-point contours here).
@@ -330,11 +340,11 @@ export function TeamView({
     for (let i = world.mates.length - 1; i >= 0; i--) {
       const m = world.mates[i];
       if (m.away || !m.id) continue;
-      const l = scene.labelFor(m);
+      const l = publishedLabels.current.get(m.id);
       if (l && l.opacity > 0.5 && x >= l.x && x <= l.x + l.width && y >= l.y && y <= l.y + l.height) return m;
     }
     return world.hitTest(x, y);
-  }, [world, scene]);
+  }, [world]);
 
   const updatePtr = useCallback((x: number, y: number) => {
     world.ptr.x = x; world.ptr.y = y; world.ptr.t = world.t;
@@ -446,7 +456,7 @@ export function TeamView({
               scene={scene}
               clip={clip}
               avatars={items}
-              onFrame={syncLabels}
+              captureFrame={listing ? undefined : captureLabels}
               onRest={onRest}
             />
             {!listing ? (
@@ -454,14 +464,16 @@ export function TeamView({
                 {visible.map((item) => (
                   <TeamLabel
                     key={item.id}
-                    item={item}
+                    id={item.id}
+                    name={item.name}
+                    state={item.state}
                     line={asking ? item.role ?? '' : lineOf(item, view)}
                     labelInk={labelInk}
                     themeDark={theme.dark}
                     hasPhoto={hasPhoto(item)}
                     syncs={labelSyncsRef}
-                    onOpen={onOpen}
-                    onMenu={onMenu}
+                    onOpen={openLabel}
+                    onMenu={menuLabel}
                   />
                 ))}
               </View>
