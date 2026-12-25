@@ -311,10 +311,11 @@ export function StarMap({
         && Math.abs(gazeRef.current.y - targetGaze.y) <= 0.002;
       settlingRef.current = !centerSettled || !gazeSettled || springsMoving;
 
+      const frameLayout = layoutRef.current;
       const result = renderTreeMapPicture({
         width: w,
         height: h,
-        layout: layoutRef.current,
+        layout: frameLayout,
         links: linksRef.current,
         selectedId: selected,
         relatedIds: relatedRef.current,
@@ -329,8 +330,12 @@ export function StarMap({
         introProgress: treeIntroProgress(timeMs, reduce),
       });
       const { hits, faceContains } = result;
-      pickRef.current = (x, y) => pickNodeHitAt(hits, x, y, NODE_HIT_EXTRA, faceContains);
-      publishRef.current(result.picture);
+      // A backlogged UI may skip this picture. Only publish its hit map with it.
+      publishRef.current(result.picture, () => {
+        if (layoutRef.current === frameLayout) {
+          pickRef.current = (x, y) => pickNodeHitAt(hits, x, y, NODE_HIT_EXTRA, faceContains);
+        }
+      });
 
       // Dust and blinking keep animating even when a selection stops rotation.
       if (!reduce) schedule();

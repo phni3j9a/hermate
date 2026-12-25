@@ -27,7 +27,7 @@ export function useSharedPicture() {
   const pictureSV = useSharedValue<SkPicture>(initial);
   const [queue] = useState(() => {
     let current = initial;
-    let pending: SkPicture | null = null;
+    let pending: { picture: SkPicture; onPublish?: () => void } | null = null;
     let retired: SkPicture[] = [];
     let waiting = false;
     let live = true;
@@ -45,24 +45,25 @@ export function useSharedPicture() {
         if (live && pending) {
           const latest = pending;
           pending = null;
-          publish(latest);
+          publish(latest.picture, latest.onPublish);
         }
       });
     }
 
-    function publish(next: SkPicture) {
+    function publish(next: SkPicture, onPublish?: () => void) {
       if (!live) return dispose(next);
       // Bound the backlog even if the UI stalls. Only an unpublished frame
       // may be dropped immediately; keep the last one for a stopped scene.
       if (retired.length >= 3) {
-        if (pending) dispose(pending);
-        pending = next;
+        if (pending) dispose(pending.picture);
+        pending = { picture: next, onPublish };
         return;
       }
       pictureSV.set(next);
       retired.push(current);
       current = next;
       flush();
+      onPublish?.();
     }
 
     function mount() {
@@ -72,7 +73,7 @@ export function useSharedPicture() {
         live = false;
         scheduleOnUI(afterDraw, () => {
           if (generation !== token) return; // Strict Mode effect replay
-          if (pending) dispose(pending);
+          if (pending) dispose(pending.picture);
           pending = null;
           dispose(current);
         });

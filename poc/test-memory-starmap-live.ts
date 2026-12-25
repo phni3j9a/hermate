@@ -95,9 +95,10 @@ let focusCb: (() => (() => void) | void) | undefined;
 const gestures: Record<string, any> = {};
 const pictureSV: { value: any } = { value: null };
 const published: any[] = [];
-const publish = (next: any) => {
+const publish = (next: any, onPublish?: () => void) => {
   pictureSV.value = next;
   published.push(next);
+  onPublish?.();
 };
 let pictureSeq = 0;
 let renderCalls = 0;

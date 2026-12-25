@@ -169,8 +169,7 @@ interface LabelCache {
   relatedIds: ReadonlySet<string>;
   reveal: number;
   reduceMotion: boolean;
-  shows: number[];
-  offscreen: boolean[];
+  projected: readonly ProjectedNode[];
   placed: PlacedTreeLabel[];
 }
 
@@ -534,8 +533,16 @@ function drawLabels(
     && cached.reveal === reveal
     && cached.reduceMotion === reduceMotion
     && sameStillCamera(cached.camera, cached.frame, camera, frame)
-    && projected.length === cached.shows.length
-    && projected.every((item, i) => item.show === cached.shows[i] && item.offscreen === cached.offscreen[i]);
+    && projected.length === cached.projected.length
+    && projected.every((item, i) => {
+      const prev = cached.projected[i];
+      if (item.show !== prev.show || item.offscreen !== prev.offscreen) return false;
+      if (item.offscreen || item.show < 0.5) return true;
+      // Perspective can magnify a star's bob beyond the label gap at high zoom.
+      // Measure cumulative drift from the last layout, not the preceding frame.
+      const drift = Math.max(Math.abs(item.p.x - prev.p.x), Math.abs(item.p.y - prev.p.y));
+      return drift + Math.abs(item.bound - prev.bound) < 1;
+    });
 
   let placed: PlacedTreeLabel[];
   if (hit && cached) {
@@ -621,8 +628,7 @@ function drawLabels(
       relatedIds: scene.relatedIds,
       reveal,
       reduceMotion,
-      shows: projected.map((item) => item.show),
-      offscreen: projected.map((item) => item.offscreen),
+      projected,
       placed,
     };
   }

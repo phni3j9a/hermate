@@ -431,6 +431,27 @@ assert.equal(state.paintDisposes, 1, 'shared SkPaint disposed on unmount');
 assert.equal(state.builderDisposes, 1, 'shared PathBuilder disposed on unmount');
 assert(state.pictures.every((p) => p.disposed === 0), 'unmount resource cleanup leaves pictures to the hook');
 
+// At maximum zoom the same camera can see >8dp of movement between bob extrema.
+const front = layoutTreeMap({ nodes: [{ ...nodes[1], timestamp: NOW }] }, NOW);
+const star = front.nodes[0]!;
+const zoomed = scene({
+  width: 430, frame: fitTreeMapProjection(430, HEIGHT, { top: 120, bottom: 170, side: 16 }),
+  layout: front, links: [], selectedId: star.id,
+  camera: { yaw: Math.PI / 2 - star.angle, pitch: 0.18, zoom: 2.6 },
+});
+let lastBottom = -Infinity;
+for (const phase of [Math.PI / 2, 3 * Math.PI / 2]) {
+  const start = state.drawnTexts.length;
+  const result = renderTreeMapPicture({ ...zoomed, timeMs: (phase - star.angle) / 0.0009 });
+  const hit = result.hits[0]!;
+  const label = state.drawnTexts.slice(start).find(t => t.text === star.label)!;
+  const bottom = hit.y + hit.radius;
+  assert(bottom - lastBottom > 8, 'bob moves the front edge beyond the original gap');
+  assert(label.y - 10 >= bottom + 7, 'label stays outside the selected outline');
+  lastBottom = bottom;
+}
+disposeTreeMapRenderResources();
+
 // Missing dispose methods (odd native/JSI builds) must not throw anywhere.
 state.omitDispose = true;
 const textureGuard = renderTreeMapPicture(scene({ timeMs: 3000 }));

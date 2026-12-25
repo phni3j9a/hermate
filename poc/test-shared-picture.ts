@@ -33,11 +33,16 @@ unmount(); // Strict Mode replays effects without discarding state.
 unmount = mount!();
 runUIFrame(); runUIFrame();
 assert.deepEqual(drops, [0]);
-for (let i = 2; i <= 100; i++) publish(picture(i));
+const picked: number[] = [];
+for (let i = 2; i <= 100; i++) publish(picture(i), () => picked.push(i));
+assert.equal(picked.at(-1), pictureSV.value.id, 'hit map stays on the published picture during a UI stall');
+assert.ok(!picked.includes(100));
 assert.ok(drops.length > 90, 'bounded unpublished backlog');
 assert.ok(!drops.includes(1) && !drops.includes(pictureSV.value.id), 'UI may still hold a submitted frame');
 runUIFrame(); runUIFrame();
 assert.equal(pictureSV.value.id, 100, 'present the final frame even without another publish');
+assert.equal(picked.at(-1), 100);
+assert.ok(!picked.includes(99), 'a superseded picture never publishes its hit map');
 publish(picture(101));
 for (let i = 0; i < 6; i++) runUIFrame();
 assert.equal(pictureSV.value.id, 101, 'a delayed write never reverts a newer frame');
