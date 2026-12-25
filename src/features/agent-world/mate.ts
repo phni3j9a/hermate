@@ -4,7 +4,7 @@
 import { clamp, ease, lerp, TAU, weight } from './constants';
 import { COS, RING_POINTS, SHAPES, SIN, customRing, isShapeName, shapeOf, type ShapeName } from './outline';
 import { Spring } from './spring';
-import type { FaceAnchor, MateState, MateWorld, Point, RGB } from './types';
+import type { FaceAnchor, MateState, MateWorld, Point, Region, RGB } from './types';
 
 const N = RING_POINTS;
 const DEFAULT_DAY: RGB = [122, 186, 220];
@@ -180,6 +180,15 @@ export class Mate {
   smile(sec = 1.6): void {
     // Expression only (no movement); reduced motion snaps to the happy eyes in update().
     this.happyUntil = (this.world?.t ?? 0) + sec;
+  }
+
+  /** Cull only if the entire deformed outline lies beyond one side of the viewport. */
+  outside(clip: Region): boolean {
+    if (this.e.x > 0.001) return false;
+    return (this.y < clip.y0 && this.py.every(y => y < clip.y0))
+      || (this.y > clip.y1 && this.py.every(y => y > clip.y1))
+      || (this.x < clip.x0 && this.px.every(x => x < clip.x0))
+      || (this.x > clip.x1 && this.px.every(x => x > clip.x1));
   }
 
   /** Advance one body: springs, soft contact deformation, centroid, expansion, face/gaze. */

@@ -249,7 +249,8 @@ export function renderWorldPicture(
   }
   const paint = paintOf();
   const order = world.mates.slice().sort((a, b) => (a.z - b.z) || (a.e.x - b.e.x));
-  for (const m of order) drawMate(canvas, m, world, photos, paint);
+  const viewport = clip ?? { x0: 0, y0: 0, x1: width, y1: height };
+  for (const m of order) if (!m.outside(viewport)) drawMate(canvas, m, world, photos, paint);
   const picture = recorder.finishRecordingAsPicture();
   if (typeof recorder?.dispose === 'function') recorder.dispose();
   return picture;

@@ -4,7 +4,7 @@
 import { clamp, lerp } from '../agent-world/constants';
 import { toward } from '../agent-world/jostle';
 import type { Mate } from '../agent-world/mate';
-import type { Point } from '../agent-world/types';
+import type { Point, Region } from '../agent-world/types';
 import type { AgentWorld, WorldScene } from '../agent-world/world';
 
 /** Mock selfSc: the face centre sits 98 dp above the sheet, at radius 88. */
@@ -44,6 +44,7 @@ export function profilePromptLook(sheetTop: number, textLength: number): Point {
 
 export class ProfileScene implements WorldScene {
   targetId: string;
+  preview?: Region;
   /** The paper sheet's top edge in window coordinates (its top - the face centre = 98). */
   sheetTop = 228;
   /** Mock think 0…4; drives eyeK in real time while the 思考の深さ slider moves. */
@@ -118,7 +119,12 @@ export class ProfileScene implements WorldScene {
     target.away = false;
     target.e.t = 0;
     target.z = 9;
-    toward(target, world.W / 2, this.sheetTop - PROFILE_FACE_GAP, PROFILE_FACE_RADIUS, dt, 120, 15);
+    const slot = this.preview;
+    if (slot) {
+      toward(target, (slot.x0 + slot.x1) / 2, (slot.y0 + slot.y1) / 2, (slot.x1 - slot.x0) * 0.4, dt, 120, 15);
+    } else {
+      toward(target, world.W / 2, this.sheetTop - PROFILE_FACE_GAP, PROFILE_FACE_RADIUS, dt, 120, 15);
+    }
     target.eyeUp.t = PROFILE_EYE_UP;
     target.crewUp = PROFILE_CREW_UP;
     target.eyeK.t = profileEyeK(this.depth);

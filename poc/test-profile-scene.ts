@@ -141,8 +141,13 @@ function makeWorld(reducedMotion: boolean) {
   const { world, scene, target } = makeWorld(true);
   scene.enter(world);
   const point = profilePromptLook(SHEET_TOP, 12);
+  scene.preview = { x0: 56, x1: 92, y0: 34, y1: 70 };
   scene.setLookPoint(point);
   world.frame(1 / 60);
+  near(target.x, 74); near(target.y, 52); near(target.R.x, 14.4);
+  scene.preview = { x0: 133, x1: 257, y0: 84, y1: 208 };
+  world.frame(1 / 60);
+  near(target.x, 195); near(target.y, 146); near(target.R.x, 49.6);
   assert.deepEqual(target.look, point);
   scene.setLookPoint(null);
   world.frame(1 / 60);

@@ -291,9 +291,9 @@ export function AppNavigator() {
             <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
             <Stack.Screen name="ModelManage" component={ModelManageScreen} />
             <Stack.Screen name="BotDetail" options={worldScreen} component={BotDetailScreen} />
-            <Stack.Screen name="BotEdit" component={BotEditScreen} />
+            <Stack.Screen name="BotEdit" options={({ route }) => route.params?.profile ? worldScreen : {}} component={BotEditScreen} />
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
-            <Stack.Screen name="Avatar" component={AvatarScreen} />
+            <Stack.Screen name="Avatar" options={worldScreen} component={AvatarScreen} />
             <Stack.Screen name="Skills" component={SkillsScreen} />
             <Stack.Screen name="BotSoul" component={BotSoulScreen} />
             <Stack.Screen name="BotSkill" component={BotSkillScreen} />

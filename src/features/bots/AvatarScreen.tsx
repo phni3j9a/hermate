@@ -15,6 +15,7 @@ import { useHermesClient } from '../../hermes/client-context';
 import type { ImageGenerateParams, ImageGenerateResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { agentSurface, fontStyle, useTheme } from '../../theme';
+import { ProfilePreview } from './ProfilePreview';
 import { AgentColorPicker } from './agent-color-picker';
 import { StrokeCanvas, type StrokeCanvasResult } from './stroke-canvas';
 import {
@@ -69,6 +70,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
   }));
   const [tab, setTab] = useState<Tab>('face');
   const [prompt, setPrompt] = useState('');
+  const [promptFocused, setPromptFocused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [generated, setGenerated] = useState<string[]>([]);
@@ -252,13 +254,11 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
   );
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: pageBg }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       {header}
       <View style={{ alignItems: 'center', paddingTop: top, paddingBottom: 10 }}>
-        <View accessible accessibilityRole="image" accessibilityLabel={image ? '選んだ画像' : '選んだ顔'}
-          style={{ width: 124, height: 124, alignItems: 'center', justifyContent: 'center' }}>
-          <BotFace name={face} size={124} uri={image} color={color} outline={outline} />
-        </View>
+        <ProfilePreview profile={profile} look={resolved} image={image} ground={pageBg} size={124}
+          label={image ? '選んだ画像' : '選んだ顔'} textLength={tab === 'art' && promptFocused ? prompt.length : undefined} />
       </View>
 
       <View style={{ flex: 1, borderTopLeftRadius: 34, borderTopRightRadius: 34, backgroundColor: theme.surface, overflow: 'hidden' }}>
@@ -323,6 +323,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
             <>
               <View style={{ marginTop: 16 }}>
                 <AreaField variant="paper" label="画像の説明" height={48} value={prompt} onChangeText={setPrompt}
+                  onFocus={() => setPromptFocused(true)} onBlur={() => setPromptFocused(false)}
                   editable={!locked && !busy} placeholder="例: 月の図書館、夜、淡い色" />
               </View>
               {busy ? (
