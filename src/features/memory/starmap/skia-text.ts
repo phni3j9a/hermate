@@ -27,6 +27,10 @@ export interface TextOpts {
   color?: SkColor
 }
 
+function safeDispose(obj: { dispose?: () => void } | null | undefined): void {
+  if (typeof obj?.dispose === 'function') obj.dispose()
+}
+
 function buildParagraph(text: string, { size, weight = '400', mono = false, color = WHITE }: TextOpts) {
   const textStyle = {
     color,
@@ -39,7 +43,7 @@ function buildParagraph(text: string, { size, weight = '400', mono = false, colo
   builder.pushStyle(textStyle)
   builder.addText(text)
   const paragraph = builder.build()
-  builder.dispose()
+  safeDispose(builder)
   return paragraph
 }
 
@@ -54,7 +58,7 @@ export function measureText(text: string, opts: TextOpts): number {
   const paragraph = buildParagraph(text, { ...opts, color: WHITE })
   paragraph.layout(1_000_000)
   const width = paragraph.getLongestLine()
-  paragraph.dispose()
+  safeDispose(paragraph)
   if (widthCache.size > 4000) widthCache.clear()
   widthCache.set(key, width)
   return width
@@ -90,5 +94,5 @@ export function drawText(canvas: SkCanvas, text: string, x: number, y: number, o
     top = y - (paragraph.getLineMetrics()[0]?.baseline ?? 0)
   }
   paragraph.paint(canvas, left, top)
-  paragraph.dispose()
+  safeDispose(paragraph)
 }

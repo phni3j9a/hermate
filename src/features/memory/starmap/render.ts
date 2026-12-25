@@ -105,9 +105,13 @@ interface FacePaths {
 
 const faceCache = new Map<string, FacePaths>();
 
+function safeDispose(obj: { dispose?: () => void } | null | undefined): void {
+  if (typeof obj?.dispose === 'function') obj.dispose();
+}
+
 function disposeFacePaths(paths: FacePaths): void {
-  for (const path of paths.heads) path.dispose();
-  for (const path of paths.eyes) path.dispose();
+  for (const path of paths.heads) safeDispose(path);
+  for (const path of paths.eyes) safeDispose(path);
 }
 
 /** Release cached native face paths on StarMap unmount (pictures are disposed by the view). */
@@ -212,9 +216,9 @@ function drawRings(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent
     paint.setStrokeWidth(ring.ageDays === 0 ? 2 : 1.2);
     paint.setColor(skColor(ringInk, ring.ageDays + 1e-6 >= cutoff ? 0.5 : 0.14));
     const path = builder.detach();
-    builder.dispose();
+    safeDispose(builder);
     canvas.drawPath(path, paint);
-    path.dispose();
+    safeDispose(path);
   }
 }
 
@@ -252,9 +256,9 @@ function drawLink(
     ? skColor(accent, 0.95 * alpha)
     : skColor(LIGHT_FG, (scene.selectedId ? 0.08 : 0.18) * alpha * depthFade));
   const path = builder.detach();
-  builder.dispose();
+  safeDispose(builder);
   canvas.drawPath(path, paint);
-  path.dispose();
+  safeDispose(path);
 }
 
 function drawFace(
@@ -280,8 +284,8 @@ function drawFace(
   paint.setShader(wash);
   paint.setColor(skColor(WHITE, 1));
   canvas.drawCircle(cx, cy, r * 1.65, paint);
-  wash.dispose();
   resetPaint(paint);
+  safeDispose(wash);
 
   const paths = facePaths(scene.face.face, scene.face.outline);
   const faceScale = r / 50;
@@ -338,8 +342,8 @@ function drawNodeShape(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, it
     paint.setShader(gradient);
     paint.setColor(skColor(WHITE));
     canvas.drawCircle(sx, sy, r, paint);
-    gradient.dispose();
     paint.setShader(null);
+    safeDispose(gradient);
     if (selected) {
       resetPaint(paint);
       paint.setStyle(PaintStyle.Stroke);
@@ -503,7 +507,7 @@ export function renderTreeMapPicture(scene: TreeMapScene): TreeMapRenderResult {
     const clipPath = Skia.Path.Circle(facePoint.x, facePoint.y, clipRadius);
     canvas.save();
     canvas.clipPath(clipPath, ClipOp.Intersect, true);
-    clipPath.dispose();
+    safeDispose(clipPath);
   }
 
   // 2) Dust, 3) rings.
@@ -572,8 +576,8 @@ export function renderTreeMapPicture(scene: TreeMapScene): TreeMapRenderResult {
   if (clipActive) canvas.restore();
 
   const picture = recorder.finishRecordingAsPicture();
-  recorder.dispose();
-  paint.dispose();
+  safeDispose(recorder);
+  safeDispose(paint);
   // Invert drawFace's transform on demand; custom outlines occlude touches
   // just like built-in faces, without testing every star against a path per frame.
   const scale = Math.max(8, TREE_FACE_RADIUS * facePoint.scale) / 50;

@@ -68,7 +68,9 @@ const PictureView = React.forwardRef<PictureHandle, { width: number; height: num
   // view unmounts (only the current frame stays alive).
   useEffect(() => {
     if (!picture) return;
-    return () => picture.dispose();
+    return () => {
+      if (typeof picture.dispose === 'function') picture.dispose();
+    };
   }, [picture]);
   return (
     <Canvas style={{ width, height }}>
@@ -329,7 +331,7 @@ export function StarMap({
       const { hits, faceContains } = result;
       pickRef.current = (x, y) => pickNodeHitAt(hits, x, y, NODE_HIT_EXTRA, faceContains);
       if (pictureRef.current) pictureRef.current.setPicture(result.picture);
-      else result.picture.dispose();
+      else if (typeof result.picture.dispose === 'function') result.picture.dispose();
 
       // Dust and blinking keep animating even when a selection stops rotation.
       if (!reduce) schedule();
