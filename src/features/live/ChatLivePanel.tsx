@@ -156,6 +156,8 @@ export function useChatLivePanel({ sessionId, online, conversationId }: ChatLive
 }
 
 export interface ChatLivePanelProps {
+  /** Listen for browser notices immediately; defer only the expensive viewer and its status RPC. */
+  viewerReady: boolean;
   live: ChatLivePanelController;
   profile: string;
   botName: string;
@@ -169,7 +171,7 @@ export interface ChatLivePanelProps {
   onContinue: (message: string) => void;
 }
 
-export function ChatLivePanel({ live, profile, botName, panelTop, suppressed: overlay, dockSuppressed, canContinue, onContinue }: ChatLivePanelProps) {
+export function ChatLivePanel({ viewerReady, live, profile, botName, panelTop, suppressed: overlay, dockSuppressed, canContinue, onContinue }: ChatLivePanelProps) {
   // BotChatScreen drops the whole inset when the combined dock won't fit.
   const suppressed = overlay || (dockSuppressed && live.panel?.view === 'dock');
   const { theme } = useTheme();
@@ -254,7 +256,7 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed: ov
   return (
     <View pointerEvents={fullBot ? 'auto' : hidden ? 'none' : 'box-none'}
       importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={hidden} style={rootStyle}>
-      <BotLivePanel
+      {viewerReady && <BotLivePanel
         key={botKey}
         profile={profile}
         botName={botName}
@@ -271,7 +273,7 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed: ov
         onCollapseFull={live.collapse}
         onMinimize={() => live.minimize()}
         onContinue={() => onContinue(BOT_CONTINUE_MESSAGE)}
-      />
+      />}
       {pillsNode ? (
         <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 560, alignItems: 'center', marginTop: botDockVisible ? PANEL_GAP : 0 }}>
           {pillsNode}

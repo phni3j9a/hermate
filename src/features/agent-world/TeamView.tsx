@@ -225,7 +225,6 @@ export function TeamView({
   const pickedId = asking ? askedId ?? null : null;
   const { theme } = useTheme();
   const { x, y, width, height } = bounds;
-  const [rowsSnapped, setRowsSnapped] = useState(false);
 
   const onOpenRef = useRef(onOpen); onOpenRef.current = onOpen;
   const onMenuRef = useRef(onMenu); onMenuRef.current = onMenu;
@@ -306,16 +305,16 @@ export function TeamView({
     const next = targets;
     const prev = scene.rows;
     if (!next && !prev) return;
-    if (next && prev && sameRowTargets(prev, next)) { scene.rows = next; return; }
+    const returning = next && world.mates.some(m => m.e.x > 0.003);
+    if (!returning && next && prev && sameRowTargets(prev, next) && scene.skipRows === !!skipHandoff) return;
     scene.setRows(next);
-    setRowsSnapped(false);
+    scene.skipRows = !!skipHandoff;
     onRowsSettledRef.current?.(false);
     invalidate();
-  }, [active, targets, scene, invalidate]);
+  }, [active, targets, scene, world, skipHandoff, invalidate]);
 
   const onRest = useCallback((resting: boolean) => {
     if (!resting || !sceneRef.current?.rows) return;
-    setRowsSnapped(true);
     onRowsSettledRef.current?.(true);
   }, []);
 
@@ -452,7 +451,8 @@ export function TeamView({
         <GestureDetector gesture={gesture}>
           <View style={StyleSheet.absoluteFill} collapsable={false}>
             <WorldSceneLayer
-              active={active && (listing || hasShown) && view !== 'loading' && !(listing && (rowsSnapped || skipHandoff))}
+              active={active && (listing || hasShown) && view !== 'loading'}
+              ground={theme.bg}
               scene={scene}
               clip={clip}
               avatars={items}

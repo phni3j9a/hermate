@@ -83,6 +83,7 @@ export class TeamScene {
   /** When set, bodies walk to the list rows instead of jostling in the team region. */
   rows: RowTargets | null = null;
   rowsSettled = true;
+  skipRows = false;
   /** Ask feed flight: the target Mate watches the flying pill instead of the Ask dock. */
   feedLook: FeedLookSource | null = null;
   private ready = false;
@@ -113,6 +114,20 @@ export class TeamScene {
     this.rowsSettled = targets == null;
   }
 
+  /** The native list may have scrolled since our last tick. Rebase its visible cast before navigating. */
+  syncRows(world: AgentWorld, rows: RowTargets, origin: Point): void {
+    world.press.set(0);
+    for (const m of world.mates) {
+      const row = rows.get(m.id);
+      m.vx = m.vy = 0;
+      if (!row || m.away) { m.R.set(0); continue; }
+      m.x = origin.x + row.x;
+      m.y = origin.y + row.y;
+      m.R.set(row.radius ?? 24);
+      m.offstage = true; // rebuild the contour at row size instead of inheriting a stale heap outline
+    }
+  }
+
   /** The host may stop its rAF once the row handoff has settled. */
   resting(_world: AgentWorld): boolean {
     return this.rows != null && this.rowsSettled;
@@ -123,10 +138,12 @@ export class TeamScene {
   }
 
   private tickRows(dt: number, world: AgentWorld): void {
-    const still = world.reducedMotion;
+    const still = world.reducedMotion || this.skipRows;
     if (still) world.press.set(0); else world.press.t = 0;
     let settled = true;
     for (const m of world.mates) {
+      if (still) m.e.set(0);
+      else if (m.e.x > 0.003) settled = false;
       const target = m.away ? undefined : this.rows?.get(m.id);
       if (!target) {
         m.R.t = 0;

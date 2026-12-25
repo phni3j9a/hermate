@@ -2,8 +2,23 @@
 // conversation and its eyes move to the header anchor (mock chat.js openChat / chat.tick). Pure TS so tests can
 // drive the shared world without Skia or React Native.
 import { clamp } from './constants';
-import type { Point } from './types';
+import type { Point, Region } from './types';
 import type { AgentWorld, WorldScene } from './world';
+
+/** Only the returning face may escape the Team clip. Ease even a partially scrolled row back under it. */
+export function returningClip(clip: Region, e: number, width: number, height: number): Region | undefined {
+  if (e >= 0.08) return undefined;
+  const inset = 1 - clamp(e / 0.08, 0, 1);
+  return {
+    x0: clip.x0 * inset, y0: clip.y0 * inset,
+    x1: width - (width - clip.x1) * inset, y1: height - (height - clip.y1) * inset,
+  };
+}
+
+// Advance only on publication: connection, composer, transcript, then auxiliary panels.
+function chatStage(e: number): 1 | 2 | 3 | 4 {
+  return e >= 0.95 ? 4 : e >= 0.8 ? 3 : e >= 0.55 ? 2 : 1;
+}
 
 export interface ChatComposerCue {
   focused?: boolean;
@@ -35,6 +50,15 @@ export class ChatScene implements WorldScene {
   expansion = 1;
   cue: ChatComposerCue = {};
   cardsMoving = false;
+  readonly shrinkingCast = true;
+
+  /** Capture the recorded pose, not a newer simulation step when the UI queue finally drains. */
+  captureStage(world: AgentWorld, stage: number, advance: (next: number) => void) {
+    const id = this.target;
+    if (!id || stage === 4) return;
+    const next = chatStage(world.matesById.get(id)?.e.x ?? 0);
+    if (next > stage) return () => { if (this.target === id) advance(next); };
+  }
 
   activity(world: AgentWorld) {
     if (this.cardsMoving || this.cue.eat || this.expansion < 1 || this.cue.approvalHold) return 'active' as const;
@@ -101,6 +125,7 @@ export class ChatScene implements WorldScene {
     this.target = null;
     this.expansion = 1;
     this.cue = {};
+    this.cardsMoving = false;
   }
 
   tick(dt: number, world: AgentWorld): void {

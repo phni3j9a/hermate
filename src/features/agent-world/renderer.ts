@@ -6,6 +6,7 @@ import {
   ClipOp, PaintStyle, Skia, StrokeCap, StrokeJoin,
   type SkCanvas, type SkColor, type SkImage, type SkPaint, type SkPath, type SkPathBuilder, type SkPicture,
 } from '@shopify/react-native-skia';
+import { returningClip } from './chat-scene';
 import { clamp, lerp, TAU } from './constants';
 import { COS, RING_POINTS, SIN } from './outline';
 import type { AgentWorld } from './world';
@@ -51,7 +52,7 @@ function safeDispose(obj: { dispose?: () => void } | null | undefined): void {
 /** The 96-point quadratic outline (mock Mate.path()); tiny Mates keep a smooth 48-point subset. */
 function outlinePath(m: Mate): SkPath {
   const X = m.px, Y = m.py;
-  const step = m.R.x < 42 && m.e.x < 0.01 ? 2 : 1;
+  const step = (m.R.x < 42 || m.R.t === 0) && m.e.x < 0.01 ? 2 : 1;
   const b = builderOf();
   const last = N - step;
   b.moveTo((X[last] + X[0]) / 2, (Y[last] + Y[0]) / 2);
@@ -286,10 +287,16 @@ export function renderWorldPicture(
   under?: (canvas: SkCanvas) => void,
   clip?: Region,
   over?: (canvas: SkCanvas) => void,
+  chatGround?: { id: string; color: string },
 ): SkPicture {
   const recorder = Skia.PictureRecorder();
   const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, width, height));
-  canvas.clear(TRANSPARENT);
+  const face = chatGround && world.matesById.get(chatGround.id);
+  if (chatGround && face) {
+    const wash = Skia.Color(chatGround.color);
+    wash[3] = clamp(face.e.x, 0, 1);
+    canvas.clear(wash);
+  } else canvas.clear(TRANSPARENT);
   if (under) {
     canvas.save();
     under(canvas);
@@ -308,8 +315,17 @@ export function renderWorldPicture(
     }
   }
   const viewport = clip ?? { x0: 0, y0: 0, x1: width, y1: height };
-  for (const m of order) if (!m.outside(viewport)) drawMate(canvas, m, world, photos, paint);
+  for (const m of order) if (m !== face && !m.outside(viewport)) drawMate(canvas, m, world, photos, paint);
   if (clip) canvas.restore();
+  if (face) {
+    const edge = clip && returningClip(clip, face.e.x, width, height);
+    if (edge) {
+      canvas.save();
+      canvas.clipRect(Skia.XYWHRect(edge.x0, edge.y0, edge.x1 - edge.x0, edge.y1 - edge.y0), ClipOp.Intersect, false);
+    }
+    drawMate(canvas, face, world, photos, paint);
+    if (edge) canvas.restore();
+  }
   if (over) over(canvas);
   const picture = recorder.finishRecordingAsPicture();
   safeDispose(recorder);

@@ -268,6 +268,9 @@ export class HermesClient {
   private endpoint?: SocketTicket;
   private providerLogin?: AbortController;
   private generation = 0;
+  private profileRead?: Promise<ProfileRow[]>;
+  private profileIssued = 0;
+  private profileApplied = 0;
   private identity = 0;
   // Retained after exhaustion for foreground recovery, cleared on success or explicit cancellation.
   private retry?: { next: number; timer?: ReturnType<typeof setTimeout> };
@@ -320,6 +323,7 @@ export class HermesClient {
   // A redial invalidates attempts but retains the identity, cookie callback and replay cursors.
   private stop() {
     this.generation++;
+    this.profileRead = undefined;
     clearTimeout(this.retry?.timer);
     this.retry = undefined;
     this.endpoint = undefined;
@@ -730,12 +734,24 @@ export class HermesClient {
     if (!this.rpc) return Promise.reject(Error('Not connected'));
     return this.rpc.request<T>(method, params, timeoutMs);
   }
-  async refreshProfiles(): Promise<ProfileRow[]> {
+  /** Only passive readers may join an in-flight request. Post-write and recovery reads must be fresh. */
+  refreshProfiles(joinPending = false): Promise<ProfileRow[]> {
+    if (joinPending && this.profileRead) return this.profileRead;
     const g = this.generation;
-    const { profiles } = await this.readRpc<{ profiles: ProfileRow[] }>('profiles.list', {});
-    this.check(g);
-    this.update({ profiles });
-    return profiles;
+    const request = ++this.profileIssued;
+    const read = this.readRpc<{ profiles: ProfileRow[] }>('profiles.list', {}).then(({ profiles }) => {
+      this.check(g);
+      // Only a newer success supersedes this response. A later request can still fail.
+      if (request < this.profileApplied) return this.snap.profiles;
+      this.profileApplied = request;
+      if (JSON.stringify(profiles) === JSON.stringify(this.snap.profiles)) return this.snap.profiles;
+      this.update({ profiles });
+      return profiles;
+    }).finally(() => {
+      if (this.profileRead === read) this.profileRead = undefined;
+    });
+    this.profileRead = read;
+    return read;
   }
   onEvent(handler: (event: GatewayEvent) => void): () => void { return this.hub.onAny(handler); }
   on<K extends GatewayEventName>(type: K, handler: (event: GatewayEvent<K>) => void): () => void {

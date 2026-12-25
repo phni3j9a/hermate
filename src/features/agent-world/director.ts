@@ -60,10 +60,10 @@ export function nextFrame(world: AgentWorld, movingAnchor = false): FramePace | 
 }
 
 /** One pending frame or wake timer. Input bypasses both idle throttling and sleep. */
-export function frameLoop(draw: (dt: number, elapsed: number) => FramePace, idleFps: 30 | 60 = 30) {
+export function frameLoop(draw: (dt: number, elapsed: number) => FramePace, idleFps: 30 | 60 = 30,
+  clock: { last: number | null; step?: number } = { last: null }) {
   let raf: number | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let last: number | null = null;
   const interval = 1000 / idleFps;
   let nextIdle: number | null = null;
   let lastActive = -Infinity;
@@ -82,8 +82,10 @@ export function frameLoop(draw: (dt: number, elapsed: number) => FramePace, idle
     if (stopped) return;
     raf = null;
     if (nextIdle !== null && ts < nextIdle - 1) return schedule();
-    const elapsed = last === null ? 1 / 60 : Math.max(0, (ts - last) / 1000);
-    last = ts;
+    // A new scene inherits this window's cadence, not the time spent waiting for a blink.
+    const elapsed = clock.last === null ? clock.step ?? 1 / 60 : Math.max(0, (ts - clock.last) / 1000);
+    if (elapsed > 0 && elapsed <= MAX_FRAME_STEP) clock.step = elapsed;
+    clock.last = ts;
     const dt = Math.min(MAX_FRAME_STEP, Math.max(0.001, elapsed));
     // Only a parked clock (e.g. chat awaiting a blink) must catch up to wall time.
     const pace = draw(dt, sleeping ? elapsed : dt);
@@ -97,10 +99,11 @@ export function frameLoop(draw: (dt: number, elapsed: number) => FramePace, idle
     } else nextIdle = null;
     if (typeof pace === 'number') timer = setTimeout(wake, Math.ceil(pace * 1000));
     else if (pace) schedule();
-    else last = null;
+    else clock.last = null;
   }
   function stop() {
     stopped = true;
+    if (sleeping) clock.last = null;
     if (raf !== null) cancelAnimationFrame(raf);
     if (timer !== null) clearTimeout(timer);
     raf = timer = null;

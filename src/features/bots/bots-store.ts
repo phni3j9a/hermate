@@ -85,7 +85,7 @@ function ownerFor(
 export type RosterStatus = BotStatus & { question?: boolean; attentionSessionId?: string; sideActive?: boolean };
 type RosterSnapshot = { live: BotStatus; sessions: SideChatSessionLike[] };
 /** BotStatus per Bot, plus `question`: what it waits on is a question (clarify) rather than an approval. */
-export function useRosterStatus(rows: ProfileRow[], seen?: BotsLocalState['sessionSeen']): Record<string, RosterStatus> {
+export function useRosterStatus(rows: ProfileRow[], seen?: BotsLocalState['sessionSeen'], refreshDelay?: () => number): Record<string, RosterStatus> {
   const client = useHermesClient();
   const { origin, username } = useAuthState();
   const owner = JSON.stringify([origin, username]);
@@ -125,13 +125,15 @@ export function useRosterStatus(rows: ProfileRow[], seen?: BotsLocalState['sessi
       setStatus(prev => Object.fromEntries(results.map((r,i) => r.status === 'fulfilled'
         ? r.value : [targets[i].name, prev[targets[i].name] ?? { live: {}, sessions: [] }])));
     }
-    void refresh();
+    const delay = refreshDelay?.();
+    if (delay) timer = setTimeout(refresh, delay);
+    else void refresh();
     const off = client.onEvent(e => {
       if (!['message.complete', 'sessions.changed', 'approval.request', 'clarify.request'].includes(e.type) && !e.type.endsWith('.settled')) return;
       clearTimeout(timer); timer = setTimeout(refresh, 800);
     });
     return () => { generation++; clearTimeout(timer); off(); };
-  }, [client, targets, owner]));
+  }, [client, targets, owner, refreshDelay]));
   return useMemo(() => Object.fromEntries(rows.map((row) => {
     const { name } = row;
     const notes = prompts[name];

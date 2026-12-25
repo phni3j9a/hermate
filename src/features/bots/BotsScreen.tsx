@@ -28,7 +28,7 @@ import type { BotsStackScreenProps } from '../../navigation/types';
 import { currentAccount } from '../../storage/account-data';
 import { getPrefs, updatePrefs, usePrefs } from '../../storage/prefs-store';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
-import { headline, type MateState, type ViewState } from '../agent-world';
+import { headline, TeamScene, type MateState, type ViewState } from '../agent-world';
 import { TeamView, useAgentWorld, type TeamItem, type TeamRowTarget } from '../agent-world/react';
 import type { FeedPoint } from '../agent-world/team-feed';
 import { useTeamFeed } from '../agent-world/use-team-feed';
@@ -335,7 +335,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const focused = useIsFocused();
   const local = useBotsLocal();
   const collapsed = local.collapsed ?? {};
-  const chats = useRosterStatus(rows, local.sessionSeen);
+  const refreshDelay = useCallback(() =>
+    !world.reducedMotion && world.mates.some(m => m.e.x > 0.003) ? 320 : 0, [world]);
+  const chats = useRosterStatus(rows, local.sessionSeen, refreshDelay);
   const inbox = useInbox();
   const { saveMeta } = useBotActions();
   const toast = useToast();
@@ -562,6 +564,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
   const openInbox = () => navigation.navigate('Main', featureLink(getPrefs().pinnedTabs, 'inbox'));
   const openBot = useCallback((profile: string) => {
+    if (!navigation.isFocused()) return;
     const st = status[profile];
     const sessionId = st?.attention ? st.attentionSessionId : undefined;
     navigation.navigate('BotChat', sessionId ? { profile, sessionId } : { profile });
@@ -919,14 +922,17 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         setRoomAttention(read.some((p) => !!p.attention));
       }
     };
-    void load();
+    // Keep first load immediate. On return let the expanded face start shrinking before the room fan-out.
+    const delay = refreshDelay();
+    if (delay) timer = setTimeout(load, delay);
+    else void load();
     const off = client.onEvent((e) => {
       if (e.type !== 'groups.changed') return;
       clearTimeout(timer);
       timer = setTimeout(() => void load(), 500);
     });
     return () => { active = false; clearTimeout(timer); loadRooms.current = async () => {}; off(); };
-  }, [api, client, state, setRoomAttention, account]));
+  }, [api, client, state, setRoomAttention, account, refreshDelay]));
 
   useEffect(() => {
     if (!filter.startsWith('folder:')) return;
@@ -953,7 +959,16 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     }
     const next = computeTargets();
     setRowTargets((prev) => (prev && sameTargets(prev, next) ? prev : next));
-  }, [listing, computeTargets, bodySize.height]);
+  }, [listing, focused, computeTargets, bodySize.height]);
+
+  const openListBot = (id: string) => {
+    if (!navigation.isFocused() || !(world.scene instanceof TeamScene)) return;
+    const latest = computeTargets();
+    world.scene.syncRows(world, latest, bodySizeRef.current);
+    setRowTargets(latest);
+    setHandoffSkipped(false);
+    openBot(id);
+  };
 
   const toggleList = () => {
     if (asking) return;
@@ -1164,7 +1179,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                         accessibilityLabel={[bot.name, bot.tag, stateWord, preview, time, bot.attention ? '要対応' : '',
                           sideActive ? 'サイドチャットに更新あり' : ''].filter(Boolean).join('、')}
                         menuLabel={`${bot.name}のメニュー`}
-                        onPress={() => openBot(mateId)}
+                        onPress={() => openListBot(mateId)}
                         onMenu={() => openMenu(mateId)}
                         highlighted={menu.open && menu.profile === mateId}
                       />
