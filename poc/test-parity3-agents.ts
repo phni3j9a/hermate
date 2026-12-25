@@ -23,7 +23,18 @@ mock.module('react', () => ({
   useRef: (current: any) => useState({ current })[0],
   useCallback: (fn: Function) => fn,
   useMemo: (fn: Function) => fn(),
-  useEffect: (fn: Function) => { const i = cursor++; if (!(i in slots)) { slots[i] = true; cleanups.push(fn() || noop); } },
+  useEffect: (fn: Function, deps?: any[]) => {
+    const i = cursor++;
+    const prev = slots[i] as { deps?: any[]; cleanup: Function } | undefined;
+    const changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length
+      || deps.some((dep, index) => !Object.is(dep, prev.deps![index]));
+    if (!changed) return;
+    if (prev) prev.cleanup();
+    const cleanup = fn();
+    const entry = { deps, cleanup: typeof cleanup === 'function' ? cleanup : noop };
+    slots[i] = entry;
+    cleanups.push(entry.cleanup);
+  },
   useSyncExternalStore: (_s: any, read: Function) => read(),
 }));
 mock.module('react-native', () => ({
@@ -58,8 +69,13 @@ mock.module('../src/features/bots/look-carousel', () => ({ LookCarousel: 'LookCa
 mock.module('../src/features/bots/stroke-canvas', () => ({ StrokeCanvas: 'StrokeCanvas' }));
 mock.module('../src/features/bots/agent-color-picker', () => ({ AgentColorPicker: 'AgentColorPicker' }));
 mock.module('../src/features/bots/draft-model-list', () => ({ DraftModelList: 'DraftModelList' }));
+const inheritCalls: { from: string; to: string }[] = [];
 mock.module('../src/hermes/bots/skill-inheritance', () => ({
-  formatSkillInheritanceResult: () => '', inheritSkills: async () => ({ items: [] }),
+  formatSkillInheritanceResult: (result: { copied: number }) => `引き継ぎ結果: ${result.copied}件`,
+  inheritSkills: async (_client: any, from: string, to: string) => {
+    inheritCalls.push({ from, to });
+    return { items: [], copied: 1 };
+  },
 }));
 
 const profile = 'b';
@@ -71,7 +87,8 @@ const actionCalls = { createBot: [] as any[], configure: [] as any[], saveMeta: 
 const soulSaves: string[] = [];
 const feedback: string[] = [];
 let autoConfig: any = {}, autoConfigError: unknown = null, autoConfigGetGate: Promise<void> | null = null;
-let autoConfigPutError: unknown = null, autoConfigPin = false, saveMetaGate: Promise<void> | null = null;
+let autoConfigGetErrorOnce: unknown = null;
+let autoConfigPin = false, saveMetaGate: Promise<void> | null = null;
 const autoConfigPuts: { path: string; body: any }[] = [];
 const client = {
   async readRpc(method: string, params: any) {
@@ -94,7 +111,6 @@ const client = {
   async requestHttp(path: string, init?: RequestInit) {
     if (path.startsWith('/api/config?') && init?.method === 'PUT') {
       const body = JSON.parse(String(init.body ?? '{}')); autoConfigPuts.push({ path, body });
-      if (autoConfigPutError) throw autoConfigPutError;
       const next = body?.config?.bot_desktop?.auto_start;
       if (!autoConfigPin && typeof next === 'boolean') autoConfig = { ...autoConfig, bot_desktop: { ...(autoConfig.bot_desktop ?? {}), auto_start: next } };
       return new Response('{"ok":true}', { status: 200 });
@@ -104,6 +120,7 @@ const client = {
   async requestJson(path: string) {
     if (!path.startsWith('/api/config?')) throw Error('No HTTP session');
     if (autoConfigGetGate) await autoConfigGetGate;
+    if (autoConfigGetErrorOnce) { const error = autoConfigGetErrorOnce; autoConfigGetErrorOnce = null; throw error; }
     if (autoConfigError) throw autoConfigError;
     return JSON.parse(JSON.stringify(autoConfig));
   },
@@ -301,10 +318,13 @@ const openEdit = (t: any) => { oneOf(t, (n) => typeof n.type === 'function' && n
 const editName = (t: any) => oneOf(t, (n) => n.type === 'TextField' && n.props.label === '名前', 'edit name');
 const pickModel = (t: any, value: string) => { oneOf(t, (n) => n.type === 'PillRow' && n.props.label === 'モデル', 'model pill').props.onChange(value); };
 const editSave = (t: any) => { oneOf(t, (n) => n.type === 'MockPage' && n.props.title === '名前と説明を編集', 'edit page').props.act.onPress(); };
-const createSave = (t: any) => { oneOf(t, (n) => n.type === 'PrimaryButton' && ['追加する', '再試行'].includes(n.props.label), 'create save').props.onPress(); };
+const createSave = (t: any) => { oneOf(t, (n) => n.type === 'PrimaryButton' && n.props.label === '追加する', 'create save').props.onPress(); };
+const doneRetry = (t: any) => oneOf(t, (n) => n.type === 'PrimaryButton' && n.props.label === '再試行', 'done retry');
+const doneList = (t: any) => oneOf(t, (n) => n.type === 'PrimaryButton' && n.props.label === '一覧へ', 'done list');
+const skillSource = { name: 'source-bot', path: 'source-bot', display_name: 'ソース', description: '', ui_meta: {}, skill_count: 2 };
 function resetAuto(config: any = {}) {
-  autoConfig = config; autoConfigError = null; autoConfigGetGate = null; autoConfigPutError = null; autoConfigPin = false;
-  autoConfigPuts.length = 0; saveMetaGate = null;
+  autoConfig = config; autoConfigError = null; autoConfigGetGate = null; autoConfigGetErrorOnce = null; autoConfigPin = false;
+  autoConfigPuts.length = 0; saveMetaGate = null; inheritCalls.length = 0;
   profiles = [row]; modelWrites = []; feedback.length = 0; createSlug = 'new-bot';
   for (const list of [actionCalls.createBot, actionCalls.configure, actionCalls.saveMeta, actionCalls.deleteBot]) list.length = 0;
   prefs.favoriteModels = []; prefs.hiddenModels = []; prefs.hiddenProviders = [];
@@ -349,7 +369,7 @@ for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true
   editName(t).props.onChangeText('取得失敗でも保存'); const next = mount.render(); editSave(next); await Bun.sleep(10);
   assert.equal(autoConfigPuts.length, 0); assert.equal(actionCalls.saveMeta.at(-1).title, '取得失敗でも保存'); assert.deepEqual(nav.calls, [['goBack']]);
 }
-// Edit: failed write keeps the loaded value, reports the reason, and retries on the next save.
+// Edit: failed write reports the reason and retries the selected value on the next save.
 {
   resetAuto({ bot_desktop: { auto_start: true } }); autoConfigPin = true;
   const nav = navMock(), mount = mountEditScreen(nav);
@@ -359,6 +379,23 @@ for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true
   assert.equal(autoRowOf(t).props.toggle.value, false); assert.equal(autoConfig.bot_desktop.auto_start, true);
   autoConfigPin = false; editSave(t); await Bun.sleep(10);
   assert.equal(autoConfigPuts.length, 2); assert.equal(autoConfig.bot_desktop.auto_start, false); assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Edit: PUT applied but its verification GET failed leaves loaded unknown; reverting to the first value still re-sends it.
+{
+  resetAuto({ bot_desktop: { auto_start: true } });
+  const nav = navMock(), mount = mountEditScreen(nav);
+  mount.render(); await Bun.sleep(5); let t = mount.render(); openEdit(t); t = mount.render();
+  autoRowOf(t).props.toggle.onChange(false); t = mount.render();
+  autoConfigGetErrorOnce = Error('Not connected');
+  editSave(t); await Bun.sleep(10); t = mount.render();
+  assert.equal(nav.calls.length, 0);
+  assert.equal(autoConfigPuts.length, 1); assert.equal(autoConfig.bot_desktop.auto_start, false, 'PUT applied before the read-back failed');
+  assert.match(feedback.at(-1) ?? '', /保存結果を確認できませんでした/);
+  assert.equal(autoRowOf(t).props.toggle.value, false);
+  autoRowOf(t).props.toggle.onChange(true); t = mount.render(); editSave(t); await Bun.sleep(10);
+  assert.equal(autoConfigPuts.length, 2, 'reverted value is re-sent because loaded is unknown');
+  assert.deepEqual(autoConfigPuts.at(-1), { path: '/api/config?profile=b', body: { config: { bot_desktop: { auto_start: true } } } });
+  assert.equal(autoConfig.bot_desktop.auto_start, true); assert.deepEqual(nav.calls, [['goBack']]);
 }
 // Edit: a save started while GET is pending waits on saveMeta while GET completes true; it must not PUT stale false.
 {
@@ -394,21 +431,72 @@ for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true
   assert.deepEqual(autoConfigPuts, [{ path: '/api/config?profile=new-bot', body: { config: { bot_desktop: { auto_start: false } } } }]);
   assert.equal(autoConfig.bot_desktop.auto_start, false); assert.deepEqual(nav.calls, [['goBack']]);
 }
-// Create: setting-only failure shows a short notice, retries without re-creating, and still saves the chosen model.
+// Create: auto-start failure still applies the chosen model; the completion screen reports created + reason and retries only the setting.
 {
   const { nav, mount, t: first } = createReady({ details: true, prepare: () => { prefs.favoriteModels = [{ provider: 'p1', model: 'm1' }]; autoConfigPin = true; } });
   pickModel(first, 'p1\0m1'); let t = mount.render(); createSave(t); await Bun.sleep(10); t = mount.render();
-  assert.equal(actionCalls.createBot.length, 1); assert.equal(autoConfigPuts.length, 1); assert.equal(modelWrites.length, 0);
+  assert.equal(actionCalls.createBot.length, 1); assert.equal(actionCalls.saveMeta.length, 1);
+  assert.equal(autoConfigPuts.length, 1); assert.equal(modelWrites.length, 1); assert.equal(modelWrites[0].model, 'm1');
   const notice = createdNotice(t);
-  assert.match(notice.props.text, /画面を自動起動/); assert.match(notice.props.text, /編集画面/); assert.equal(notice.props.action, undefined);
+  assert.match(notice.props.text, /画面を自動起動/); assert.match(notice.props.text, /反映されませんでした/); assert.match(notice.props.text, /編集画面/);
   assert.ok(!collect(t).some((n) => n.type === 'PrimaryButton' && n.props.label === '追加する'));
-  assert.equal(oneOf(t, (n) => n.type === 'PrimaryButton' && n.props.label === '再試行', 'retry').props.label, '再試行');
-  assert.match(feedback.at(-1) ?? '', /反映されませんでした/); assert.ok(!notice.props.text.includes('反映されませんでした'));
   assert.deepEqual(nav.calls, []);
-  autoConfigPin = false; createSave(t); await Bun.sleep(10); t = mount.render();
-  assert.equal(actionCalls.createBot.length, 1); assert.equal(autoConfigPuts.length, 2); assert.equal(modelWrites.length, 1); assert.equal(modelWrites[0].model, 'm1');
+  autoConfigPin = false; doneRetry(t).props.onPress(); await Bun.sleep(10); t = mount.render();
+  assert.equal(actionCalls.createBot.length, 1); assert.equal(actionCalls.saveMeta.length, 1);
+  assert.equal(autoConfigPuts.length, 2); assert.equal(modelWrites.length, 1);
   assert.equal(autoConfig.bot_desktop.auto_start, true); assert.ok(!collect(t).some((n) => n.type === 'NoticeBar' && String(n.props.text).includes('作成済み')));
-  assert.deepEqual(nav.calls, [['goBack']]);
+  assert.deepEqual(nav.calls, []);
+  doneList(t).props.onPress(); assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Create: auto-start failure still asks the expensive-model confirmation and inherits skills once; retry repeats neither.
+{
+  const { nav, mount } = createReady({ details: true, prepare: () => {
+    profiles = [row, skillSource]; prefs.favoriteModels = [{ provider: 'p1', model: 'expensive' }]; autoConfigPin = true;
+  } });
+  await Bun.sleep(0);
+  let t = mount.render();
+  pickModel(t, 'p1\0expensive');
+  const crew = oneOf(t, (n) => n.type === 'CrewPicker', 'skill picker');
+  assert.deepEqual(crew.props.profiles.map((p: any) => p.name), ['source-bot']);
+  crew.props.onChange('source-bot'); t = mount.render();
+  createSave(t); await Bun.sleep(10); t = mount.render();
+  assert.equal(actionCalls.createBot.length, 1); assert.equal(actionCalls.saveMeta.length, 1);
+  assert.equal(autoConfigPuts.length, 1); assert.equal(modelWrites.length, 1); assert.equal(modelWrites[0].model, 'expensive');
+  assert.equal(inheritCalls.length, 0, 'inheritance waits for the model confirmation'); assert.deepEqual(nav.calls, []);
+  oneOf(t, (n) => n.type === 'ConfirmDialog' && n.props.visible === true, 'confirm dialog').props.onConfirm();
+  await Bun.sleep(10); t = mount.render();
+  assert.equal(autoConfigPuts.length, 1, 'auto_start is not re-sent on model confirmation');
+  assert.equal(modelWrites.length, 2); assert.equal(modelWrites[1].confirm_expensive_model, true);
+  assert.deepEqual(inheritCalls, [{ from: 'source-bot', to: 'new-bot' }]);
+  assert.match(createdNotice(t).props.text, /作成済み/);
+  assert.ok(collect(t).some((n) => n.type === 'Text' && String(n.props.children).includes('引き継ぎ結果: 1件')));
+  autoConfigPin = false;
+  const retry = doneRetry(t);
+  retry.props.onPress(); retry.props.onPress(); await Bun.sleep(10); t = mount.render();
+  assert.equal(autoConfigPuts.length, 2, 'double tap sends only one retry PUT');
+  assert.equal(actionCalls.createBot.length, 1); assert.equal(actionCalls.saveMeta.length, 1);
+  assert.equal(modelWrites.length, 2); assert.deepEqual(inheritCalls, [{ from: 'source-bot', to: 'new-bot' }]);
+  assert.equal(autoConfig.bot_desktop.auto_start, true);
+  assert.ok(!collect(t).some((n) => n.type === 'NoticeBar' && String(n.props.text).includes('作成済み')));
+  assert.ok(collect(t).some((n) => n.type === 'Text' && String(n.props.children).includes('引き継ぎ結果: 1件')));
+  assert.deepEqual(nav.calls, []);
+  doneList(t).props.onPress(); assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Create: cancelling the expensive-model confirmation keeps the failed auto-start for retry without re-sending or applying the model.
+{
+  const { nav, mount, t: first } = createReady({ details: true, prepare: () => { prefs.favoriteModels = [{ provider: 'p1', model: 'expensive' }]; autoConfigPin = true; } });
+  pickModel(first, 'p1\0expensive'); let t = mount.render(); createSave(t); await Bun.sleep(10); t = mount.render();
+  assert.equal(autoConfigPuts.length, 1); assert.equal(modelWrites.length, 1);
+  oneOf(t, (n) => n.type === 'ConfirmDialog' && n.props.visible === true, 'confirm dialog').props.onCancel();
+  await Bun.sleep(10); t = mount.render();
+  assert.equal(autoConfigPuts.length, 1, 'skip does not re-send auto_start');
+  assert.equal(modelWrites.length, 1, 'skip does not apply the model');
+  assert.equal(actionCalls.createBot.length, 1); assert.deepEqual(nav.calls, []);
+  assert.match(createdNotice(t).props.text, /画面を自動起動/);
+  autoConfigPin = false; doneRetry(t).props.onPress(); await Bun.sleep(10); t = mount.render();
+  assert.equal(autoConfigPuts.length, 2); assert.equal(autoConfig.bot_desktop.auto_start, true);
+  assert.ok(!collect(t).some((n) => n.type === 'NoticeBar' && String(n.props.text).includes('作成済み')));
+  doneList(t).props.onPress(); assert.deepEqual(nav.calls, [['goBack']]);
 }
 // Create: model confirmation re-entry saves the model and does not repeat the auto_start PUT.
 {
@@ -521,7 +609,7 @@ for (const text of ['placeholder="名前"', 'placeholder="担当する仕事"', 
   assert.ok(create.includes(text), `BotCreate has ${text}`);
 }
 assert.ok(create.indexOf('placeholder="名前"') < create.indexOf('placeholder="担当する仕事"'));
-const addLabel = create.indexOf("'追加する'");
+const addLabel = create.indexOf('label="追加する"');
 assert.ok(create.indexOf('placeholder="担当する仕事"') < addLabel);
 assert.ok(addLabel < create.indexOf('{!advanced ? detailsToggle'));
 assert.ok(create.includes('<CrewPicker label="スキルを引き継ぐ"'));

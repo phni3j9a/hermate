@@ -1,4 +1,5 @@
 import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../hermes/transport/client';
+import { isOwnProfileAlias, UnsafeProfileTargetError } from '../../../hermes/transport/profile-guard';
 import type {
   AdmissionStatus, CanonicalCorrectionResult,
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult, TranscriptMessage,
@@ -464,10 +465,7 @@ const unrouted = (e: unknown) => {
   return code === 4006 || code === 4064 || code === 4090 || RPC_UNROUTED.has(String(data?.reason ?? message));
 };
 function configPath(profile: string) {
-  // HTTP treats an empty / whitespace profile and `?profile=current` as the dashboard's own profile
-  // (web_server_profiles.py `_is_current_profile`), so never let either name travel as a chosen Agent.
-  if (!profile.trim()) throw Error('Agent の指定が空のため、設定を読み書きできません');
-  if (profile.trim().toLowerCase() === 'current') throw Error('「current」という名前の Agent の設定はこの接続では読み書きできません');
+  if (isOwnProfileAlias(profile)) throw new UnsafeProfileTargetError(profile);
   return '/api/config?profile=' + encodeURIComponent(profile);
 }
 const configReasoning = async (t: ChatTransport, profile: string) =>
@@ -554,73 +552,42 @@ export async function setProfileApprovalMode(t: ChatTransport, profile: string, 
   if ((await configApproval(t, profile)) !== mode)
     throw Error('承認の設定がサーバーに反映されませんでした（管理者が固定されている可能性があります）');
 }
-// ---- Agent edit screen's 画面を自動起動 (bot_desktop.auto_start) ----
+// Only an absent key takes Hermes' default. A malformed response must not enable editing or verify a PUT.
 const isPlainRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-/** A present boolean, or an absent setting (present: false, value: false); malformed responses return null. */
-const autoStartOf = (cfg: unknown): { value: boolean; present: boolean } | null => {
+function autoStartOf(cfg: unknown): boolean | undefined | null {
   if (!isPlainRecord(cfg)) return null;
-  if (cfg.bot_desktop === undefined) return { value: false, present: false };
+  if (cfg.bot_desktop === undefined) return undefined;
   if (!isPlainRecord(cfg.bot_desktop)) return null;
   const raw = cfg.bot_desktop.auto_start;
-  if (raw === undefined) return { value: false, present: false };
-  return typeof raw === 'boolean' ? { value: raw, present: true } : null;
-};
-const httpStatusOf = (e: unknown): number | null => {
-  const status = (e as { status?: unknown } | null)?.status;
-  if (typeof status === 'number' && Number.isFinite(status)) return status;
-  const found = /(?:Gateway )?HTTP (\d{3})\b/.exec(e instanceof Error ? e.message : String(e));
-  return found ? Number(found[1]) : null;
-};
-const configUnavailable = (e: unknown) => {
-  const status = httpStatusOf(e);
-  return noHttp(e) || status === 404 || status === 405 || status === 501 || e instanceof SyntaxError;
-};
-const autoStartError = (verb: '取得' | '保存', e: unknown): Error => {
-  if (noHttp(e)) return Error(`この接続では「画面を自動起動」の設定を${verb}できません（HTTP セッションがありません）`);
-  const status = httpStatusOf(e);
-  if (configUnavailable(e))
-    return Error(`このサーバーは「画面を自動起動」の設定に対応していません${status ? `（HTTP ${status}）` : ''}`);
-  return Error(`「画面を自動起動」の設定を${verb}できませんでした（${e instanceof Error ? e.message : String(e)}）`);
-};
-/** `bot_desktop.auto_start` for the edit screen. Unset reads as false; malformed responses are a load failure. */
+  return raw === undefined || typeof raw === 'boolean' ? raw : null;
+}
+function autoStartError(action: '取得' | '保存' | '確認', e: unknown): Error {
+  const status = (e as { status?: number })?.status ?? Number(/HTTP (\d{3})\b/.exec(String(e))?.[1]);
+  const unsupported = status === 404 || status === 405 || status === 501 || e instanceof SyntaxError;
+  const reason = noHttp(e) ? 'HTTP セッションがありません'
+    : unsupported ? `このサーバーは対応していません${status ? `（HTTP ${status}）` : ''}`
+    : e instanceof Error ? e.message : String(e);
+  const message = action === '確認' ? '保存結果を確認できませんでした' : `設定を${action}できませんでした`;
+  return Error(`「画面を自動起動」の${message}（${reason}）`);
+}
 export async function getBotDesktopAutoStart(t: ChatTransport, profile: string): Promise<boolean> {
   const path = configPath(profile);
-  let cfg: unknown;
-  try {
-    cfg = await t.requestJson<unknown>(path);
-  } catch (e) {
-    throw autoStartError('取得', e);
-  }
-  const actual = autoStartOf(cfg);
-  if (!actual) throw Error('「画面を自動起動」の設定を取得できませんでした（サーバーの応答が不正です）');
-  return actual.value;
+  const cfg = await t.requestJson<unknown>(path).catch((e) => { throw autoStartError('取得', e); });
+  const value = autoStartOf(cfg);
+  if (value === null) throw Error('「画面を自動起動」の設定を取得できませんでした（サーバーの応答が不正です）');
+  return value ?? false;
 }
-/** Deep-merge only `bot_desktop.auto_start` into that profile's config.yaml, then verify the boolean by reading back.
- *  A missing / non-boolean read-back is never accepted as `false` (a managed key is silently stripped by Hermes). */
 export async function setBotDesktopAutoStart(t: ChatTransport, profile: string, enabled: boolean): Promise<void> {
-  if (typeof enabled !== 'boolean')
-    throw Error('「画面を自動起動」の設定値は true か false で指定してください');
+  if (typeof enabled !== 'boolean') throw Error('「画面を自動起動」の設定値は true か false で指定してください');
   const path = configPath(profile);
-  try {
-    // no body `profile`, which Hermes would prefer over the query the test guard checks (isTestHttpWrite)
-    await t.requestHttp(path, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ config: { bot_desktop: { auto_start: enabled } } }),
-    });
-  } catch (e) {
-    throw autoStartError('保存', e);
-  }
-  let cfg: unknown;
-  try {
-    cfg = await t.requestJson<unknown>(path);
-  } catch (e) {
-    if (noHttp(e)) throw Error('「画面を自動起動」の設定を保存しましたが、反映を確認できませんでした（HTTP セッションがありません）');
-    if (configUnavailable(e)) throw Error('「画面を自動起動」の設定を保存しましたが、このサーバーでは反映を確認できませんでした');
-    throw Error(`「画面を自動起動」の設定を保存しましたが、反映を確認できませんでした（${e instanceof Error ? e.message : String(e)}）`);
-  }
-  const actual = autoStartOf(cfg);
-  if (!actual || !actual.present || actual.value !== enabled)
-    throw Error('「画面を自動起動」の設定がサーバーに反映されませんでした（このサーバーが未対応、または管理者が固定している可能性があります）');
+  await t.requestHttp(path, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ config: { bot_desktop: { auto_start: enabled } } }),
+  }).catch((e) => { throw autoStartError('保存', e); });
+  // Hermes may silently drop a managed key. Even an explicit false must be present on read-back.
+  const cfg = await t.requestJson<unknown>(path).catch((e) => { throw autoStartError('確認', e); });
+  if (autoStartOf(cfg) !== enabled)
+    throw Error('「画面を自動起動」の設定がサーバーに反映されませんでした（未対応、または管理者が固定している可能性があります）');
 }
 type ModelWriteOptions = { confirmExpensive?: boolean };
 export async function setBotModel(t: ChatTransport, profile: string, model: string | null, provider: string | null, opts?: ModelWriteOptions) {

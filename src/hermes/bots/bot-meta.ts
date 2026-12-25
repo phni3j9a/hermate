@@ -1,3 +1,4 @@
+import { isOwnProfileAlias } from '../transport/profile-guard';
 import type { ProfileRow } from '../transport/client';
 import type { ProfilesConfigureResult } from '../vendor/gateway-contract.generated';
 import { faceOf } from '../../components/face-colors';
@@ -73,7 +74,8 @@ export const PROFILE_NAME_PROBLEMS = {
 /** Why `slug` (botProfileIdentity's, so trimmed and lowercased) cannot name a new Bot, or null. */
 export function profileNameProblem(slug: string, existing: readonly string[] = []): keyof typeof PROFILE_NAME_PROBLEMS | null {
   if (!PROFILE_NAME_RE.test(slug)) return 'invalid';
-  if (RESERVED_PROFILE_NAMES.has(slug)) return 'reserved';
+  // Even a valid Hermes name must be addressable by the HTTP config API.
+  if (RESERVED_PROFILE_NAMES.has(slug) || isOwnProfileAlias(slug)) return 'reserved';
   return existing.includes(slug) ? 'exists' : null;
 }
 export interface BotMetaDeps {

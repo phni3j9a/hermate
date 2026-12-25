@@ -40,7 +40,8 @@ type ModelPick = { model: string; provider: string };
 type AutoStartState =
   | { status: 'loading' }
   | { status: 'error'; reason: string }
-  | { status: 'ready'; loaded: boolean; value: boolean };
+  // A failed read-back leaves the saved value unknown, even when the user toggles back.
+  | { status: 'ready'; loaded: boolean | null; value: boolean };
 const modelKey = (choice: { provider: string; model: string }) => `${choice.provider}\0${choice.model}`;
 
 /** The concise model sheet opened from the edit page: favourites first, current even when unlisted, all providers
@@ -254,10 +255,15 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
     }
   }
 
-  async function saveAutoStartIfChanged(snapshot: AutoStartState) {
-    if (snapshot.status !== 'ready' || snapshot.value === snapshot.loaded) return;
-    await setBotDesktopAutoStart(client, profile, snapshot.value);
-    setAutoStart({ status: 'ready', loaded: snapshot.value, value: snapshot.value });
+  async function saveAutoStartIfChanged() {
+    if (autoStart.status !== 'ready' || autoStart.value === autoStart.loaded) return;
+    try {
+      await setBotDesktopAutoStart(client, profile, autoStart.value);
+      setAutoStart({ ...autoStart, loaded: autoStart.value });
+    } catch (e) {
+      setAutoStart({ ...autoStart, loaded: null });
+      throw e;
+    }
   }
 
   async function save(decision?: 'confirm' | 'skip') {
@@ -277,7 +283,6 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
       return;
     }
     setAskModel(null);
-    const autoStartAtSave = autoStart;
     saving.current = true;
     setBusy('save');
     try {
@@ -311,7 +316,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
       }
       if (d !== init.desc.trim()) await configure(profile, { description: d });
       await saveMeta(profile, { title: n, description: d });
-      await saveAutoStartIfChanged(autoStartAtSave);
+      await saveAutoStartIfChanged();
       const needsModel = !!modelPick && (current.state !== 'selected'
         || modelPick.model !== current.choice?.model || modelPick.provider !== current.choice?.provider);
       if (needsModel && modelPick) {
@@ -423,7 +428,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
               {autoStart.status === 'loading'
                 ? '設定を読み込んでいます…'
                 : autoStart.status === 'error'
-                  ? `取得できませんでした: ${autoStart.reason}`
+                  ? autoStart.reason
                   : '画面操作が必要なときに仮想デスクトップを自動で起動します'}
             </Text>
             <CardRow paper icon="tools" label="スキルとツール" value="スキル、ツール、MCP"

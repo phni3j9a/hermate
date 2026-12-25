@@ -412,9 +412,9 @@ for (const [err, setText, getText] of [
   reset(); jsonError = err; await assert.rejects(getBotDesktopAutoStart(client, 'bot'), getText);
 }
 for (const [err, pattern] of [
-  [Error('No HTTP session'), /保存しましたが、反映を確認できませんでした.*HTTP セッション/],
-  [Object.assign(Error('Gateway HTTP 405'), { status: 405 }), /保存しましたが、このサーバーでは反映を確認できませんでした/],
-  [Error('Not connected'), /保存しましたが、反映を確認できませんでした.*Not connected/],
+  [Error('No HTTP session'), /保存結果を確認できませんでした.*HTTP セッション/],
+  [Object.assign(Error('Gateway HTTP 405'), { status: 405 }), /保存結果を確認できませんでした.*対応していません/],
+  [Error('Not connected'), /保存結果を確認できませんでした.*Not connected/],
 ] as const) {
   reset(); jsonError = err; await assert.rejects(setBotDesktopAutoStart(client, 'bot', true), pattern);
 }
