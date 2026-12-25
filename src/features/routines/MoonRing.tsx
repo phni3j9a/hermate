@@ -10,7 +10,7 @@ import {
   ClipOp, PaintStyle, Skia, StrokeCap,
   type SkCanvas, type SkColor, type SkPaint, type SkPathBuilder, type SkPicture,
 } from '@shopify/react-native-skia';
-import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import { faceColors, faceOf } from '../../components';
 import { faceKeyOf, readBotMeta } from '../../hermes/bots/bot-meta';
 import type { ProfileRow } from '../../hermes/transport/client';
@@ -20,8 +20,9 @@ import { TAU } from '../agent-world';
 import { WorldSceneLayer, useAgentWorld } from '../agent-world/react';
 import { drawText } from '../memory/starmap/skia-text';
 import {
-  MoonScene, hexRgb, moonGeometry, profileOf, rgbHex, skyTarget, starNight,
-  type MoonRGB,
+  MoonScene, TAP_BOING, TAP_SMILE, hexRgb, hitMoonEvent, hourAt, moonGeometry, posOf, profileOf, rgbHex,
+  rimA, skyTarget, starNight,
+  type MoonDayLayout, type MoonRGB,
 } from './moon-scene';
 import {
   MOON_CRATERS, StablePictureCache, moonGroundKey, moonOverlayKey, moonPalette, safeDispose,
@@ -40,7 +41,9 @@ export interface MoonRingProps {
   bottomPad: number;
   active: boolean;
   profiles: readonly ProfileRow[];
-  focusRequest: { hour: number } | null;
+  focusRequest: { hour: number; index?: number } | null;
+  nearestNowIndex: number;
+  onAwayChange: (away: boolean) => void;
   onSelect: (index: number) => void;
   onHourChange: (hour: number) => void;
 }
@@ -109,13 +112,21 @@ interface MoonOverlay {
   nowMs: number;
   lineWhite: boolean;
   events: readonly TodayEvent[];
+  layout: MoonDayLayout;
   looks: ReadonlyMap<string, Look>;
   palette: MoonPalette;
 }
 
-/** Moon disc, craters, ticks/numbers, flags and the now badge, without the twinkling star field. */
+/** Mock hm(): hour + 5-minute-rounded minute, wrapped at midnight. */
+function formatHourText(hour: number): string {
+  const h = ((hour % 24) + 24) % 24;
+  const m = Math.round(h * 60) % 1440;
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** Moon disc, craters, ticks/numbers, same-time arcs, flags and the now badge, without the twinkling star field. */
 function drawMoonOverlay(canvas: SkCanvas, paint: SkPaint, o: MoonOverlay): void {
-  const { cx, cy, R, clearBottom, rot, selectedIndex, events: evs, looks: lks, palette } = o;
+  const { cx, cy, R, clearBottom, rot, selectedIndex, events: evs, looks: lks, palette, layout } = o;
   paint.setStyle(PaintStyle.Fill);
   paint.setAlphaf(1);
 
@@ -142,32 +153,56 @@ function drawMoonOverlay(canvas: SkCanvas, paint: SkPaint, o: MoonOverlay): void
   safeDispose(disc);
 
   // 24 ticks and the 8 three-hour numbers, only on the visible arc around the top.
+  // Labels that would collide with the current-time badge are skipped.
+  const nowA = (hourGap(posOf(layout, o.nowHour), rot) / 24) * TAU;
+  const free = (a: number) => Math.abs(a - nowA) * (R - 38) > 34;
   paint.setStyle(PaintStyle.Stroke);
   paint.setStrokeCap(StrokeCap.Round);
   paint.setColor(INK_78);
   for (let hr = 0; hr < 24; hr++) {
-    const a = (hourGap(hr, rot) / 24) * TAU;
-    if (Math.abs(a) > 1.55 || cy - (R - 38) * Math.cos(a) + 12 > clearBottom) continue;
+    if (layout.groups.some((g) => g.n > 1 && g.h === hr)) continue;
+    const a = (hourGap(posOf(layout, hr), rot) / 24) * TAU;
+    if (Math.abs(a) > 1.5 || cy - (R - 38) * Math.cos(a) + 12 > clearBottom) continue;
     canvas.save();
     canvas.translate(cx, cy);
     canvas.rotate((a * 180) / Math.PI, 0, 0);
     paint.setStrokeWidth(hr % 3 === 0 ? 3 : 2);
     canvas.drawLine(0, -R + 9, 0, -R + (hr % 3 === 0 ? 19 : 14), paint);
-    if (hr % 3 === 0) label(canvas, HOUR_LABELS[hr / 3], 0, -R + 38, 13, INK_86);
+    if (hr % 3 === 0 && free(a)) label(canvas, HOUR_LABELS[hr / 3], 0, -R + 38, 13, INK_86);
     canvas.restore();
   }
 
-  // Flags: past (or paused) filled, future outlined in the agent's colour; the selected one a little larger.
-  // Minute schedules can put hundreds of flags in the same pixels. Always draw the selected flag last.
-  let previous = -Infinity;
-  for (let n = 0; n <= evs.length; n++) {
-    if (n === selectedIndex) continue;
-    const i = n === evs.length ? selectedIndex : n;
+  // Same-time occurrences share one 5 dp arc across their allocated slots and one centred time.
+  for (const g of layout.groups) {
+    if (g.n < 2) continue;
+    const w = ((g.b - g.a) / 24) * TAU;
+    const a = (hourGap((g.a + g.b) / 2, rot) / 24) * TAU;
+    if (Math.abs(a) - w / 2 > 1.5) continue;
+    canvas.save();
+    canvas.translate(cx, cy);
+    canvas.rotate((a * 180) / Math.PI, 0, 0);
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setStrokeCap(StrokeCap.Round);
+    paint.setStrokeWidth(5);
+    paint.setColor(INK_78);
+    const arcR = R - 17;
+    if (arcR > 0) {
+      const deg = (w * 180) / Math.PI;
+      canvas.drawArc(Skia.XYWHRect(-arcR, -arcR, arcR * 2, arcR * 2), -90 - deg / 2, deg, false, paint);
+    }
+    if (free(a)) label(canvas, formatHourText(g.h), 0, -R + 43, 13, INK_86);
+    canvas.restore();
+  }
+
+  // Flags sit at each occurrence's own laid-out position with the mock rimA correction.
+  // Past (or paused) filled, future outlined in the agent's colour; always draw the selected flag last.
+  const flagOrder: number[] = [];
+  for (const idx of layout.order) if (idx !== selectedIndex) flagOrder.push(idx);
+  if (selectedIndex >= 0 && selectedIndex < evs.length) flagOrder.push(selectedIndex);
+  for (const i of flagOrder) {
     const ev = evs[i];
     if (!ev) continue;
-    if (i !== selectedIndex && ev.hour - previous < 0.08) continue;
-    previous = ev.hour;
-    const a = (hourGap(ev.hour, rot) / 24) * TAU;
+    const a = rimA(layout.p[i], rot, R);
     if (Math.abs(a) > 1.6) continue;
     const job = ev.routine;
     const paused = !job.enabled && job.state !== 'completed';
@@ -181,12 +216,13 @@ function drawMoonOverlay(canvas: SkCanvas, paint: SkPaint, o: MoonOverlay): void
     paint.setStrokeCap(StrokeCap.Round);
     paint.setStrokeWidth(selected ? 3.2 : 2.6);
     setPaintColor(paint, o.lineWhite ? WHITE : INK, 0.85);
-    canvas.drawLine(0, -R + 3, 0, -R - 24, paint);
-    const tip = selected ? 19 : 15;
+    const y = -R;
+    canvas.drawLine(0, y + 3, 0, y - 28, paint);
+    const tip = selected ? 19 : 17;
     const flag = builderOf()
-      .moveTo(1, -R - 24)
-      .lineTo(tip, -R - 19)
-      .lineTo(1, -R - 13)
+      .moveTo(1, y - 28)
+      .lineTo(tip, y - 22.5)
+      .lineTo(1, y - 16)
       .close()
       .detach();
     if (past || paused) {
@@ -200,7 +236,7 @@ function drawMoonOverlay(canvas: SkCanvas, paint: SkPaint, o: MoonOverlay): void
       setPaintColor(paint, WHITE);
       canvas.drawPath(flag, paint);
       paint.setStyle(PaintStyle.Stroke);
-      paint.setStrokeWidth(2);
+      paint.setStrokeWidth(2.2);
       setPaintColor(paint, hue);
       canvas.drawPath(flag, paint);
     }
@@ -209,7 +245,6 @@ function drawMoonOverlay(canvas: SkCanvas, paint: SkPaint, o: MoonOverlay): void
   }
 
   // Current-time badge inside the rim.
-  const nowA = (hourGap(o.nowHour, rot) / 24) * TAU;
   if (Math.abs(nowA) < 1.5 && cy - (R - 62) * Math.cos(nowA) + 26 <= clearBottom) {
     canvas.save();
     canvas.translate(cx, cy);
@@ -236,7 +271,7 @@ function drawMoonOverlay(canvas: SkCanvas, paint: SkPaint, o: MoonOverlay): void
 
 export function MoonRing({
   events, initialHour, nowHour, nowMs, selectedIndex, moonTop, bottomPad, active, profiles, focusRequest,
-  onSelect, onHourChange,
+  onSelect, onHourChange, nearestNowIndex, onAwayChange,
 }: MoonRingProps) {
   const { theme } = useTheme();
   const { world, invalidate } = useAgentWorld();
@@ -247,7 +282,6 @@ export function MoonRing({
 
   const onSelectRef = useRef(onSelect); onSelectRef.current = onSelect;
   const onHourChangeRef = useRef(onHourChange); onHourChangeRef.current = onHourChange;
-  const eventsRef = useRef(events); eventsRef.current = events;
   const nowHourRef = useRef(nowHour); nowHourRef.current = nowHour;
   const nowMsRef = useRef(nowMs); nowMsRef.current = nowMs;
   const bottomPadRef = useRef(bottomPad); bottomPadRef.current = bottomPad;
@@ -288,6 +322,16 @@ export function MoonRing({
   }
   const scene = sceneRef.current;
 
+  // A whole arc can share the same wall-clock hour. Notify React only at threshold crossings.
+  const lastAway = useRef<boolean | null>(null);
+  const syncAway = useCallback(() => {
+    const goal = scene.layout.p[nearestNowIndex];
+    const away = goal !== undefined && Math.abs(hourGap(goal, scene.rot)) >= 0.3;
+    if (away === lastAway.current) return;
+    lastAway.current = away;
+    onAwayChange(away);
+  }, [scene, nearestNowIndex, onAwayChange]);
+
   const overlayCacheRef = useRef<StablePictureCache<SkPicture> | null>(null);
   const overlayCache = overlayCacheRef.current ?? (overlayCacheRef.current = new StablePictureCache<SkPicture>());
   const paletteRef = useRef<{ key: string; palette: MoonPalette } | null>(null);
@@ -302,11 +346,15 @@ export function MoonRing({
     invalidate();
   }, [selectedIndex, scene, invalidate]);
 
-  const lastFocus = useRef<{ hour: number } | null>(null);
+  const lastFocus = useRef<{ hour: number; index?: number } | null>(null);
   useLayoutEffect(() => {
     if (!focusRequest || focusRequest === lastFocus.current) return;
     lastFocus.current = focusRequest;
-    scene.focus(focusRequest.hour, world.reducedMotion);
+    if (focusRequest.index != null && focusRequest.index >= 0 && focusRequest.index < scene.events.length) {
+      scene.focusIndex(focusRequest.index, world.reducedMotion);
+    } else {
+      scene.focus(focusRequest.hour, world.reducedMotion);
+    }
     invalidate();
   }, [focusRequest, scene, world, invalidate]);
 
@@ -337,7 +385,8 @@ export function MoonRing({
     const sc = sceneRef.current;
     if (!sc) return;
     const th = themeRef.current;
-    const evs = eventsRef.current;
+    const evs = sc.events;
+    const layout = sc.layout;
     const lks = looksRef.current;
     const dim = dimsRef.current;
     if (!(dim.w > 0) || !(dim.h > 0)) return;
@@ -382,7 +431,7 @@ export function MoonRing({
       selectedIndex: sc.selectedIndex,
       nowHour: nowHourRef.current,
       nowMs: nowMsRef.current,
-      lineWhite, events: evs, looks: lks,
+      lineWhite, events: evs, layout, looks: lks,
       palette: cachedPalette.palette,
     };
     const key = moonOverlayKey({
@@ -443,12 +492,42 @@ export function MoonRing({
     },
   });
 
-  const ground = rgbHex(skyTarget(scene.rot, theme));
+  // Tap either a rim Mate or its flag: target that occurrence; tapping the selected one boings
+  // harder and smiles. Competing with pan keeps drags starting immediately while short taps pick.
+  const tap = useTapGesture({
+    runOnJS: true,
+    enabled: active,
+    maxDuration: 450,
+    maxDistance: 8,
+    onActivate: (e) => {
+      const sc = sceneRef.current;
+      if (!sc) return;
+      const w = worldRef.current;
+      const idx = hitMoonEvent(sc.events, sc.layout, sc.geometry, sc.rot, e.absoluteX, e.absoluteY, w.mates);
+      if (idx < 0) return;
+      const reduced = w.reducedMotion;
+      if (idx === sc.selectedIndex) {
+        const ev = sc.events[idx];
+        const mate = ev ? w.mates.find((m) => m.id === profileOf(ev)) : undefined;
+        mate?.boing(TAP_BOING, reduced);
+        mate?.smile(TAP_SMILE);
+        sc.focusIndex(idx, reduced);
+      } else {
+        sc.setSelection(idx, true);
+        sc.focusIndex(idx, reduced);
+        onSelectRef.current(idx);
+      }
+      invalidate();
+    },
+  });
+  const gesture = useCompetingGestures(tap, pan);
+
+  const ground = rgbHex(skyTarget(hourAt(scene.layout, scene.rot), theme));
 
   return (
     <View ref={rootRef} style={StyleSheet.absoluteFill} onLayout={onLayout} pointerEvents="box-none">
       {size.w > 0 && size.h > 0 ? (
-        <GestureDetector gesture={pan}>
+        <GestureDetector gesture={gesture}>
           <View collapsable={false} accessible={false} style={StyleSheet.absoluteFill}>
             <WorldSceneLayer
               active={active}
@@ -457,6 +536,7 @@ export function MoonRing({
               extraNames={names}
               ground={ground}
               under={drawUnder}
+              onFrame={syncAway}
             />
           </View>
         </GestureDetector>

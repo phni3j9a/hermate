@@ -29,34 +29,36 @@ export function AgentWorldHost({ lockWindow }: {
       last.current = null;
       setSurface(null);
     }
-    world.resize(width, height);
-    world.setScene(entry?.scene ?? null);
+    // A scene may own a dedicated world (Intro) so the shared roster is never touched.
+    const target = entry?.world ?? world;
+    target.resize(width, height);
+    target.setScene(entry?.scene ?? null);
     if (!entry || !!entry.lock !== inLockWindow || width <= 0 || height <= 0) {
       hide();
       return;
     }
     const loop = frameLoop((dt, elapsed) => {
       const { drawing } = entry;
-      const movingAnchor = bridge.applyDirector(dt);
-      world.frame(dt, elapsed);
-      const pace = nextFrame(world, movingAnchor);
+      const movingAnchor = entry.world ? false : bridge.applyDirector(dt);
+      target.frame(dt, elapsed);
+      const pace = nextFrame(target, movingAnchor);
       if (pace === 'clear') {
         hide();
         drawing.onRest?.(true);
         return false;
       }
       drawing.onFrame?.();
-      publish(renderWorldPicture(world, drawing.photos ?? null, width, height, drawing.under, drawing.clip));
+      publish(renderWorldPicture(target, drawing.photos ?? null, width, height, drawing.under, drawing.clip, drawing.over));
       if (last.current?.lock !== inLockWindow || last.current.ground !== drawing.ground) {
         last.current = { lock: inLockWindow, ground: drawing.ground };
         setSurface(last.current);
       }
-      if (typeof pace === 'number') world.parkClock();
+      if (typeof pace === 'number') target.parkClock();
       return pace;
     });
     const unsubscribe = bridge.subscribe(loop.wake);
     loop.wake();
-    return () => { unsubscribe(); loop.stop(); world.pauseClock(); };
+    return () => { unsubscribe(); loop.stop(); target.pauseClock(); };
   }, [world, bridge, entry, width, height, publish, inLockWindow]);
 
   // AppLock keys the host by window so neither a queued write nor a retained

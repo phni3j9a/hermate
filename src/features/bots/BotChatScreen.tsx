@@ -75,6 +75,7 @@ import { takeQuickSend, type QuickSend } from './quick-send';
 import { applyStreamFrames, DeltaBatcher, isStreamDelta, type StreamFrame } from './stream-batch';
 import { BotAvatar } from './BotAvatar';
 import { guardMessage } from './bot-actions';
+import { noteFirstRealSend } from '../notifications/first-push-offer';
 import { currentAccount } from '../../storage/account-data';
 import { MAIN_ATTENTION_KEY, reportAttention, updateBotsLocal, useBotsLocal } from './bots-store';
 import { DayMark, Notice, type BotItem, type Prompt, type Who } from './chat-parts';
@@ -1093,6 +1094,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
    *  is staged or uploaded again). Otherwise (failed) the bubble goes as a new submission. */
   const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = [], retry?: { key: string; same: boolean }, wire?: string) => {
     const id0 = sid.current, current = (): Own | null => ownRef.current; // read afresh after each await
+    const owner = currentAccount();
     const again = retry?.same ? retry.key : undefined;
     const reserve = !!current() || busyRef.current || tailRef.current.some((x) => x.t === 'live' && !x.done);
     // A draft creates its session on the first send; every other conversation needs its runtime id already.
@@ -1161,6 +1163,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         return { text: promptText(wire ?? value, staged), attachments: staged.attachments };
       });
       const r = await submitPayload(client, id, submission, payload, ledger.current, profile);
+      if (r.outcome === 'sent' && owner === currentAccount()) noteFirstRealSend({ profile });
       // The screen moved on while the answer awaited: the submission above is complete, only UI updates/promotion
       // are skipped (the created session stays in the list with its message).
       if (!alive.current) return;

@@ -1,16 +1,16 @@
 // Team screen (#224 Phase 3): the shared Skia team view, headline and filter pills, with the list view as a
 // handoff overlay (rowTargets / onRowsSettled) over the same world. Bot/group menus, inbox badges and recovery
 // paths come from the existing stores and screens.
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AppState, BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View,
+  AppState, BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PillButton, PressableRow,
-  PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
+  AppIcon, BotFace, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PillButton, PressableRow,
+  PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
   type FloatingPopoverProps, type IconName,
 } from '../../components';
 import { readBotMeta, displayName, botTag } from '../../hermes/bots/bot-meta';
@@ -22,11 +22,11 @@ import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import { JsonRpcGatewayError, JSON_RPC_METHOD_NOT_FOUND } from '../../hermes/vendor/json-rpc-channel';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
-import { featureLink } from '../../navigation/hub-layout';
+import { featureLink, tabBarGeometry, visibleTabRoutes } from '../../navigation/hub-layout';
 import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { currentAccount } from '../../storage/account-data';
-import { getPrefs } from '../../storage/prefs-store';
+import { getPrefs, updatePrefs, usePrefs } from '../../storage/prefs-store';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { headline, type MateState, type ViewState } from '../agent-world';
 import { TeamView, useAgentWorld, type TeamItem, type TeamRowTarget } from '../agent-world/react';
@@ -35,6 +35,11 @@ import { useTeamFeed } from '../agent-world/use-team-feed';
 import { FaceCluster, GroupIcon, useGroups, type GroupIconName, type RoomPreview } from '../groups/group-parts';
 import { unreadCount } from '../notifications/inbox-model';
 import { useInbox } from '../notifications/use-inbox';
+import { FirstPushOfferHost } from '../notifications/FirstPushOffer';
+import { noteFirstRealSend } from '../notifications/first-push-offer';
+import { setFirstAskTipVisible } from '../notifications/first-run-store';
+import { shouldShowFirstAskTip } from '../notifications/first-run-logic';
+import { FirstAskTip } from './FirstAskTip';
 import { BotAvatar } from './BotAvatar';
 import * as BotMenus from './BotMenuSheet';
 import { guardMessage, useBotActions } from './bot-actions';
@@ -324,6 +329,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const { world, invalidate } = useAgentWorld();
   const api = useGroups();
   const { state, profiles: rows, origin, username } = useAuthState();
+  const prefs = usePrefs();
+  const focused = useIsFocused();
   const local = useBotsLocal();
   const collapsed = local.collapsed ?? {};
   const chats = useRosterStatus(rows, local.sessionSeen);
@@ -336,6 +343,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const bottom = inHub ? 28 + insets.bottom : dockPad;
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
+  const { width: windowWidth } = useWindowDimensions();
   const now = new Date();
   const account = JSON.stringify([origin, username]);
 
@@ -360,6 +368,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
   // Ask mode (mock 依頼): the ink dock replaces the tab bar; typing searches and auto-picks a recipient.
   const [asking, setAsking] = useState(false);
+  const [tipDismissed, setTipDismissed] = useState(false);
   const [askText, setAskText] = useState('');
   const [askPickId, setAskPickId] = useState<string | null>(null);
   const [askPickedByHand, setAskPickedByHand] = useState(false);
@@ -372,6 +381,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const askError = useRef<string | null>(null);
 
   const plusRef = useRef<React.ComponentRef<typeof View>>(null);
+  const tipRef = useRef<React.ComponentRef<typeof View>>(null);
+  const tipRect = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
+  const tipSeen = useRef(false);
   const { start: startFeed, cancel: cancelFeed, lookRef: feedLookRef, node: feedNode } = useTeamFeed(world, invalidate);
   const loadRooms = useRef<() => Promise<void>>(async () => {});
   const bodySizeRef = useRef({ width: 0, height: 0 });
@@ -628,6 +640,49 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     setAskOpen(false);
   }, []);
 
+  // First-run tooltip above the tab bar's 依頼 button: only on the main Team root, consumed on tap or outside tap.
+  const showFirstAskTip = shouldShowFirstAskTip({
+    pending: prefs.firstAskTipPending,
+    focused,
+    asking,
+    dismissed: tipDismissed,
+    inHub,
+  });
+  const tabGeom = tabBarGeometry(visibleTabRoutes(prefs.pinnedTabs).length, windowWidth - insets.left - insets.right);
+  const tipRight = Math.max(14, insets.right + tabGeom.marginHorizontal + tabGeom.padding + tabGeom.requestWidth / 2 - 45);
+  const consumeTip = useCallback(() => {
+    tipSeen.current = false;
+    setTipDismissed(true);
+    void updatePrefs({ firstAskTipPending: false }).catch(() => {});
+  }, []);
+  const openAskFromTip = useCallback(() => {
+    consumeTip();
+    startAsk();
+  }, [consumeTip, startAsk]);
+  const measureTip = useCallback(() => {
+    if (!showFirstAskTip) {
+      tipRect.current = null;
+      return;
+    }
+    requestAnimationFrame(() => {
+      tipRef.current?.measureInWindow((x, y, width, height) => {
+        tipRect.current = { x, y, width, height };
+      });
+    });
+  }, [showFirstAskTip]);
+  useEffect(() => {
+    if (showFirstAskTip) {
+      tipSeen.current = true;
+      return;
+    }
+    if (tipSeen.current && !tipDismissed) consumeTip();
+  }, [showFirstAskTip, tipDismissed, consumeTip]);
+  useEffect(() => {
+    if (inHub) return;
+    setFirstAskTipVisible(showFirstAskTip);
+    return () => setFirstAskTipVisible(false);
+  }, [inHub, showFirstAskTip]);
+
   // Skipping the flight is not a cancellation. A pending group RPC owns its draft and event id until it settles.
   const closeAsk = useCallback(() => {
     if (askSubmitLock.current) cancelFeed('finish');
@@ -684,7 +739,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         if (groupSendRef.current?.key !== key) groupSendRef.current = { key, id: newDraftId() };
         const eventId = groupSendRef.current.id;
         void api.send(room, text, eventId, []).then(() => {
-          if (askRunRef.current !== run || owner !== currentAccount()) return;
+          if (owner !== currentAccount()) return;
+          noteFirstRealSend({ members: room.members ?? [] });
+          if (askRunRef.current !== run) return;
           endAsk();
           if (navigation.isFocused()) navigation.navigate('Group', { groupId: room.room_id });
         }, (e: unknown) => failed(guardMessage(e)));
@@ -1019,7 +1076,16 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   }
 
   return (
-    <View style={{ flex: 1 }}>
+    <View
+      style={{ flex: 1 }}
+      onStartShouldSetResponderCapture={(e) => {
+        if (!showFirstAskTip) return false;
+        const { pageX, pageY } = e.nativeEvent;
+        const r = tipRect.current;
+        if (!r || pageX < r.x || pageX > r.x + r.width || pageY < r.y || pageY > r.y + r.height) consumeTip();
+        return false;
+      }}
+    >
       <ScreenHeader left={headerLeft} right={headerRight} />
 
       <View style={{ flex: 1, paddingTop: top, paddingBottom: asking ? keyboard || foot : bottom }}>
@@ -1235,6 +1301,28 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         onDisband={async (room) => { await api.disband(room); await loadRooms.current(); }}
         notify={toast.show}
       />
+      {showFirstAskTip ? (
+        <View ref={tipRef} collapsable={false} onLayout={measureTip}
+          style={{ position: 'absolute', right: tipRight, bottom: foot + TAB_ROW + 16, zIndex: 20 }}>
+          <FirstAskTip onPress={openAskFromTip} />
+        </View>
+      ) : null}
+      {!inHub ? (
+        <FirstPushOfferHost
+          client={client}
+          notify={toast.show}
+          renderFace={(ctx) => {
+            if (ctx.members?.length) return <FaceCluster members={ctx.members} size={84} />;
+            if (ctx.profile) {
+              const row = rows.find((r) => r.name === ctx.profile);
+              return row
+                ? <BotAvatar row={row} meta={readBotMeta(row)} size={84} box={84} />
+                : <BotFace name={ctx.profile} size={84} />;
+            }
+            return null;
+          }}
+        />
+      ) : null}
       {toast.node}
     </View>
   );

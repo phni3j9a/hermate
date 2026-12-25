@@ -3,13 +3,13 @@
 // focused (waking when the password is revealed), smiles on server/auth success and looks worried on errors.
 // All connection, OAuth wait/cancel, token, pending-sign-in and URL safety logic stays real.
 import { usePreventRemove } from '@react-navigation/native';
+import * as Clipboard from 'expo-clipboard';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, SegmentedControl, Tap, useKeyboardHeight, useReducedMotion } from '../../components';
 import { PRIVACY_POLICY_URL } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { DemoBackend } from '../../hermes/demo/backend';
 import { nativeAuth } from '../../hermes/native-auth-platform';
 import { normalizeOrigin, type LoginOptions } from '../../hermes/transport/client';
 import type { RootScreenProps } from '../../navigation/types';
@@ -22,9 +22,11 @@ import {
 } from './gate-parts';
 import {
   SIGN_IN_AUTH_ERROR, SIGN_IN_REQUIRED, URL_EXAMPLE, externalPrimaryTarget, gateGood, inputLookPoint,
-  probeSmiles, selectedPasswordProvider, serverOptionsLine, signInFaceCue, signInFailureMessage, signInSlabTop, urlNotice, urlStageForInput,
-  type SignInField, type SignInMethod, type UrlStage,
+  parseSignInPaste, probeSmiles, selectedPasswordProvider, serverOptionsLine, signInFaceCue, signInFailureMessage,
+  signInSlabTop, urlNotice, urlStageForInput,
+  type SignInField, type SignInMethod, type SignInPasteProblem, type UrlStage,
 } from './gate-logic';
+import { startDemoFromGate } from './gate-demo';
 import { setSignInPending } from './sign-in-pending';
 
 function originOf(text: string): string | null {
@@ -64,6 +66,7 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const [failure, setFailure] = useState<Failure | null>(null);
   const [pending, setPending] = useState<SignInMethod | null>(null);
   const [focusedField, setFocusedField] = useState<SignInField | null>(null);
+  const [pasteIssue, setPasteIssue] = useState<SignInPasteProblem | 'none' | null>(null);
   const [urlStage, setUrlStage] = useState<UrlStage>(() => urlStageForInput(server));
   const stageRef = useRef<UrlStage>(urlStage);
   const probeId = useRef(0);
@@ -197,8 +200,23 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
     setAdvanced(undefined);
     setProvider('');
     setFailure(null);
+    setPasteIssue(null);
     setFocusedField('server');
     applyStage('idle', null);
+  };
+
+  const pasteServer = async () => {
+    if (busy || server.trim()) return;
+    const id = ++probeId.current;
+    const text = await Clipboard.getStringAsync().catch(() => '');
+    if (id !== probeId.current || !mounted.current || !navigation.isFocused()) return;
+    const parsed = parseSignInPaste(text);
+    if (!parsed.origin) {
+      setPasteIssue(parsed.problem ?? 'none');
+      return;
+    }
+    handleServerChange(parsed.origin);
+    setUser(parsed.username ?? '');
   };
 
   const toggleShown = () => {
@@ -263,7 +281,7 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
     }
   };
 
-  const startDemo = () => { void client.startDemo(new DemoBackend()).catch(() => {}); };
+  const startDemo = () => { void startDemoFromGate(client); };
   const openPrivacy = () => {
     if (!client.getSnapshot().demo) void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {});
   };
@@ -298,13 +316,27 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
               onFocus={() => focusField('server')} onBlur={() => blurField('server')}
               onChangeText={handleServerChange}
               onSubmitEditing={() => selected && userInputRef.current?.focus()}
-              right={urlStage === 'up' ? (
+              right={!server.trim() ? (
+                <Tap accessibilityLabel="クリップボードから貼り付け" disabled={busy} hitSlop={{ top: 4, bottom: 4 }}
+                  onPress={() => void pasteServer()}
+                  style={{
+                    height: 40, paddingHorizontal: 16, borderRadius: 20, marginRight: 6,
+                    backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center',
+                  }}>
+                  <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>貼り付け</Text>
+                </Tap>
+              ) : urlStage === 'up' ? (
                 <View accessibilityElementsHidden importantForAccessibility="no" style={{ marginRight: 12 }}>
                   <AppIcon name="check" size={18} strokeWidth={2.6} color={good} />
                 </View>
               ) : undefined}
             >
-              {urlStage === 'idle' ? <Text style={hintStyle}>URL を入力すると、サインイン方法が表示されます。</Text> : null}
+              {urlStage === 'idle' && !pasteIssue ? <Text style={hintStyle}>PC の AI が表示した結果を、そのまま貼り付けることもできます。</Text> : null}
+              {pasteIssue === 'http' || pasteIssue === 'path' ? (
+                <GateNotice text={urlNotice(pasteIssue)!.text} style={{ marginTop: 6 }} />
+              ) : pasteIssue === 'none' ? (
+                <GateNotice text="クリップボードにサーバーの URL が見つかりませんでした。" style={{ marginTop: 6 }} />
+              ) : null}
               {urlNotice(urlStage) ? <GateNotice text={urlNotice(urlStage)!.text} style={{ marginTop: 6 }} /> : null}
               {urlStage === 'look' ? <GateLoading label="サーバーに接続しています" style={{ marginTop: 6 }} /> : null}
               {showAuth && options ? (

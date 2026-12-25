@@ -180,7 +180,9 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
 
           <PageSection title="このアプリ" />
           <View>
-            <Row first icon="info" label="このアプリについて" value={APP_VERSION} onPress={() => navigation.navigate('About')} />
+            <Row first icon="play" label="使い方を見る" sub="依頼と許可の基本を、練習で確認します"
+              onPress={() => navigation.navigate('Intro', { again: true })} />
+            <Row icon="info" label="このアプリについて" value={APP_VERSION} onPress={() => navigation.navigate('About')} />
             <Row icon="shield" label="プライバシーポリシー" value={snap.demo ? 'オフライン' : undefined}
               onPress={snap.demo ? undefined : () => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})} />
             {!snap.demo ? (

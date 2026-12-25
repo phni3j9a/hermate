@@ -12,6 +12,7 @@ import { featureLink, featureOfRoute, hubAttention, tabBarGeometry, visibleTabRo
 import type { RootStackParamList } from '../navigation/types';
 import { usePrefs } from '../storage/prefs-store';
 import { requestAsk } from '../features/bots/ask-store';
+import { dismissFirstAskTipIfVisible } from '../features/notifications/first-run-store';
 import { AppIcon } from './AppIcon';
 import { hapticSelection } from './motion';
 import { Tap } from './Tap';
@@ -88,6 +89,10 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
       <View
         accessibilityRole="tablist"
         accessibilityLabel="メイン"
+        onStartShouldSetResponderCapture={() => {
+          dismissFirstAskTipIfVisible();
+          return false;
+        }}
         style={{
           height: TAB_ROW,
           marginHorizontal,

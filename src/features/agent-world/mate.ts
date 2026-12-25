@@ -68,6 +68,10 @@ export class Mate {
 
   r: Float32Array; rv: Float32Array; tr: Float32Array; px: Float32Array; py: Float32Array;
   ph: number; nextBlink: number; blink: number; glance: { t: number; x: number; y: number };
+  /** Eye width multiplier used by the intro cover (mock Mate.eyeB); 1 for every normal frame. */
+  eyeB = 1;
+  /** Fixed eye ink (mock Mate.eyeInk) for the intro cover; null uses the normal tinted ink. */
+  eyeInk: RGB | null = null;
   contacts: Contact[]; happyUntil: number; ox: number; oy: number; vis: number; crewUp: number;
 
   constructor(init: MateInit = {}) {

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {
   AgentWorld, GATE_CAST, GUIDE_FACE_ID, GUIDE_FACE_LIGHT, GuideScene, LEAD_FACE_ID, LEAD_FACE_LIGHT, LockGateScene,
-  OfflineScene, SignInScene, WelcomeScene, gateLead, hexOf, sleepNow, type Mate, type Region,
+  OfflineScene, ReadyScene, SignInScene, WelcomeScene, gateLead, hexOf, sleepNow, type Mate, type Region,
 } from '../src/features/agent-world';
 import { AGENT_PALETTE } from '../src/theme/tokens';
 
@@ -85,6 +85,77 @@ function snapshot(mates: readonly Mate[]): string {
   assert.equal(m.happy.x, 1);
   assert.equal(m.x, px); assert.equal(m.y, py);
   scene.leave(world); assert.equal(scene.drag, null);
+}
+
+// The first visit picks up the practice geometry, but returning from sign-in is a fresh drop.
+{
+  const world = makeWorld(false);
+  const pose = { x: 170, y: 304, radius: 68, expansion: 1, ring: Array.from(world.mates[0].r) };
+  const scene = new WelcomeScene({ region: REGION, poses: [pose] });
+  scene.enter(world);
+  const first = world.mates[0];
+  assert.deepEqual([first.x, first.y, first.R.x, first.e.x, first.e.t], [170, 304, 68, 1, 0]);
+  assert.ok(world.mates[1].y < 0);
+  scene.leave(world); scene.enter(world);
+  assert.ok(first.y < 0);
+}
+
+// ---- Welcome PC frame drop offset ----
+{
+  const world = makeWorld(false);
+  const scene = new WelcomeScene({ region: REGION });
+  world.setScene(scene); scene.enter(world);
+  assert.equal(scene.dropOffset(world, false), 0, 'revisit never drops the frame');
+  assert.ok(scene.dropOffset(world, true) > 200, 'first-time drops from below');
+  world.t += 0.3;
+  const mid = scene.dropOffset(world, true);
+  assert.ok(mid > 0 && mid < 80, 'drop eases toward rest');
+  world.t += 1;
+  assert.equal(scene.dropOffset(world, true), 0);
+  world.setReducedMotion(true);
+  assert.equal(scene.dropOffset(world, true), 0, 'reduced motion skips the frame drop');
+}
+
+// ---- Ready: real agents drop in order, settle in the heap region, reduced motion is static ----
+{
+  const READY_REGION: Region = { x0: 20, y0: 40, x1: W - 20, y1: H - 200 };
+  const world = new AgentWorld({ width: W, height: H, reducedMotion: false });
+  for (const [id, name] of [['a', 'アルファ'], ['b', 'ベータ'], ['c', 'ガンマ']] as const) {
+    world.addMate({ id, name, color: AGENT_PALETTE[0].light, darkColor: AGENT_PALETTE[0].dark, face: 'sora' });
+  }
+  const scene = new ReadyScene({ region: READY_REGION });
+  world.setScene(scene); scene.enter(world);
+  for (const m of world.mates) { assert.ok(m.y < 0, `${m.id} starts above`); assert.equal(m.R.x, 46); assert.equal(m.away, false); }
+  near(scene.dropStartOf('a'), 0, 1e-9); near(scene.dropStartOf('b'), 0.13, 1e-9); near(scene.dropStartOf('c'), 0.26, 1e-9);
+  assert.equal(scene.dropStartOf('missing'), 0);
+  assert.equal(scene.activity(world), 'active');
+  for (let f = 0; f < 120; f++) world.frame(1 / 60);
+  for (const m of world.mates) {
+    assert.ok(m.x >= READY_REGION.x0 && m.x <= READY_REGION.x1 && m.y >= READY_REGION.y0 && m.y <= READY_REGION.y1, `${m.id} settled in region`);
+    assert.equal(m.awake, true); assert.equal(m.dozing, false); assert.equal(m.eyeUp.t, 0.6); assert.equal(m.crewUp, 0.22);
+    assert.ok(Number.isFinite(m.x) && Number.isFinite(m.y));
+  }
+  assert.equal(scene.activity(world), undefined, 'activity stops after the last name appears');
+  scene.leave(world);
+  assert.equal(scene.activity(world), undefined);
+}
+{
+  const READY_REGION: Region = { x0: 20, y0: 40, x1: W - 20, y1: H - 200 };
+  const world = new AgentWorld({ width: W, height: H, reducedMotion: true });
+  for (const [id, name] of [['a', 'アルファ'], ['b', 'ベータ']] as const) {
+    world.addMate({ id, name, color: AGENT_PALETTE[2].light, darkColor: AGENT_PALETTE[2].dark, face: 'ren' });
+  }
+  const scene = new ReadyScene({ region: READY_REGION });
+  world.setScene(scene); scene.enter(world);
+  world.frame(1 / 60);
+  const first = world.mates.map((m) => [m.x, m.y, m.R.x]);
+  for (const m of world.mates) {
+    assert.ok(m.x >= READY_REGION.x0 + 10 && m.x <= READY_REGION.x1 - 10 && m.y >= READY_REGION.y0 + 10 && m.y <= READY_REGION.y1 - 10, `${m.id} in reduced region`);
+    assert.ok(m.R.x > 24, `${m.id} visible radius`);
+  }
+  for (let f = 0; f < 20; f++) world.frame(1 / 60);
+  assert.deepEqual(world.mates.map((m) => [m.x, m.y, m.R.x]), first, 'reduced motion Ready stays still');
+  scene.leave(world);
 }
 
 // ---- SignIn: peeking face, gaze/scan, worry, dozing, smile ----
@@ -230,4 +301,4 @@ function snapshot(mates: readonly Mate[]): string {
   }
 }
 
-console.log('gate scenes: Welcome, SignIn, SetupGuide, AppLock and Offline passed');
+console.log('gate scenes: Welcome, Ready, SignIn, SetupGuide, AppLock and Offline passed');

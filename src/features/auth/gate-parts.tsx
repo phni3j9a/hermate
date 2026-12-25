@@ -1,6 +1,7 @@
 // Shared building blocks for the gate screens (#240 Phase 7): paper-slab fields/notices/rows, copy actions,
 // the three bouncing loading dots, and the shared Skia world host with the gate cast.
 import * as Clipboard from 'expo-clipboard';
+import { PaintStyle, Skia, type NonUniformRRect, type SkCanvas, type SkPaint } from '@shopify/react-native-skia';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo, Animated, StyleSheet, Text, TextInput, View,
@@ -10,9 +11,10 @@ import {
   AppIcon, PressableRow, PrimaryButton, Tap, hapticSuccess, useReducedMotion, type IconName,
 } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
-import { GATE_CAST, type AgentWorld, type WorldScene } from '../agent-world';
+import { GATE_CAST, type AgentWorld, type ReadyScene, type WorldScene } from '../agent-world';
 import { useAgentWorld } from '../agent-world/react';
-import { gateGood } from './gate-logic';
+import { drawText, measureText } from '../memory/starmap/skia-text';
+import { gateGood, readyNameLabel, type ReadyNameLabel, type WelcomePcBox } from './gate-logic';
 
 export type GateScene = WorldScene & {
   enter?: (world: AgentWorld) => void;
@@ -272,6 +274,94 @@ export function GateNote({ children, style }: { children: string; style?: StyleP
       {children}
     </Text>
   );
+}
+
+// ---- Gate Skia drawing (Welcome PC frame under the cast; Ready names over the real agents) ----------------
+type GateRGB = [number, number, number];
+const GATE_WHITE: GateRGB = [250, 250, 250];
+const GATE_NIGHT: GateRGB = [40, 44, 52];
+const GATE_INK: GateRGB = [56, 58, 66];
+const GATE_INKN: GateRGB = [33, 37, 43];
+const GATE_PAINT_COLOR = new Float32Array(4);
+const GATE_TEXT_COLOR = new Float32Array(4);
+let gatePaint: SkPaint | null = null;
+
+function paintOf(): SkPaint {
+  if (!gatePaint) {
+    gatePaint = Skia.Paint();
+    gatePaint.setAntiAlias(true);
+  }
+  return gatePaint;
+}
+
+function setPaintColor(paint: SkPaint, c: GateRGB, alpha = 1): void {
+  GATE_PAINT_COLOR[0] = Math.max(0, Math.min(255, c[0])) / 255;
+  GATE_PAINT_COLOR[1] = Math.max(0, Math.min(255, c[1])) / 255;
+  GATE_PAINT_COLOR[2] = Math.max(0, Math.min(255, c[2])) / 255;
+  GATE_PAINT_COLOR[3] = Math.max(0, Math.min(1, alpha));
+  paint.setColor(GATE_PAINT_COLOR);
+}
+
+function mixGate(a: GateRGB, b: GateRGB, t: number): GateRGB {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function roundRect(x: number, y: number, w: number, h: number, radii: readonly [number, number, number, number]): NonUniformRRect {
+  const tl = Math.max(0, radii[0]), tr = Math.max(0, radii[1]);
+  const br = Math.max(0, radii[2]), bl = Math.max(0, radii[3]);
+  return {
+    rect: Skia.XYWHRect(x, y, Math.max(0, w), Math.max(0, h)),
+    topLeft: { x: tl, y: tl }, topRight: { x: tr, y: tr },
+    bottomRight: { x: br, y: br }, bottomLeft: { x: bl, y: bl },
+  };
+}
+
+/** Mock gateSc.under(): the monitor bezel and stand the Welcome cast drops into (drawn under the bodies). */
+export function drawWelcomePcFrame(canvas: SkCanvas, world: AgentWorld, box: WelcomePcBox, drop = 0): void {
+  const { x, y, w, h } = box;
+  if (!(w > 0) || !(h > 0)) return;
+  const n = Math.max(0, Math.min(1, world.dark.x));
+  const frame = mixGate(GATE_INK, [92, 99, 112], n);
+  const paint = paintOf();
+  paint.setStyle(PaintStyle.Fill);
+  paint.setAlphaf(1);
+  canvas.save();
+  if (drop) canvas.translate(0, drop);
+  setPaintColor(paint, mixGate(frame, GATE_WHITE, 0.24 - 0.1 * n));
+  canvas.drawRRect(roundRect(x - 22, y + h + 4, w + 44, 18, [5, 5, 15, 15]), paint);
+  setPaintColor(paint, mixGate(frame, GATE_WHITE, 0.04));
+  canvas.drawRRect(roundRect(x + w / 2 - 34, y + h + 4, 68, 6, [0, 0, 6, 6]), paint);
+  setPaintColor(paint, frame);
+  canvas.drawRRect(roundRect(x, y, w, h + 4, [26, 26, 8, 8]), paint);
+  setPaintColor(paint, mixGate(GATE_WHITE, GATE_NIGHT, n));
+  canvas.drawRRect(roundRect(x + 9, y + 9, w - 18, h - 14, [18, 18, 6, 6]), paint);
+  canvas.restore();
+  paint.setAlphaf(1);
+}
+
+function fittedReadyNameSize(label: ReadyNameLabel): number {
+  const width = measureText(label.name, { size: label.size, weight: '700' });
+  if (width <= 0 || width <= label.maxWidth) return label.size;
+  const scaled = label.size * Math.max(0, label.maxWidth) / width;
+  return Math.max(8, Math.round(scaled * 2) / 2);
+}
+
+/** Mock gateSc.over(): names drawn after every body, in drop order, alpha fading in as each one settles. */
+export function drawReadyNames(canvas: SkCanvas, world: AgentWorld, scene: ReadyScene): void {
+  const dark = Math.max(0, Math.min(1, world.dark.x));
+  const ink = mixGate(GATE_INK, GATE_INKN, dark);
+  for (const mate of world.mates) {
+    const label = readyNameLabel(mate, scene.dropStartOf(mate.id), world.t, world.reducedMotion);
+    if (!label) continue;
+    GATE_TEXT_COLOR[0] = ink[0] / 255;
+    GATE_TEXT_COLOR[1] = ink[1] / 255;
+    GATE_TEXT_COLOR[2] = ink[2] / 255;
+    GATE_TEXT_COLOR[3] = label.alpha;
+    drawText(canvas, label.name, label.x, label.y, {
+      size: fittedReadyNameSize(label), weight: '700', color: GATE_TEXT_COLOR,
+      align: 'center', dynamicAlpha: true,
+    });
+  }
 }
 
 const styles = StyleSheet.create({

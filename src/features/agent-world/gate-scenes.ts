@@ -74,8 +74,12 @@ export function sleepNow(m: Mate): void {
   m.crewUp = 0;
 }
 
+/** Only geometry crosses over from the six practice faces, never their world or live Mate objects. */
+export interface WelcomePose { x: number; y: number; radius: number; expansion: number; ring: number[]; }
+
 export interface WelcomeSceneOptions {
   region: Region | (() => Region);
+  poses?: WelcomePose[];
 }
 
 /**
@@ -86,12 +90,15 @@ export class WelcomeScene implements WorldScene {
   readonly heap = true;
   regionSource: Region | (() => Region);
   drag: HeldMate | null = null;
-  private t0 = 0;
+  protected t0 = 0;
+  protected readonly named: boolean = false;
   private entered = false;
   private firstReduced = true;
+  private poses?: WelcomePose[];
 
   constructor(options: WelcomeSceneOptions) {
     this.regionSource = options.region;
+    this.poses = options.poses;
   }
 
   private resolveRegion(): Region {
@@ -107,6 +114,13 @@ export class WelcomeScene implements WorldScene {
     if (this.drag || world.t - this.t0 < 1.5) return 'active' as const;
   }
 
+  /** Mock gateSc.under() drop-in offset for the PC frame when arriving from Intro (0 under reduced motion). */
+  dropOffset(world: AgentWorld, fromIntro: boolean): number {
+    if (!fromIntro || world.reducedMotion) return 0;
+    const u = clamp((world.t - this.t0) / 0.55, 0, 1);
+    return (1 - u) ** 3 * 260;
+  }
+
   /** Reset positions for a fresh Welcome visit (mock openGate('welcome')). */
   enter(world: AgentWorld): void {
     this.entered = true;
@@ -118,13 +132,19 @@ export class WelcomeScene implements WorldScene {
       m.away = false;
       m.e.t = 0; m.z = 0;
       calmFace(m);
-      if (!world.reducedMotion) {
+      const pose = this.poses?.[i];
+      if (!world.reducedMotion && pose) {
+        m.x = pose.x; m.y = pose.y; m.vx = m.vy = 0;
+        m.R.set(pose.radius); m.r.set(pose.ring); m.rv.fill(0);
+        m.e.set(pose.expansion); m.e.t = 0;
+      } else if (!world.reducedMotion) {
         m.x = world.W * (0.2 + 0.6 * ((i * 37) % 10) / 10);
         m.y = -90 - i * 74;
         m.vx = 0; m.vy = 240;
         m.R.set(46);
       }
     });
+    this.poses = undefined;
   }
 
   leave(_world: AgentWorld): void {
@@ -144,8 +164,8 @@ export class WelcomeScene implements WorldScene {
       m.awake = true;
       m.dozing = false;
       m.stuck = false;
-      m.eyeUp.t = 0.1;
-      m.crewUp = 0;
+      m.eyeUp.t = this.named ? 0.6 : 0.1;
+      m.crewUp = this.named ? 0.22 : 0;
       m.eyeK.t = 1.05;
       m.look = null;
     }
@@ -161,7 +181,7 @@ export class WelcomeScene implements WorldScene {
       return;
     }
     if (world.t - this.t0 < 1.5) {
-      for (const m of L) m.vy += 1500 * dt;
+      for (const m of L) if (m.y < 0) m.vy += 1500 * dt;
     }
     jostle(L, region, dt, this.drag, { weightOf: this.weights(world) });
     world.press.t = 1;
@@ -200,6 +220,27 @@ export class WelcomeScene implements WorldScene {
     }
     this.drag = null;
     return { m: d.m, tapped: !d.moved && !cancelled };
+  }
+}
+
+/** Same heap and drag physics as Welcome. Stagger name reveals in drop order. */
+export class ReadyScene extends WelcomeScene {
+  protected readonly named = true;
+  private dropAt = new Map<string, number>();
+
+  enter(world: AgentWorld): void {
+    super.enter(world);
+    this.dropAt.clear();
+    world.mates.forEach((m, i) => this.dropAt.set(m.id, this.t0 + i * 0.13));
+  }
+
+  dropStartOf(id: string): number {
+    return this.dropAt.get(id) ?? this.t0;
+  }
+
+  activity(world: AgentWorld) {
+    if (world.t - this.t0 < (this.dropAt.size - 1) * 0.13 + 1.25) return 'active' as const;
+    return super.activity(world);
   }
 }
 

@@ -3,6 +3,7 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
+import type { WelcomePose } from '../features/agent-world/gate-scenes';
 import type { InboxOpen } from '../hermes/push/deep-link';
 import type { VaultKind } from '../hermes/vendor/gateway-contract.generated';
 
@@ -45,7 +46,9 @@ type BoardPageParams = { board: string; profile?: string; assignee?: string };
 
 /** Agents are identified by profile name. */
 export type RootStackParamList = {
-  Welcome: undefined;
+  Intro: { again?: boolean } | undefined;
+  Welcome: { fromIntro: true; poses: WelcomePose[] } | undefined;
+  Ready: undefined;
   SignIn: undefined;
   SetupGuide: undefined;
   Offline: { reason: 'down' | 'auth' };

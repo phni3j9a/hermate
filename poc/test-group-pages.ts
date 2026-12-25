@@ -125,6 +125,7 @@ mock.module('../src/hermes/client-context', () => ({
   useAuthState: () => auth, useHermesClient: () => client, useProfiles: () => profiles,
 }));
 mock.module('../src/hermes/transport/client', () => ({ TEST_PROFILE: 'hermate-test', TEST_PROFILE_ONLY: false }));
+mock.module('../src/features/notifications/first-push-offer', () => ({ noteFirstRealSend: noop }));
 mock.module('../src/storage/prefs-store', () => ({ getPrefs: () => ({ pinnedTabs: ['home'] }) }));
 mock.module('../src/navigation/hub-layout', () => ({ featureLink: (_prefs: any, _feature: any, link: any) => link }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: 'BotAvatar' }));
