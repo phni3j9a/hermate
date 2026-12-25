@@ -41,7 +41,7 @@ export interface AgentWorldApi {
 }
 
 interface HostBridge {
-  applyDirector(dt: number): void;
+  applyDirector(dt: number): boolean;
   layers: SceneStack<SceneEntry>;
   subscribe(listener: () => void): () => void;
 }
@@ -106,7 +106,7 @@ export function AgentWorldProvider({ children }: { children: React.ReactNode }) 
 
   const applyDirector = useCallback((dt: number) => {
     const w = worldRef.current;
-    if (!w) return;
+    if (!w) return false;
     const reducedNow = w.reducedMotion;
     const target = faceTargetRef.current;
     const tx = target?.x ?? w.W / 2;
@@ -135,6 +135,7 @@ export function AgentWorldProvider({ children }: { children: React.ReactNode }) 
         m.eyeK.t = 1;
       }
     }
+    return Math.abs(w.face.x - tx) + Math.abs(w.face.y - ty) > 0.05;
   }, []);
 
   const expand = useCallback((id: string | null, amount = 1) => {

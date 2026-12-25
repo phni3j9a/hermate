@@ -135,7 +135,7 @@ export function AppLock({ children }: React.PropsWithChildren) {
         {children}
       </View>
       {presentation.overlay ? <LockFaceLayer active={appActive} unlocked={presentation.face === 'happy'} /> : null}
-      <AgentWorldHost lockWindow={presentation.overlay ? surface => (
+      <AgentWorldHost key={presentation.overlay ? 'lock' : 'app'} lockWindow={presentation.overlay ? surface => (
         // Sheets have their own Android windows. Retain a fully opaque Modal and consume Back.
         <Modal animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => {}}>
           <View accessibilityViewIsModal style={{ flex: 1, backgroundColor: ground }}>

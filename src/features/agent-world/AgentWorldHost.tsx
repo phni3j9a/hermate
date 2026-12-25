@@ -1,11 +1,14 @@
 // The shell owns the only frame loop and Skia surface. A native lock Modal is
 // a different Android window; move the output there, never punch through it.
-import React, { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
-import { SkiaPictureView, type SkPicture } from '@shopify/react-native-skia';
+import { Canvas, Picture } from '@shopify/react-native-skia';
+import { useSharedPicture } from '../../components/useSharedPicture';
 import { useAgentWorld, useAgentWorldBridge, useWorldVisibility } from './AgentWorldProvider';
-import { frameLoop, needsNextFrame } from './director';
+import { frameLoop, nextFrame } from './director';
 import { renderWorldPicture } from './renderer';
+
+interface Surface { lock: boolean; ground?: string; }
 
 export function AgentWorldHost({ lockWindow }: {
   lockWindow?: (surface: React.ReactNode) => React.ReactNode;
@@ -15,43 +18,55 @@ export function AgentWorldHost({ lockWindow }: {
   const { width, height } = useWindowDimensions();
   const { active, covered, browser } = useWorldVisibility();
   const entry = useSyncExternalStore(bridge.subscribe, () => bridge.layers.current(active, covered, browser));
-  const [frame, setFrame] = useState<{ picture: SkPicture; lock: boolean; ground?: string } | null>(null);
-  const picture = frame?.picture;
-  useEffect(() => () => { if (typeof picture?.dispose === 'function') picture.dispose(); }, [picture]);
+  const { pictureSV, publish } = useSharedPicture();
+  const [surface, setSurface] = useState<Surface | null>(null);
+  const last = useRef<Surface | null>(null);
+  const inLockWindow = !!lockWindow;
 
   useLayoutEffect(() => {
+    function hide() {
+      if (!last.current) return;
+      last.current = null;
+      setSurface(null);
+    }
     world.resize(width, height);
     world.setScene(entry?.scene ?? null);
-    if (!entry || width <= 0 || height <= 0) {
-      setFrame(null);
+    if (!entry || !!entry.lock !== inLockWindow || width <= 0 || height <= 0) {
+      hide();
       return;
     }
-    const loop = frameLoop(dt => {
-      const { scene, drawing } = entry;
-      bridge.applyDirector(dt);
-      world.frame(dt);
-      if (scene.resting?.(world) || scene.covers) {
-        setFrame(null);
+    const loop = frameLoop((dt, elapsed) => {
+      const { drawing } = entry;
+      const movingAnchor = bridge.applyDirector(dt);
+      world.frame(dt, elapsed);
+      const pace = nextFrame(world, movingAnchor);
+      if (pace === 'clear') {
+        hide();
         drawing.onRest?.(true);
         return false;
       }
       drawing.onFrame?.();
-      const next = renderWorldPicture(world, drawing.photos ?? null, width, height, drawing.under, drawing.clip);
-      setFrame({ picture: next, lock: !!entry.lock, ground: drawing.ground });
-      return needsNextFrame(world);
+      publish(renderWorldPicture(world, drawing.photos ?? null, width, height, drawing.under, drawing.clip));
+      if (last.current?.lock !== inLockWindow || last.current.ground !== drawing.ground) {
+        last.current = { lock: inLockWindow, ground: drawing.ground };
+        setSurface(last.current);
+      }
+      if (typeof pace === 'number') world.parkClock();
+      return pace;
     });
     const unsubscribe = bridge.subscribe(loop.wake);
     loop.wake();
-    return () => { unsubscribe(); loop.stop(); };
-  }, [world, bridge, entry, width, height]);
+    return () => { unsubscribe(); loop.stop(); world.pauseClock(); };
+  }, [world, bridge, entry, width, height, publish, inLockWindow]);
 
-  // Do not show even the previous frame while a lock (or the app) takes over.
-  const visible = entry && frame?.lock === covered && covered === !!lockWindow ? frame : null;
-  const surface = (
+  // AppLock keys the host by window so neither a queued write nor a retained
+  // picture can travel between an app surface and the opaque native Modal.
+  const visible = entry && surface?.lock === covered && covered === inLockWindow ? surface : null;
+  const output = (
     <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
       style={[StyleSheet.absoluteFill, { backgroundColor: visible?.ground, opacity: visible ? 1 : 0 }]}>
-      <SkiaPictureView pointerEvents="none" accessible={false} style={StyleSheet.absoluteFill} picture={visible?.picture} />
+      {visible ? <Canvas style={StyleSheet.absoluteFill}><Picture picture={pictureSV} /></Canvas> : null}
     </View>
   );
-  return lockWindow ? lockWindow(surface) : surface;
+  return lockWindow ? lockWindow(output) : output;
 }

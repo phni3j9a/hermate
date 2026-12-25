@@ -56,6 +56,7 @@ export function WorldSceneLayer({ active, scene, lock, profiles, extraNames, ava
   const { layers } = useAgentWorldBridge();
   const photos = useRef(new Map<string, SkImage>());
   const onPhoto = useCallback((id: string, image: SkImage | null) => {
+    if ((photos.current.get(id) ?? null) === image) return;
     if (image) photos.current.set(id, image);
     else photos.current.delete(id);
     invalidate();
@@ -70,11 +71,12 @@ export function WorldSceneLayer({ active, scene, lock, profiles, extraNames, ava
   }, [rows, syncMates]);
 
   const entry = useMemo<SceneEntry>(() => ({ scene, lock, drawing: {} }), [scene, lock]);
+  const { ground, under, clip, onFrame, onRest } = drawing;
   useLayoutEffect(() => {
     if (!active) return;
-    entry.drawing = { ...drawing, photos: photos.current };
+    entry.drawing = { ground, under, clip, onFrame, onRest, photos: photos.current };
     invalidate();
-  });
+  }, [active, entry, invalidate, ground, under, clip?.x0, clip?.y0, clip?.x1, clip?.y1, onFrame, onRest]);
   useLayoutEffect(() => {
     if (!active) return;
     const remove = layers.register(entry);

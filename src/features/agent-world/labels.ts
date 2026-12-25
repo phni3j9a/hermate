@@ -124,3 +124,33 @@ export function labelLayout(m: Mate, opts: LabelOptions = {}): LabelLayout {
     ariaLabel: `${m.name}、${status}${line}`,
   };
 }
+
+/** Team label geometry is written back to SharedValues in 2 dp width steps and only on visible changes. */
+export const LABEL_WIDTH_QUANTUM = 2;
+export const LABEL_POSITION_EPS = 0.5;
+export const LABEL_WIDTH_EPS = 0.5;
+export const LABEL_OPACITY_EPS = 0.01;
+
+export interface LabelPosition {
+  x: number; y: number; width: number; opacity: number;
+}
+
+export function quantizeLabelWidth(width: number): number {
+  if (!Number.isFinite(width)) return 0;
+  return Math.max(0, Math.round(Math.max(0, width) / LABEL_WIDTH_QUANTUM) * LABEL_WIDTH_QUANTUM);
+}
+
+/** Next SharedValue value for a label, or null when no field moved beyond its visible threshold. */
+export function nextLabelPosition(
+  previous: LabelPosition,
+  layout: Pick<LabelLayout, 'x' | 'y' | 'width' | 'opacity'>,
+): LabelPosition | null {
+  const width = quantizeLabelWidth(layout.width);
+  if (
+    Math.abs(layout.x - previous.x) < LABEL_POSITION_EPS
+    && Math.abs(layout.y - previous.y) < LABEL_POSITION_EPS
+    && Math.abs(width - previous.width) < LABEL_WIDTH_EPS
+    && Math.abs(layout.opacity - previous.opacity) < LABEL_OPACITY_EPS
+  ) return null;
+  return { x: layout.x, y: layout.y, width, opacity: layout.opacity };
+}

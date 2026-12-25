@@ -178,7 +178,7 @@ export function toward(m: Mate, x: number, y: number, R: number, dt: number, k =
 export function hitTest(mates: readonly Mate[], x: number, y: number): Mate | null {
   for (let k = mates.length - 1; k >= 0; k--) {
     const { away, px, py } = mates[k];
-    if (away) continue;
+    if (away || mates[k].offstage) continue;
     let inside = false;
     for (let i = 0, j = px.length - 1; i < px.length; j = i++) {
       if ((py[i] > y) !== (py[j] > y) &&

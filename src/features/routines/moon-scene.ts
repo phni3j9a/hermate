@@ -205,6 +205,13 @@ export class MoonScene implements WorldScene {
   private elapsed = 0;
   private lastHourEmit = -1;
   private emittedRot = NaN;
+  private skyChanging = false;
+
+  activity() {
+    if (this.dragging || this.v !== 0 || this.skyChanging ||
+        (this.goal != null && Math.abs(hourGap(this.goal, this.rot)) > 1e-9)) return 'active' as const;
+    if (starNight(this.ground) > 0.01) return 'idle' as const;
+  }
 
   constructor(options: MoonSceneOptions) {
     this.geometry = options.geometry;
@@ -336,7 +343,8 @@ export class MoonScene implements WorldScene {
       const mine = this.byProfile.get(m.id);
       if (this.view !== 'ok' || !mine?.length) {
         // Profiles without a schedule (or no schedule today) drop out below the screen.
-        toward(m, exit.x, exit.y, exit.radius, dt);
+        // Navigation bars can make the measured route shorter than the shared window.
+        toward(m, exit.x, Math.max(exit.y, world.H + EXIT_DROP), exit.radius, dt);
         continue;
       }
       let q = mine[0];
@@ -366,17 +374,18 @@ export class MoonScene implements WorldScene {
   }
 
   /** WorldScene hook: called by AgentWorld.frame before contacts and Mate.update. */
-  tick(dt: number, world: AgentWorld): void {
+  tick(dt: number, world: AgentWorld, elapsed = dt): void {
     if (!(dt > 0) || !Number.isFinite(dt)) return;
     const still = world.reducedMotion;
     const events = this.events;
-    this.elapsed += dt;
+    this.elapsed += elapsed;
 
     if (!this.dragging) {
       if (this.goal === null) {
         // Free coast: friction until the threshold, then spring toward the projected nearest occurrence.
         this.rot += this.v * dt;
         this.v *= Math.exp(-FREE_FRICTION * dt);
+        if (!events.length && Math.abs(this.v) < 0.001) this.v = 0;
         if (events.length && Math.abs(this.v) < STOP_SPEED) {
           const idx = nearestEventIndex(events, this.rot + this.v * COAST_PROJECTION);
           if (idx >= 0) this.goal = events[idx].hour;
@@ -402,14 +411,14 @@ export class MoonScene implements WorldScene {
 
     // Sky: ease toward the hour's sky (dark-harmonized); reduced motion snaps.
     const target = skyTarget(this.rot, this.theme);
-    if (still) this.ground = target;
-    else this.ground = mixRgb(this.ground, target, ease(SKY_EASE, dt));
+    this.skyChanging = !still && this.ground.some((c, i) => Math.abs(c - target[i]) > 0.1);
+    this.ground = this.skyChanging ? mixRgb(this.ground, target, ease(SKY_EASE, dt)) : target;
     this.groundHex = rgbHex(this.ground);
 
     // Clock state changes only when the 5-minute bucket changes, and no faster than ~12/s while
     // spinning; the exact settled hour always reports once (no per-frame React clock churn).
     const bucket = Math.round(this.rot * HOUR_BUCKETS);
-    const atRest = !this.dragging && (still || (this.goal !== null
+    const atRest = !this.dragging && (still || (!events.length && this.v === 0) || (this.goal !== null
       && Math.abs(hourGap(this.goal, this.rot)) < 1e-9 && Math.abs(this.v) < 1e-9));
     const exactChanged = atRest && Math.abs(this.rot - this.emittedRot) > 1e-9;
     if (exactChanged || (bucket !== this.bucket

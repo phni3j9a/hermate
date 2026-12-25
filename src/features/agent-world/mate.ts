@@ -58,6 +58,9 @@ export class Mate {
   away: boolean; dozing: boolean; awake: boolean; stuck: boolean; look: Point | null;
   w: number; z: number; x: number; y: number; vx: number; vy: number;
   world: MateWorld | null = null;
+  offstage = false;
+  deforming = false;
+  private extent = 10;
 
   R: Spring; e: Spring; gx: Spring; gy: Spring; rot: Spring;
   sleep: Spring; happy: Spring; wide: Spring; worry: Spring;
@@ -140,6 +143,7 @@ export class Mate {
 
   /** Bring a filtered-out / newly shown mate back near (x, y) (mock sift() reset). */
   revive(x: number, y: number): this {
+    this.offstage = false;
     this.R.set(4);
     this.r.fill(6);
     this.rv.fill(0);
@@ -188,6 +192,7 @@ export class Mate {
 
   /** Cull only if the entire deformed outline lies beyond one side of the viewport. */
   outside(clip: Region): boolean {
+    if (this.offstage) return true;
     if (this.e.x > 0.001) return false;
     return (this.y < clip.y0 && this.py.every(y => y < clip.y0))
       || (this.y > clip.y1 && this.py.every(y => y > clip.y1))
@@ -203,14 +208,32 @@ export class Mate {
     // Match the renderer's visibility threshold. A chat may have dozens of
     // collapsed bystanders; keep their size springs alive without rebuilding 96 points.
     if (R < 3 && e < 0.01 && this.R.t === 0 && this.e.t === 0) return;
-    const shapeM = still ? 1 : ease(9, dt);
+    // Keep translation and size live. Include both the last deformed outline
+    // and a fully stretched 1.5x custom shape; never cull an expanding face.
+    const reach = Math.max(this.extent, R * 2.1) *
+      (1 + Math.min(0.2, (Math.abs(this.vx) + Math.abs(this.vy)) / 2600)) + 4;
+    const returning = this.offstage;
+    this.offstage = e <= 0.001 && this.e.t === 0 &&
+      (this.x < -reach || this.x > world.W + reach || this.y < -reach || this.y > world.H + reach);
+    this.rot.step(dt, still);
+    if (!this.offstage) this.updateOutline(dt, t, world, still, look, returning);
+    this.updateFace(dt, t, world, still);
+  }
+
+  private updateOutline(dt: number, t: number, world: MateWorld, still: boolean, look: MateAppearance, returning: boolean) {
+    const R = this.R.x, e = this.e.x;
+    const shapeM = still || returning ? 1 : ease(9, dt);
     const target = world.dark.t ? look.night : look.day;
-    for (let k = 0; k < 3; k++) this.tint[k] += (target[k] - this.tint[k]) * shapeM;
+    this.deforming = false;
+    for (let k = 0; k < 3; k++) {
+      this.tint[k] += (target[k] - this.tint[k]) * shapeM;
+      if (Math.abs(target[k] - this.tint[k]) > 0.4) this.deforming = true;
+    }
 
     const pace = this.state === 'sleep' ? 1.1 : this.state === 'work' ? 2.6 : 1.7;
     const br = still ? 1 : 1 + 0.014 * Math.sin(t * pace + this.ph);
     const fill = lerp(1, 1.34, world.press.x);
-    const turn = (this.rot.step(dt, still) / TAU) * N;
+    const turn = (this.rot.x / TAU) * N;
     const s = this.s, goal = look.goal, tr = this.tr, r = this.r, rv = this.rv;
     for (let i = 0; i < N; i++) s[i] += (goal[i] - s[i]) * shapeM;
 
@@ -234,7 +257,7 @@ export class Mate {
       }
     }
 
-    if (still) {
+    if (still || returning) {
       r.set(tr);
       rv.fill(0);
     } else {
@@ -251,15 +274,19 @@ export class Mate {
     }
 
     // Keep the face at the visual centroid even when contacts squash one side.
-    let A = 0, gx0 = 0, gy0 = 0;
+    let A = 0, gx0 = 0, gy0 = 0, speed = 0, extent = 0;
     for (let i = 0; i < N; i++) {
+      extent = Math.max(extent, r[i]);
+      speed = Math.max(speed, Math.abs(rv[i]));
       const j = i + 1 === N ? 0 : i + 1;
       const x0 = COS[i] * r[i], y0 = SIN[i] * r[i];
       const x1 = COS[j] * r[j], y1 = SIN[j] * r[j];
       const q = x0 * y1 - x1 * y0;
       A += q; gx0 += (x0 + x1) * q; gy0 += (y0 + y1) * q;
     }
-    const mo = still ? 1 : ease(12, dt);
+    this.extent = extent;
+    if (speed > Math.max(10, R * 0.12)) this.deforming = true;
+    const mo = still || returning ? 1 : ease(12, dt);
     if (Math.abs(A) > 1e-12) {
       this.ox = lerp(this.ox, gx0 / (3 * A), mo);
       this.oy = lerp(this.oy, gy0 / (3 * A), mo);
@@ -292,7 +319,9 @@ export class Mate {
       this.px[i] = x;
       this.py[i] = y;
     }
+  }
 
+  private updateFace(dt: number, t: number, world: MateWorld, still: boolean) {
     // Expressions.
     const hap = t < this.happyUntil;
     this.sleep.t = ((this.dozing && !hap) || (!hap && this.state === 'sleep' && !this.awake)) ? 1 : 0;
@@ -303,7 +332,7 @@ export class Mate {
     }
 
     // Blink schedule freezes under reduced motion.
-    if (!still && t > this.nextBlink) {
+    if (!still && t >= this.nextBlink) {
       this.blink = t;
       this.nextBlink = t + (Math.random() < 0.18 ? 0.28 : 1.8 + Math.random() * 3.6);
     }
@@ -322,7 +351,7 @@ export class Mate {
       gx = Math.sin(t * 1.9 + this.ph) * 0.75;
       gy = 0.55 + 0.15 * Math.sin(t * 3.1);
     } else if (!still && this.state !== 'sleep') {
-      if (t > this.glance.t) {
+      if (t >= this.glance.t) {
         this.glance = {
           t: t + 1.2 + Math.random() * 3,
           x: this.state === 'wait' ? 0 : Math.random() * 1.4 - 0.7,

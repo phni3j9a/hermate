@@ -296,6 +296,10 @@ export const TREE_SHOW_STIFFNESS = 140;
 export const TREE_SHOW_DAMPING = 14;
 export const TREE_INTRO_MS = 720;
 export const TREE_GROUP_DELAY_MS = 380;
+/** Idle (auto-spin / rest) paint cap: ~30fps. Active motion follows the device rAF. */
+export const TREE_IDLE_FRAME_MS = 1000 / 30;
+/** Below this yaw-velocity error the spin is indistinguishable from the gentle auto-spin. */
+export const TREE_INERTIA_EPSILON = 0.02;
 export const TREE_BLINK_PERIOD_MS = 4200;
 export const TREE_BLINK_HALF_MS = 90;
 
@@ -433,6 +437,51 @@ export function stepTreeCameraMotion(
     camera: { ...cam, yaw: cam.yaw + nextVelocity * step },
     yawVelocity: nextVelocity,
   };
+}
+
+export interface TreeFrameMotionState {
+  /** A finger (pan) owns the camera. */
+  held?: boolean;
+  /** A pinch gesture is active. */
+  pinch?: boolean;
+  /** Timeline playback is running. */
+  playing?: boolean;
+  /** Paint-clock milliseconds (mount clip expansion / appear delay). */
+  timeMs: number;
+  /** Selection lift, gaze, or node appear springs are still settling. */
+  settling?: boolean;
+  /** A newly born star is still finishing its glance/appear. */
+  born?: boolean;
+  selected?: boolean;
+  yawVelocity?: number;
+}
+
+/**
+ * True while user interaction or an animation is playing: drag, pinch, inertia
+ * spin, timeline playback, mount clip expansion, selection and appear springs.
+ * Only the gentle auto-spin / idle dust falls back to the ~30fps idle cap.
+ */
+export function treeFrameWantsFullRate(state: TreeFrameMotionState): boolean {
+  if (state.held || state.pinch || state.playing || state.born || state.settling) return true;
+  const timeMs = Number.isFinite(state.timeMs) ? state.timeMs : 0;
+  if (timeMs < TREE_INTRO_MS) return true;
+  const target = state.selected ? 0 : TREE_AUTO_SPIN;
+  const velocity = Number.isFinite(state.yawVelocity) ? state.yawVelocity! : target;
+  return Math.abs(velocity - target) > TREE_INERTIA_EPSILON;
+}
+
+/**
+ * Gate a frame: full-rate frames paint on the next device rAF; idle frames wait
+ * for the ~30fps cap (1ms tolerance for sub-millisecond rAF jitter on 60Hz).
+ */
+export function shouldPaintTreeFrame(
+  nowMs: number,
+  lastPaintMs: number | null,
+  fullRate: boolean,
+): boolean {
+  if (fullRate || lastPaintMs === null) return true;
+  if (!Number.isFinite(nowMs) || !Number.isFinite(lastPaintMs)) return true;
+  return nowMs - lastPaintMs >= TREE_IDLE_FRAME_MS - 1;
 }
 
 /** Exponential smoothing factor for camera/card/gaze follow. */

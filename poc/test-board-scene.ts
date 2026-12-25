@@ -3,7 +3,7 @@
 // top-right back owner Mate (R43), top-edge duck, running progress look, drag wide,
 // bottom-band rest, duplicate assignee handling, and WorldScene tick over AgentWorld.
 import assert from 'node:assert/strict';
-import { needsNextFrame } from '../src/features/agent-world/director';
+import { nextFrame } from '../src/features/agent-world/director';
 import { AgentWorld, type Mate } from '../src/features/agent-world';
 import {
   BOARD_DRAG_GHOST_SCALE, BOARD_DRAG_GHOST_SCALE_DOWN, BOARD_DRAG_MATE_RADIUS, BOARD_MATE_DUCK_OFFSET,
@@ -378,16 +378,16 @@ function makeScene() {
   scene.clip = { x0: 0, y0: 200, x1: 390, y1: 780 };
   world.setScene(scene);
   for (let i = 0; i < 120; i++) world.frame(1 / 60);
-  assert.ok(needsNextFrame(world));
+  assert.equal(nextFrame(world), 'idle');
   scene.setGeometry({ scrollY: 560 });
   for (let i = 0; i < 120; i++) world.frame(1 / 60);
-  assert.equal(needsNextFrame(world), false);
+  assert.equal(nextFrame(world), 'clear');
   scene.setGeometry({ scrollY: 0 });
   world.frame(1 / 60); // scroll invalidate
-  assert.ok(needsNextFrame(world), 'moving in from outside the clip must resume');
+  assert.equal(nextFrame(world), 'active', 'moving in from outside the clip must resume');
   for (let i = 0; i < 120; i++) world.frame(1 / 60);
   near(luna.y, 307, 0.1);
-  assert.ok(needsNextFrame(world));
+  assert.equal(nextFrame(world), 'idle');
 }
 
 // retainCardLayouts keeps off-screen cards' last measured layout and drops removed ones.
