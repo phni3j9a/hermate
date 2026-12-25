@@ -85,6 +85,10 @@ export function passwordVisibility(
 /** 追加 (catalog / MCP add) belongs to the unfiltered すべて view only. */
 export const showAddSection = (mode: ConnectFilter, query: string) => mode === 'all' && !query.trim();
 
+/** Non-root connectors pages keep the bottom アプリを連携 action unless test mode hides actions. */
+export const showConnectAction = (routeName: string, testMode: boolean) =>
+  routeName === 'HubConnect' && !testMode;
+
 /** Unlinked catalog apps matching a search in the すべて view (never under 接続済み / 要対応). */
 export function catalogSearchResults(items: readonly AppItem[], query: string, mode: ConnectFilter): AppItem[] {
   if (mode !== 'all' || !query.trim()) return [];

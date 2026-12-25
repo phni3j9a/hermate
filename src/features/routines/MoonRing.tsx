@@ -12,8 +12,8 @@ import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { faceColors, faceOf, useReducedMotion } from '../../components';
 import { faceKeyOf, readBotMeta } from '../../hermes/bots/bot-meta';
 import type { ProfileRow } from '../../hermes/transport/client';
-import { hourGap, nearestEventIndex, skyColor, type TodayEvent } from '../../hermes/routines/today-timeline';
-import { luminance, useTheme } from '../../theme';
+import { hourGap, nearestEventIndex, skyColor, todaySky, type TodayEvent } from '../../hermes/routines/today-timeline';
+import { luminance, useTheme, type Theme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
 import { drawText } from '../memory/starmap/skia-text';
 
@@ -22,6 +22,7 @@ type RGB = readonly [number, number, number];
 interface Look { row: ProfileRow; head: string }
 
 interface MoonScene {
+  theme: Theme; bottomPad: number;
   w: number; h: number; cx: number; cy: number; R: number;
   rot: number; time: number; events: readonly TodayEvent[]; selectedIndex: number;
   nowMs: number; nowHour: number; looks: ReadonlyMap<string, Look>;
@@ -48,6 +49,7 @@ export interface MoonRingProps {
   nowMs: number;
   selectedIndex: number;
   moonTop: number;
+  bottomPad: number;
   active: boolean;
   profiles: readonly ProfileRow[];
   focusRequest: { hour: number } | null;
@@ -110,7 +112,8 @@ function recordPicture(scene: MoonScene): SkPicture {
   paint.setAlphaf(1);
 
   const skyHex = skyColor(rot);
-  const sky = hexToRgb(skyHex);
+  const sky = hexToRgb(todaySky(skyHex, scene.theme));
+  const clearBottom = h - scene.bottomPad;
   paint.setColor(sk(sky));
   canvas.drawRect(Skia.XYWHRect(0, 0, w, h), paint);
 
@@ -163,7 +166,7 @@ function recordPicture(scene: MoonScene): SkPicture {
   paint.setColor(ink);
   for (let hr = 0; hr < 24; hr++) {
     const a = (hourGap(hr, rot) / 24) * TAU;
-    if (Math.abs(a) > 1.55) continue;
+    if (Math.abs(a) > 1.55 || cy - (R - 38) * Math.cos(a) + 12 > clearBottom) continue;
     canvas.save();
     canvas.translate(cx, cy);
     canvas.rotate((a * 180) / Math.PI, 0, 0);
@@ -195,7 +198,7 @@ function recordPicture(scene: MoonScene): SkPicture {
     paint.setStyle(PaintStyle.Stroke);
     paint.setStrokeCap(StrokeCap.Round);
     paint.setStrokeWidth(selected ? 3.2 : 2.6);
-    paint.setColor(sk(night > 0.65 ? WHITE : INK, 0.85));
+    paint.setColor(sk(scene.theme.dark || night > 0.65 ? WHITE : INK, 0.85));
     canvas.drawLine(0, -R + 3, 0, -R - 24, paint);
     const tip = selected ? 19 : 15;
     const flag = Skia.PathBuilder.Make().moveTo(1, -R - 24).lineTo(tip, -R - 19).lineTo(1, -R - 13).close().detach();
@@ -218,11 +221,12 @@ function recordPicture(scene: MoonScene): SkPicture {
 
   // Current-time badge inside the rim.
   const nowA = (hourGap(nowHour, rot) / 24) * TAU;
-  if (Math.abs(nowA) < 1.5) {
+  if (Math.abs(nowA) < 1.5 && cy - (R - 62) * Math.cos(nowA) + 26 <= clearBottom) {
     canvas.save();
     canvas.translate(cx, cy);
     canvas.rotate((nowA * 180) / Math.PI, 0, 0);
-    const y = -R + 54;
+    // The mock's pin placement: raised slightly inside the rim so it keeps clear of the bottom controls.
+    const y = -R + 50;
     paint.setStyle(PaintStyle.Fill);
     paint.setAlphaf(1);
     paint.setColor(inkSolid);
@@ -241,7 +245,7 @@ function recordPicture(scene: MoonScene): SkPicture {
 const Avatar = React.memo(BotAvatar);
 
 export function MoonRing({
-  events, initialHour, nowHour, nowMs, selectedIndex, moonTop, active, profiles, focusRequest,
+  events, initialHour, nowHour, nowMs, selectedIndex, moonTop, bottomPad, active, profiles, focusRequest,
   onSelect, onHourChange,
 }: MoonRingProps) {
   const { theme } = useTheme();
@@ -324,7 +328,7 @@ export function MoonRing({
       const index = moving && !s.programmatic ? nearestEventIndex(events, rot) : selectedIndex;
       if (index !== selectedIndex) onSelect(index);
       setPicture(recordPicture({
-        w, h, cx, cy, R, rot, time: reduced ? 0 : ts / 1000,
+        theme, bottomPad, w, h, cx, cy, R, rot, time: reduced ? 0 : ts / 1000,
         events, selectedIndex: index, nowMs, nowHour, looks,
       }));
       if (s.goal !== null) schedule();
@@ -340,7 +344,7 @@ export function MoonRing({
       cancelAnimationFrame(raf);
       clearTimeout(timer);
     };
-  }, [active, reduced, w, h, cx, cy, R, events, looks, selectedIndex, nowMs, nowHour, onSelect, onHourChange]);
+  }, [active, reduced, theme, bottomPad, w, h, cx, cy, R, events, looks, selectedIndex, nowMs, nowHour, onSelect, onHourChange]);
 
   const finishDrag = (velocityX: number) => {
     const s = state.current;

@@ -6,7 +6,7 @@ import {
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SegmentedControl, Tap } from '../../components';
+import { BottomActionBar, SegmentedControl, Tap } from '../../components';
 import type { RootScreenProps } from '../../navigation/types';
 import { updatePrefs } from '../../storage/prefs-store';
 import { agentSurface, fontStyle, useTheme } from '../../theme';
@@ -71,7 +71,6 @@ export function SetupGuideScreen({ navigation }: RootScreenProps<'SetupGuide'>) 
 
   const ground = agentSurface(GUIDE_FACE_LIGHT, theme);
   const canGoBack = navigation.canGoBack();
-  const minSlab = Math.max(300, height - (headerHeight || insets.top + 160));
   const stackActions = width < 360 || fontScale > 1.25;
   const actionStyle = stackActions
     ? { alignSelf: 'stretch' as const, minHeight: 56, borderRadius: 28, paddingHorizontal: 16 }
@@ -94,8 +93,8 @@ export function SetupGuideScreen({ navigation }: RootScreenProps<'SetupGuide'>) 
         </View>
 
         <View style={{
-          minHeight: minSlab, backgroundColor: theme.surface, borderTopLeftRadius: 34, borderTopRightRadius: 34,
-          paddingTop: 26, paddingHorizontal: 20, paddingBottom: insets.bottom + 124,
+          flexGrow: 1, minHeight: 300, backgroundColor: theme.surface, borderTopLeftRadius: 34, borderTopRightRadius: 34,
+          paddingTop: 26, paddingHorizontal: 20, paddingBottom: 24,
         }}>
           <SegmentedControl<SetupMode>
             label="PC の状態" options={SETUP_MODE_OPTIONS} value={mode} onChange={setMode} stretch
@@ -145,9 +144,7 @@ export function SetupGuideScreen({ navigation }: RootScreenProps<'SetupGuide'>) 
         ) : null}
       </View>
 
-      <View pointerEvents="box-none" style={{
-        position: 'absolute', zIndex: 12, left: 12, right: 12, bottom: Math.max(12, insets.bottom),
-      }}>
+      <BottomActionBar>
         <Tap accessibilityLabel="URL を入力してサインイン" onPress={goSignIn}
           style={{
             minHeight: 64, paddingVertical: 14, paddingHorizontal: 20, borderRadius: 32,
@@ -158,7 +155,7 @@ export function SetupGuideScreen({ navigation }: RootScreenProps<'SetupGuide'>) 
             URL を入力してサインイン
           </Text>
         </Tap>
-      </View>
+      </BottomActionBar>
     </View>
   );
 }

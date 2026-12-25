@@ -10,6 +10,7 @@ export {
 } from './Buttons';
 export { Card, KeyValue, ListRow, SectionLabel, Separator, type ListRowProps } from './Card';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
+export { BottomActionBar } from './BottomActionBar';
 export {
   DOCK_B_PAD, DOCK_PAD, DOCK_T_PAD, FloatingTabBar, TAB_ROW, setTabAttention, useDockFoot, useDockPad, useTabAttention,
   type FloatingTabBarProps,

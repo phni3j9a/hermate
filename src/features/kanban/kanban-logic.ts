@@ -84,12 +84,11 @@ export function columnIndexAtOffset(offsetX: number, columnWidth: number, count:
   return Math.max(0, Math.min(count - 1, raw));
 }
 
-/** Scroll X that centres the active stage pill in the pill row. */
-export function pillScrollX(pillX: number, pillWidth: number, viewportWidth: number): number {
-  const x = Number.isFinite(pillX) ? pillX : 0;
-  const w = Number.isFinite(pillWidth) ? pillWidth : 0;
-  const view = Number.isFinite(viewportWidth) ? viewportWidth : 0;
-  return Math.max(0, Math.round(x - (view - w) / 2));
+export const KANBAN_TAB_SNAP_INSET = 22;
+
+/** Align the selected heading with the left margin, not the centre of the viewport. */
+export function pillScrollX(pillX: number): number {
+  return Number.isFinite(pillX) ? Math.max(0, pillX - KANBAN_TAB_SNAP_INSET) : 0;
 }
 
 // ---------------------------------------------------------------- schedule input

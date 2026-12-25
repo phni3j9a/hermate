@@ -5,6 +5,8 @@ import { joinApps } from '../src/hermes/connectors/connectors-format';
 import type { ConnectorAccountRow, ConnectorCatalogRow, ConnectorRow, McpServerRuntimeRow, McpServerSummary } from '../src/hermes/vendor/gateway-contract.generated';
 import { HUB_SECTION_IDS } from '../src/navigation/hub-layout';
 import { normalizeProviders } from '../src/features/rate-limits/logic';
+import { meterColorIndex, richBarColors } from '../src/features/rate-limits/colors';
+import { THEMES } from '../src/theme/tokens';
 import {
   HUB_SECTION_LINK, hubConnectionSummary, hubLimitMeters, hubManagerLabel, hubResetLabel,
 } from '../src/features/hub/home-model';
@@ -35,14 +37,26 @@ const providers = normalizeProviders({
 }, now);
 const meters = hubLimitMeters(providers, now);
 assert.equal(meters.length, 2);
+const sessionIndex = meterColorIndex('moon-demo', { scope: 'account', label: 'Session' });
+const weeklyIndex = meterColorIndex('moon-demo', { scope: 'account', label: 'Weekly' });
+assert.notEqual(sessionIndex, weeklyIndex);
 assert.deepEqual(meters.map((m) => [m.provider, m.label, m.percent, m.low, m.colorIndex]), [
-  ['Moon Demo', 'Session', 39, false, 0],
-  ['Moon Demo', 'Weekly', 57, false, 1],
+  ['Moon Demo', 'Session', 39, false, sessionIndex],
+  ['Moon Demo', 'Weekly', 57, false, weeklyIndex],
 ]);
 assert.equal(meters[0].reset, '2時間10分後にリセット');
 assert.equal(meters[1].reset, '3日7時間後にリセット');
 assert.equal(meters[0].key.startsWith('moon-demo:'), true);
 assert.notEqual(meters[0].key, meters[1].key);
+// Colours follow the provider/window identity, not the list position: sorting or filtering providers keeps them.
+const reordered = hubLimitMeters([...providers].reverse(), now);
+const moonSession = reordered.find((m) => m.provider === 'Moon Demo' && m.label === 'Session');
+assert.equal(moonSession?.colorIndex, sessionIndex);
+const otherSession = reordered.find((m) => m.provider === 'Other' && m.label === 'Session');
+assert.equal(otherSession?.colorIndex, meterColorIndex('other', { scope: 'account', label: 'Session' }));
+assert.deepEqual(hubLimitMeters([providers[0]], now).map((m) => [m.label, m.colorIndex]), [['Session', sessionIndex], ['Weekly', weeklyIndex]]);
+// Window label case / whitespace does not change the shared colour.
+assert.equal(meterColorIndex('moon-demo', { scope: 'account', label: ' session ' }), sessionIndex);
 // no resets_at and a low window
 const low = normalizeProviders({ provider: 'low', providers: [
   { name: 'Low', slug: 'low', usage: { windows: [{ label: 'Today', used_percent: 85, resets_at: null }] } },
@@ -51,6 +65,11 @@ const [lowMeter] = hubLimitMeters(low, now);
 assert.equal(lowMeter.percent, 15);
 assert.equal(lowMeter.low, true);
 assert.equal(lowMeter.reset, 'リセット時刻は不明');
+// Under 20% uses the warning fill in both themes (not an agent palette colour).
+for (const theme of Object.values(THEMES)) {
+  assert.equal(richBarColors(theme, lowMeter.percent, lowMeter.colorIndex).fill, theme.warn);
+  assert.notEqual(richBarColors(theme, meters[0].percent, meters[0].colorIndex).fill, theme.warn);
+}
 // the first provider with windows is used when earlier entries have none
 const firstEmpty = [{ ...providers[1], slug: 'empty', windows: [], accounts: [] }, providers[1]];
 assert.deepEqual(hubLimitMeters(firstEmpty, now).map((m) => m.provider), ['Other']);

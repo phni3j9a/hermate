@@ -2,9 +2,10 @@ import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/n
 import React, { useCallback, useState } from 'react';
 import { BackHandler, Keyboard, SectionList, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, EmptyState, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
+  AppIcon, EmptyState, PressableRow, ScreenHeader, Spinner, Tap, useDockFoot, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
+import { useTabReplacement } from '../../navigation/hub-mode';
 import { featureLink } from '../../navigation/hub-layout';
 import { getPrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
@@ -29,6 +30,7 @@ import { useConnectorResults, useHubSearch } from './use-hub-search';
 export function HubSearch({ onClose }: { onClose: () => void }) {
   const { theme } = useTheme();
   const focused = useIsFocused();
+  useTabReplacement(true);
   const connected = useAuthState().state === 'connected';
   const [query, setQuery] = useState('');
   const { flash, note } = useFlash();
@@ -67,7 +69,8 @@ export function HubSearch({ onClose }: { onClose: () => void }) {
 function SearchBody({ query, focused, onClose }: { query: string; focused: boolean; onClose: () => void }) {
   const [category, setCategory] = useState<Category>('all');
   const { agents, includeConnectors } = useHubSearch(focused, query, category);
-  const bottom = useDockPad('dock') + Math.max(0, useKeyboardHeight() - TAB_ROW - useDockFoot());
+  const foot = useDockFoot();
+  const bottom = (useKeyboardHeight() || foot) + 84;
   const props = { category, query, agents, bottom, onClose };
   return (
     <>

@@ -9,7 +9,7 @@ import {
   connectorCounts, CONNECT_FILTERS, filterConnectorRows, isLinkedAppRow, isLinkedMcpRow, isSafeMcpServerName,
   isSafeMcpToolName, mcpDeleteConfirmText, mcpToolEnabled, mcpToolErrorText, mcpToolOffText, mcpToolTarget,
   mcpToolsAuthorityProblem, mcpToolsPolicy, optionalAliasProblem, parseMcpToolsFilter, passwordVisibility,
-  reconnectAccounts, requiredAliasProblem, showAddSection, splitCatalog, toggleDisabledTool,
+  reconnectAccounts, requiredAliasProblem, showAddSection, showConnectAction, splitCatalog, toggleDisabledTool,
   validEnvVarName, type ConnectorAppRow, type ConnectorMcpRow, type McpAuthoritySnapshot, type McpToolToggleInput,
   type McpToolsPolicyInput,
 } from '../src/features/connectors/connector-logic';
@@ -89,6 +89,12 @@ assert.equal(showAddSection('all', '  '), true);
 assert.equal(showAddSection('all', 'gmail'), false);
 assert.equal(showAddSection('linked', ''), false);
 assert.equal(showAddSection('warn', ''), false);
+
+// The bottom アプリを連携 action belongs to the Hub (non-root) screen only, and never shows in test mode.
+assert.equal(showConnectAction('HubConnect', false), true);
+assert.equal(showConnectAction('ConnectTab', false), false);
+assert.equal(showConnectAction('HubConnect', true), false);
+assert.equal(showConnectAction('ConnectTab', true), false);
 
 // catalog search only offers unlinked, available apps; 要対応 never searches the catalog
 assert.deepEqual(catalogSearchResults(apps.map((r) => r.item), 'new', 'all').map((i) => i.slug), ['new']);

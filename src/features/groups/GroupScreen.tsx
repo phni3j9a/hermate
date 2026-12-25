@@ -16,7 +16,6 @@ import {
   ScreenHeader,
   SecondaryButton,
   Spinner,
-  TAB_ROW,
   Tap,
   hapticLight,
   hapticSelection,
@@ -67,7 +66,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const held = useRef({ key: '', id: '', uploads: [] as string[] });
   const recipient = useRef<React.ComponentRef<typeof View>>(null);
   const { top } = useSafeAreaInsets(), foot = useDockFoot(), keyboard = useKeyboardHeight();
-  const dockBottom = keyboard || TAB_ROW + foot;
+  const dockBottom = keyboard || foot;
   const [dockH, setDockH] = useState(72);
   const [selectedTool, setSelectedTool] = useState<{ row: string; member?: string | null; toolId: string } | null>(null);
   const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);

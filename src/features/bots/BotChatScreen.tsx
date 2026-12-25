@@ -15,7 +15,7 @@ import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SkImage } from '@shopify/react-native-skia';
-import { AppIcon, BottomSheet, EmptyState, hapticLight, PressableRow, PrimaryButton, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
+import { AppIcon, BottomSheet, EmptyState, hapticLight, PressableRow, PrimaryButton, Spinner, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity, unreadCount } from '../../hermes/bots/local-state';
@@ -462,7 +462,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const { width: winW, height: winH } = useWindowDimensions();
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
-  const dockBottom = keyboard || TAB_ROW + foot;
+  const dockBottom = keyboard || foot;
   const client = useHermesClient();
   const auth = useAuthState();
   const online = auth.state === 'connected';

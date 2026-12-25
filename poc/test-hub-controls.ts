@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import { enterDemoAccount } from '../src/storage/account-data';
 import { FEATURE_TAB_ROUTE, DEFAULT_HUB_CARD_ORDER, DEFAULT_PINNED_TABS } from '../src/navigation/hub-layout';
-import { THEMES } from '../src/theme/tokens';
+import { FONT, THEMES, fontStyle as realFontStyle } from '../src/theme/tokens';
 
 const react = await import('react');
 const noop = () => {};
@@ -18,7 +18,8 @@ mock.module('react-native', () => ({
 }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 0 }) }));
 mock.module('@react-native-async-storage/async-storage', () => ({ default: {} }));
-mock.module('../src/theme', () => ({ useTheme: () => ({ theme: THEMES.light }), fontStyle: noop }));
+let currentTheme = THEMES.light;
+mock.module('../src/theme', () => ({ useTheme: () => ({ theme: currentTheme }), fontStyle: realFontStyle }));
 mock.module('../src/components/AppIcon', () => ({ AppIcon: 'AppIcon' }));
 mock.module('../src/components/Tap', () => ({ Tap: 'Tap' }));
 mock.module('../src/components/motion', () => ({ hapticSelection: noop }));
@@ -56,6 +57,28 @@ const tap = (render: Function, label: string) => {
   button.onPress();
 };
 assert.equal(find(dock, 'チーム').accessibilityState.selected, true);
+// Tab bar details (mock #dock): ink pill with the light-only 1.5 dp edge, 13 dp tab labels, 16 / 800 for 依頼.
+const tabList = () => controls(dock()).find(p => p.accessibilityRole === 'tablist');
+assert.equal(tabList().style.boxShadow, '0 0 0 1.5px rgba(255, 255, 255, 0.14)');
+const textNode = (label: string) => controls(dock()).find(p => p.children === label && p.style);
+const teamLabel = textNode('チーム');
+assert.equal(teamLabel.style.fontSize, 13);
+assert.equal(teamLabel.style.lineHeight, 16);
+assert.equal(teamLabel.style.fontFamily, FONT.bold);
+const requestLabel = textNode('依頼');
+assert.equal(requestLabel.style.fontSize, 16);
+assert.equal(requestLabel.style.fontFamily, FONT.extraBold);
+assert.equal(requestLabel.style.fontWeight, '800');
+// Small-phone dock keeps 44 dp tab and request targets (320 dp window in this mock).
+const requestTap = find(dock, '依頼');
+assert.ok(requestTap.style.width >= 44 && requestTap.style.height >= 44);
+for (const tab of controls(dock()).filter(p => p.accessibilityRole === 'tab')) {
+  const flat = Array.isArray(tab.style) ? Object.assign({}, ...tab.style.filter(Boolean)) : tab.style;
+  assert.ok((flat.minHeight ?? flat.height ?? 44) >= 44, `tab ${tab.accessibilityLabel} touch target`);
+}
+currentTheme = THEMES.dark;
+assert.equal(tabList().style.boxShadow, undefined, 'dark dock has no border');
+currentTheme = THEMES.light;
 tap(dock, '今日');
 tap(dock, '管理');
 tap(dock, '依頼');

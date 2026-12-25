@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import * as R from '../src/features/rate-limits/logic';
 import { compactBarColors, richBarColors, stateText } from '../src/features/rate-limits/colors';
-import { BRANDS } from '../src/theme/brand-icons';
-import { contrast, THEMES } from '../src/theme/tokens';
+import { AGENT_PALETTE, contrast, THEMES } from '../src/theme/tokens';
 
 const now = new Date(2025, 4, 3, 14, 30).getTime(), min = 60000;
 const iso = (minutes: number) => new Date(now + minutes * min).toISOString();
@@ -103,15 +102,12 @@ for (const t of Object.values(THEMES)) {
     const compact = compactBarColors(t, remaining);
     if (remaining >= 20) assert.notEqual(compact.fill, t.blue);
     else assert.equal(compact.fill, t.warn);
-    for (const slug of [...Object.keys(BRANDS), 'unknown']) {
-      const { fill, edge, track } = richBarColors(t, remaining, slug, '');
-      assert(contrast(t.fg, track) >= 4.5, `${t.scheme} reset chip`);
-      fillMin = Math.min(fillMin, contrast(t.fg, fill));
-      assert(fillMin >= 4.5, `${t.scheme} ${slug} ${remaining}: ${fillMin}`);
-      if (remaining >= 20) assert.notEqual(fill, t.blue);
-      else assert.equal(edge, t.warn);
-      const pct = stateText(t, R.severity(remaining), fill, track);
-      assert(contrast(pct, fill) >= 4.5 && contrast(pct, track) >= 4.5, `${t.scheme} ${slug} ${remaining} percent`);
+    for (const i of AGENT_PALETTE.keys()) {
+      const { fill, onFill, track } = richBarColors(t, remaining, i);
+      fillMin = Math.min(fillMin, contrast(onFill, fill), contrast(t.fg, track));
+      assert(fillMin >= 4.5, `${t.scheme} palette ${i} ${remaining}: ${fillMin}`);
+      if (remaining >= 20) assert.notEqual(fill, t.warn);
+      else assert.equal(fill, t.warn);
     }
     for (const [first, ...rest] of [[t.fill2], [t.surface, t.fill], [t.warnbg], [t.red_t]]) {
       const fg = stateText(t, R.severity(remaining), first, ...rest);
@@ -121,7 +117,7 @@ for (const t of Object.values(THEMES)) {
       }
     }
   }
-  console.log(`${t.scheme}: minimum contrast fill ${fillMin.toFixed(3)}, track ${contrast(t.fg, t.fill2).toFixed(3)}, state ${stateMin.toFixed(3)}`);
+  console.log(`${t.scheme}: minimum contrast ${fillMin.toFixed(3)}, track ${contrast(t.fg, t.fill2).toFixed(3)}, state ${stateMin.toFixed(3)}`);
 }
 
 const a = { slug: 'a', name: 'A', usage: { windows: [session] } };

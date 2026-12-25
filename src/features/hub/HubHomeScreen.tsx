@@ -16,11 +16,12 @@ import { apiKeyGroups } from '../../hermes/vault/providers-api';
 import { featureLink } from '../../navigation/hub-layout';
 import type { HubStackScreenProps } from '../../navigation/types';
 import { usePrefs } from '../../storage/prefs-store';
-import { AGENT_PALETTE, agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { connectionStatus } from '../connection';
 import { Icon as ConnectorIcon } from '../connectors/icons';
 import { Logo, Notice } from '../connectors/parts';
 import { useApps, useMcpServers } from '../connectors/use-connectors';
+import { RichRemainingBar } from '../rate-limits/bars';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 import { useRoutines } from '../routines/use-routines';
 import { useEnvKeys, useProviders, useVault, useVaultSources } from '../vault/use-vault';
@@ -100,7 +101,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
     <>
       <SectionHead title={HUB_SECTIONS.limits.label} onAll={() => openSection('limits')} />
       {limitMeters.length ? (
-        limitMeters.map((meter) => <LimitMeter key={meter.key} meter={meter} />)
+        limitMeters.map((meter) => <HubMeter key={meter.key} meter={meter} />)
       ) : limits.loading && connected ? (
         <LoadingLine label="利用枠を取得しています" />
       ) : connected && limits.error ? (
@@ -324,49 +325,16 @@ function AppGrid({ apps, onPress }: { apps: readonly HubAppTile[]; onPress: (slu
   );
 }
 
-function LimitMeter({ meter }: { meter: HubLimitMeter }) {
+function HubMeter({ meter }: { meter: HubLimitMeter }) {
   const { theme } = useTheme();
-  const [width, setWidth] = useState(0);
-  const palette = meter.low ? AGENT_PALETTE[5] : AGENT_PALETTE[meter.colorIndex % AGENT_PALETTE.length];
-  const fill = agentColor(palette.light, theme.dark);
-  const onFill = theme.dark ? theme.bg : theme.fg;
   const label = [meter.provider, meter.label, `残り ${meter.percent}%`, `リセット: ${meter.reset}`].join('、');
-  const row = { height: 58, paddingHorizontal: 16, flexDirection: 'row' as const, alignItems: 'center' as const,
-    justifyContent: 'space-between' as const, gap: 10 };
-  const clipped = Math.max(0, Math.round(width * meter.percent / 100));
   return (
-    <>
-      <View accessible accessibilityRole="text" accessibilityLabel={label}
-        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-        style={{ height: 58, marginTop: 8, borderRadius: 20, backgroundColor: theme.fill, overflow: 'hidden' }}>
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={row}>
-          <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
-            {meter.label}
-          </Text>
-          <Text style={{ ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 21, lineHeight: 27, color: theme.fg }}>
-            {`${meter.percent}%`}
-          </Text>
-        </View>
-        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-          style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${meter.percent}%`, backgroundColor: fill, borderRadius: 20 }} />
-        {width > 0 ? (
-          <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-            style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: clipped, overflow: 'hidden', borderRadius: 20 }}>
-            <View style={[row, { width }]}>
-              <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: onFill }}>
-                {meter.label}
-              </Text>
-              <Text style={{ ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 21, lineHeight: 27, color: onFill }}>
-                {`${meter.percent}%`}
-              </Text>
-            </View>
-          </View>
-        ) : null}
-      </View>
+    <View style={{ marginTop: 8 }}>
+      <RichRemainingBar percent={meter.percent} label={meter.label} colorIndex={meter.colorIndex} accessibilityLabel={label} />
       <Text style={{ marginTop: 5, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
         {`${meter.provider}・${meter.reset}`}
       </Text>
-    </>
+    </View>
   );
 }
 

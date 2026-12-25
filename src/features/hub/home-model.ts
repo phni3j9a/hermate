@@ -5,6 +5,7 @@ import { appBadge, linkedApps, mcpBadge, mcpPhase, type AppItem } from '../../he
 import type { McpServerRuntimeRow, McpServerSummary } from '../../hermes/vendor/gateway-contract.generated';
 import type { VaultSourceRow } from '../../hermes/vault/vault-api';
 import type { FeatureId, HubSectionId } from '../../navigation/hub-layout';
+import { meterColorIndex } from '../rate-limits/colors';
 import { focusWindows, resetCountdown, type RateProvider } from '../rate-limits/logic';
 
 export type HubSectionLink =
@@ -27,6 +28,7 @@ export interface HubLimitMeter {
   percent: number;
   reset: string;
   low: boolean;
+  /** Stable provider/window palette slot; identical in the Limits page regardless of order or filter. */
   colorIndex: number;
 }
 
@@ -51,7 +53,7 @@ export function hubLimitMeters(providers: readonly RateProvider[], now: number):
         percent: w.remainingPercent,
         reset: w.resetsAtMs === null ? 'リセット時刻は不明' : hubResetLabel(w.resetsAtMs, now),
         low: w.remainingPercent < 20,
-        colorIndex: meters.length,
+        colorIndex: meterColorIndex(provider.slug, w),
       });
       if (meters.length === 2) return meters;
     }

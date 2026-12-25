@@ -5,6 +5,7 @@ import {
   TeamScene, clamp, customRing, headline, hitTest, jostle, labelHeight, labelLayout, labelTiersFor,
   shapeOf, spanAt, toward, weight, type MateState, type Region,
 } from '../src/features/agent-world';
+import { LABEL_LINE_HEIGHT, labelLineCount } from '../src/features/agent-world/labels';
 const W = 390, H = 780, REGION: Region = { x0: 7, y0: 150, x1: 383, y1: 672 };
 const PALETTE = ['#7ABADC', '#E5C98B', '#B3D6A9', '#C59CD4', '#8CD0C5', '#EFA29B', '#BAC4EE', '#D5CAC0'];
 const near = (a: number, b: number, eps = 1e-4, msg = '') => assert.ok(Math.abs(a - b) <= eps, `${msg} ${a} ≈ ${b}`);
@@ -62,6 +63,16 @@ assert.deepEqual(labelTiersFor(96), ['mid', 'small']); assert.deepEqual(labelTie
 assert.deepEqual(labelTiersFor(68.0001), ['mid', 'small']); assert.deepEqual(labelTiersFor(68.0001, true), ['small']);
 assert.equal(labelHeight('big'), 55.75); assert.equal(labelHeight('big', true), 106.75);
 assert.equal(labelHeight('mid'), 44.85); assert.equal(labelHeight('small'), 23); assert.equal(LABEL_REPLY_TEXT, '返信する');
+// Up to 2 preview lines for big/mid; small hides the preview; 0 lines is name-only.
+assert.equal(labelHeight('big', true, 2), 128.5); assert.equal(labelHeight('big', false, 2), 77.5);
+assert.equal(labelHeight('mid', false, 2), 63.7); assert.equal(labelHeight('mid', false, 0), 23);
+assert.equal(labelHeight('small', true, 2), 23);
+assert.equal(LABEL_LINE_HEIGHT.big, 21.75); assert.equal(LABEL_LINE_HEIGHT.mid, 18.85);
+assert.equal(labelLineCount('一行目\n次', 'big', 200), 2);
+assert.equal(labelLineCount('', 'big', 100), 0); assert.equal(labelLineCount('長い文', 'small', 100), 0);
+assert.equal(labelLineCount('短い行', 'big', 200), 1);
+assert.equal(labelLineCount('とても長いプレビュー'.repeat(12), 'big', 180), 2);
+assert.equal(labelLineCount('とても長いプレビュー'.repeat(12), 'mid', 120), 2);
 {
   const px = new Float32Array(96), py = new Float32Array(96);
   for (let i = 0; i < 96; i++) { const a = (i / 96) * TAU; px[i] = 100 + Math.cos(a) * 30; py[i] = 200 + Math.sin(a) * 60; }
@@ -81,9 +92,28 @@ function circleMate(radius: number, extra: Record<string, unknown> = {}) {
   assert.equal(mid.tier, 'mid'); assert.equal(mid.nameSize, 18); assert.equal(mid.showLine, true); assert.equal(mid.showReply, false); assert.equal(mid.height, 44.85);
   assert.equal(big.tier, 'big'); assert.equal(big.height, 55.75); assert.equal(big.showReply, false);
   const waiting = circleMate(120, { state: 'wait', line: 'とても長いプレビュー'.repeat(12) }).mate, wait = labelLayout(waiting);
-  assert.equal(wait.tier, 'big'); assert.equal(wait.showReply, true); assert.equal(wait.height, 106.75); assert.equal(wait.line, waiting.line);
+  assert.equal(wait.tier, 'big'); assert.equal(wait.showReply, true); assert.equal(wait.height, 128.5); assert.equal(wait.line, waiting.line);
+  assert.equal(wait.lineCount, 2); assert.equal(wait.showLine, true);
+  const shortWait = circleMate(120, { state: 'wait', line: '短い行' }).mate, shortLayout = labelLayout(shortWait);
+  assert.equal(shortLayout.tier, 'big'); assert.equal(shortLayout.lineCount, 1); assert.equal(shortLayout.height, 106.75);
+  // More preview lines lift the eyes/crew and label box higher to stay balanced around the body.
+  assert.ok(wait.eyeUp > shortLayout.eyeUp && wait.crewUp >= shortLayout.crewUp);
+  assert.ok(wait.y < shortLayout.y);
+  // Empty preview reserves no line space, while a roomy mid face still wraps to 2 lines.
+  const noLine = labelLayout(circleMate(120, { state: 'wait', line: '' }).mate);
+  assert.equal(noLine.height, 82); assert.equal(noLine.showLine, false); assert.equal(noLine.lineCount, 0);
+  const midLong = labelLayout(circleMate(80, { line: '今日の予定と献立を、時刻の早い順にまとめて全員に届けます。' }).mate);
+  assert.equal(midLong.tier, 'mid'); assert.equal(midLong.lineCount, 2); assert.equal(midLong.height, 63.7);
+  assert.equal(midLong.showReply, false);
+  // A deformed face retains its original tier and reply button when only one line fits.
+  const tight = circleMate(110, { state: 'wait', line: '長い文'.repeat(12) }).mate;
+  tight.r.fill(90);
+  const narrow = labelLayout(tight);
+  assert.equal(narrow.showReply, true); assert.equal(narrow.lineCount, 1);
   assert.equal(labelLayout(waiting, { asking: true, picked: waiting }).showReply, false);
-  assert.equal(labelLayout(waiting, { view: 'offline' }).line, ''); assert.equal(labelLayout(waiting, { view: 'loading' }).showReply, false);
+  assert.equal(labelLayout(waiting, { view: 'offline' }).line, '');
+  const offline = labelLayout(waiting, { view: 'offline' }); assert.equal(offline.showLine, false); assert.equal(offline.showReply, false);
+  assert.equal(labelLayout(waiting, { view: 'loading' }).showReply, false);
   const [sl, sr] = spanAt(waiting, wait.y + wait.height * 0.84); near(wait.width, clamp(sr - sl - 20, 60, 250), 1e-9);
   assert.equal(labelLayout(m120, { asking: true, picked: waiting }).tier, 'small');
 }
@@ -147,7 +177,7 @@ function makeCrowd(reducedMotion = true): { world: AgentWorld; scene: TeamScene 
   report(world.mates);
   const [cx, cy] = center(world.mates); assert.ok(Math.hypot(cx - 195, cy - 411) < 12, `6 COM ${cx},${cy}`);
   const lab = scene.labelFor(luna)!, [spl, spr] = spanAt(luna, lab.y + lab.height * 0.84);
-  assert.equal(lab.tier, 'big'); assert.equal(lab.showReply, true); assert.equal(lab.height, 106.75); near(lab.width, clamp(spr - spl - 20, 60, 250), 1e-9);
+  assert.equal(lab.tier, 'big'); assert.equal(lab.showReply, true); assert.equal(lab.height, 128.5); assert.equal(lab.lineCount, 2); near(lab.width, clamp(spr - spl - 20, 60, 250), 1e-9);
   assert.equal(lab.ariaLabel, 'ルナ、返信待ち、観測会を予定表に登録してよいですか？'); assert.equal(scene.headline(world), 'ルナが返信を待っています');
   world.frame(1 / 60); const still = snap(world, scene);
   for (let f = 0; f < 8; f++) world.frame(1 / 60);

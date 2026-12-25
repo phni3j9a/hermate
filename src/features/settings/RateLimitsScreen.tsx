@@ -14,7 +14,7 @@ import {
   Blank, Chip, Loading, MainButton, Note, Notice, PageHead, PageSection, PageSlab, PillRow,
 } from '../connectors/parts';
 import { RichRemainingBar } from '../rate-limits/bars';
-import { stateText } from '../rate-limits/colors';
+import { meterColorIndex, stateText } from '../rate-limits/colors';
 import {
   formatAbsoluteReset, paceLabel, resolveDetail, resetSummary, severity, windowDetails, windowGroups,
   type DetailTarget, type RateAccount, type RateProvider, type RateWindow,
@@ -32,11 +32,12 @@ function ProviderLimits({ provider: p, now, open }: { provider: RateProvider; no
       : group.entries.length > 1 ? `${group.label} · プロバイダー全体` : group.label;
     const reset = resetSummary(w.resetsAtMs, now);
     const description = [label, `残り ${w.remainingPercent}%`, reset, w.pace && paceLabel(w.pace.state), '詳細を見る'].filter(Boolean).join('、');
+    const colorIndex = meterColorIndex(p.slug, w);
     return (
       <PressableRow key={`${group.scope}:${group.label}:${account?.id ?? 'all'}:${i}`} accessibilityLabel={description}
         onPress={() => open({ slug: p.slug, accountId: account?.id ?? null, label: w.label, scope: w.scope })}
         style={{ borderRadius: 20, gap: 5 }}>
-        <RichRemainingBar percent={w.remainingPercent} slug={p.slug} name={p.name} label={label} />
+        <RichRemainingBar percent={w.remainingPercent} label={label} colorIndex={colorIndex} />
         <Text style={{ paddingHorizontal: 4, ...fontStyle('400'), ...TABULAR_NUMS, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{reset}</Text>
       </PressableRow>
     );
@@ -64,7 +65,8 @@ function DetailSheet({ detail, now, close }: { detail: Detail | null; now: numbe
               {shown.provider.name}{shown.account ? ` · ${shown.account.label}` : ''}
             </Text>
           </View>
-          <RichRemainingBar percent={shown.window.remainingPercent} slug={shown.provider.slug} name={shown.provider.name} label={shown.window.label} />
+          <RichRemainingBar percent={shown.window.remainingPercent} label={shown.window.label}
+            colorIndex={meterColorIndex(shown.provider.slug, shown.window)} />
           <View>
             {windowDetails(shown.provider, shown.window, now).map(([label, value], i) => {
               const low = label === '残り' && severity(shown.window.remainingPercent) !== 'normal';
@@ -100,7 +102,7 @@ export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLim
   const selected = providers.find((p) => p.slug === filter) ?? null;
   const shown = selected ? [selected] : providers;
   const update = () => { if (!offline && !loading && !refreshing) void refresh(); };
-  const bottom = route.name === 'RateLimits' ? 28 + insets.bottom : dockPad + 24;
+  const bottom = route.name === 'LimitsTab' ? dockPad + 24 : 28 + insets.bottom;
   const rootNavigation = navigation as RootScreenProps<'RateLimits'>['navigation'];
   const back = route.name === 'LimitsTab' ? null : (
     <HeaderBack label={route.name === 'HubLimits' ? '管理に戻る' : undefined}

@@ -120,7 +120,7 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
   const serverStatus = connected ? '接続中' : status.label;
   const lockValue = lock.settings ? lockSummary(lock.settings) ?? undefined : undefined;
   const showPush = pushEnabled && !snap.demo;
-  const bottom = route.name === 'Settings' ? 28 + insets.bottom : dockPad + 24;
+  const bottom = route.name === 'SetupTab' ? dockPad + 24 : 28 + insets.bottom;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>

@@ -2,8 +2,10 @@
 // /runs execution_outcome normalization; pure TS, no network.
 import assert from 'node:assert/strict';
 import {
-  expandToday, hourGap, nearestEventIndex, relativeLabel, skyColor, skyInkColor, type TodayEvent,
+  expandToday, hourGap, nearestEventIndex, relativeLabel, skyColor, skyInkColor, todayCardBody, todaySky,
+  type TodayEvent,
 } from '../src/hermes/routines/today-timeline';
+import { THEMES, contrast as themeContrast } from '../src/theme/tokens';
 import { groupRunsToday, normalizeRuns, type RunRow } from '../src/hermes/routines/routine-format';
 import { toRoutine, type Routine } from '../src/hermes/routines/routines-api';
 
@@ -486,5 +488,37 @@ const times = (events: TodayEvent[]) => events.map((e) => e.at);
   ]);
   assert.deepEqual(groupRunsToday([], now), []);
 }
+
+
+// Results win; without them only describe the schedule, never guess which prompt fragments are safe.
+{
+  const attendance = job('attendance', {
+    title: '平日の日次勤怠', schedule: '30 8 * * 1-5',
+    prompt: '【平日の日次勤怠】company-daily-attendance スキルと references/cutover.json を読み、勤怠表を作成してください。',
+  });
+  assert.equal(todayCardBody(attendance, '  勤怠をまとめました。  '), '勤怠をまとめました。');
+  assert.equal(todayCardBody(attendance, null), '月曜〜金曜の 8:30 に実行します');
+  assert.equal(todayCardBody({ ...attendance, timezone: 'Asia/Tokyo' }, ' '), '月曜〜金曜の 8:30 に実行します（Asia/Tokyo）');
+  assert.equal(todayCardBody(job('interval', { schedule: 'every 2h' }), ''), '2 時間ごとに実行します');
+  for (const props of [{ schedule: '5,35 8 * * *' }, { enabled: false }, { state: 'completed' }]) {
+    assert.equal(todayCardBody({ ...attendance, ...props }, null), '実行内容は「詳細」で確認できます。');
+  }
+}
+
+for (const theme of Object.values(THEMES)) {
+  for (const listed of [false, true]) {
+    for (let i = 0; i < 24 * 12; i++) {
+      const sky = skyColor(i / 12);
+      const ground = todaySky(sky, theme, listed);
+      assert.ok(themeContrast(skyInkColor(ground), ground) >= 4.5, `sky ${theme.scheme}, ${i / 12}h`);
+      if (!theme.dark) assert.equal(ground, sky);
+    }
+  }
+}
+const noon = skyColor(12);
+const darkList = todaySky(noon, THEMES.dark, true);
+assert.notEqual(darkList, THEMES.dark.bg);
+assert.notEqual(darkList, todaySky(skyColor(6), THEMES.dark, true));
+assert.ok(themeContrast(darkList, THEMES.dark.bg) < themeContrast(todaySky(noon, THEMES.dark), THEMES.dark.bg));
 
 console.log('today timeline: cron/tz/interval/once/fallback, sky contrast, relative labels, outcomes & groups: ok');

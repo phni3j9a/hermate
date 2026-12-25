@@ -59,7 +59,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(58);
   const dockPad = useDockPad('dockt');
-  const bottom = route.name === 'Inbox' ? 28 + insets.bottom : dockPad;
+  const bottom = route.name === 'InboxTab' ? dockPad : 28 + insets.bottom;
   const rootNav = navigation as RootScreenProps<'Inbox'>['navigation'];
   const { height } = useWindowDimensions();
   const client = useHermesClient();

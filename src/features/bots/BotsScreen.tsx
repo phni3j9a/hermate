@@ -7,6 +7,7 @@ import {
   BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon, BottomSheet, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PillButton, PressableRow,
   PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
@@ -266,7 +267,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const { saveMeta } = useBotActions();
   const toast = useToast();
   const top = useHeaderPad();
-  const bottom = useDockPad('dockt');
+  const insets = useSafeAreaInsets();
+  const dockPad = useDockPad('dockt');
+  const bottom = inHub ? 28 + insets.bottom : dockPad;
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
   const now = new Date();

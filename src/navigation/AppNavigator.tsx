@@ -2,7 +2,7 @@
 //   signed out / sign-in expired (or a sign-in in flight) → the sign-in screens
 //   connecting / connected / reconnecting / offline       → the app (tabs, settings, the Wave 2 routes)
 // Each gate is a group with its own navigationKey, so crossing gates starts that group from its first screen.
-import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, StackActions, TabActions, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
+import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, StackActions, TabActions, getFocusedRouteNameFromRoute, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -67,7 +67,8 @@ import { useAuthState, useHermesClient } from '../hermes/client-context';
 import { TEST_PROFILE_ONLY, type ConnectionState } from '../hermes/transport/client';
 import { fontStyle, useTheme } from '../theme';
 import { FEATURE_HUB_ROUTE, FEATURE_TAB_ROUTE, startupTabRoute } from './hub-layout';
-import { InHub } from './hub-mode';
+import { tabBarVisible } from './dock-layout';
+import { InHub, SetTabReplacement } from './hub-mode';
 import type { BotsStackParamList, HubStackParamList, MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -135,16 +136,20 @@ function useFeatureOwnership({ state, navigation }: React.ComponentProps<typeof 
   }, [navigation, pinnedTabs, state]);
 }
 
-function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
+function KeyboardAwareTabs({ replaced, ...props }: React.ComponentProps<typeof FloatingTabBar> & { replaced: boolean }) {
   useFeatureOwnership(props);
-  // Ask replaces the tab bar with its ink input dock (mock dock data-mode=ask).
+  // Ask replaces the tab bar with its ink input dock (mock dock data-mode=ask). Conversations and
+  // Hub children hide the tabs too (mock dock data-mode=none); only fixed tab entries and Hub top keep them.
   const asking = useSyncExternalStore(subscribeAskOpen, isAskOpen);
+  const focused = props.state.routes[props.state.index];
+  const root = tabBarVisible(focused.name, getFocusedRouteNameFromRoute(focused));
   const hidden = useKeyboardHeight() > 0 || asking;
   const travel = TAB_ROW + useDockFoot() + 16;
   const motion = useAnimatedStyle(() => ({
     opacity: withSpring(hidden ? 0 : 1, SPRING_PILL),
     transform: [{ translateY: withSpring(hidden ? travel : 0, SPRING_PILL) }],
   }));
+  if (!root || replaced) return null;
   return (
     <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={hidden}
@@ -157,23 +162,26 @@ function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
 function MainTabs() {
   const { theme } = useTheme();
   const roomAttention = useState(false);
+  const [replaced, setReplaced] = useState(false);
   return (
-    <RoomAttention.Provider value={roomAttention}>
-      <Tab.Navigator initialRouteName={startupTabRoute(getPrefs().pinnedTabs)} backBehavior="none"
-        screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: theme.bg } }}
-        tabBar={(props) => <KeyboardAwareTabs {...props} />}
-      >
-        {/* Keep the inbox monitor running even when Home isn't pinned. */}
-        <Tab.Screen name="HomeTab" component={BotsScreens} options={{ lazy: false }} />
-        <Tab.Screen name="TodayTab" component={RoutinesScreen} />
-        <Tab.Screen name="BoardTab" component={KanbanScreen} />
-        <Tab.Screen name="InboxTab" component={InboxScreen} />
-        <Tab.Screen name="ConnectTab" component={ConnectorsScreen} />
-        <Tab.Screen name="LimitsTab" component={RateLimitsScreen} />
-        <Tab.Screen name="SetupTab" component={SettingsScreen} />
-        <Tab.Screen name="Hub" component={HubScreens} />
-      </Tab.Navigator>
-    </RoomAttention.Provider>
+    <SetTabReplacement.Provider value={setReplaced}>
+      <RoomAttention.Provider value={roomAttention}>
+        <Tab.Navigator initialRouteName={startupTabRoute(getPrefs().pinnedTabs)} backBehavior="none"
+          screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: theme.bg } }}
+          tabBar={(props) => <KeyboardAwareTabs {...props} replaced={replaced} />}
+        >
+          {/* Keep the inbox monitor running even when Home isn't pinned. */}
+          <Tab.Screen name="HomeTab" component={BotsScreens} options={{ lazy: false }} />
+          <Tab.Screen name="TodayTab" component={RoutinesScreen} />
+          <Tab.Screen name="BoardTab" component={KanbanScreen} />
+          <Tab.Screen name="InboxTab" component={InboxScreen} />
+          <Tab.Screen name="ConnectTab" component={ConnectorsScreen} />
+          <Tab.Screen name="LimitsTab" component={RateLimitsScreen} />
+          <Tab.Screen name="SetupTab" component={SettingsScreen} />
+          <Tab.Screen name="Hub" component={HubScreens} />
+        </Tab.Navigator>
+      </RoomAttention.Provider>
+    </SetTabReplacement.Provider>
   );
 }
 

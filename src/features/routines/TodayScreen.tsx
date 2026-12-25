@@ -18,7 +18,8 @@ import type { ConnectionState, ProfileRow } from '../../hermes/transport/client'
 import { clock, findRunForFocus, normalizeRuns, routineKey, WEEK } from '../../hermes/routines/routine-format';
 import { fetchRunOutput, fetchRuns, type Routine } from '../../hermes/routines/routines-api';
 import {
-  expandToday, hourGap, nearestEventIndex, relativeLabel, skyColor, skyInkColor, type TodayEvent,
+  expandToday, hourGap, nearestEventIndex, relativeLabel, skyColor, skyInkColor, todayCardBody, todaySky,
+  type TodayEvent,
 } from '../../hermes/routines/today-timeline';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
@@ -78,7 +79,7 @@ function useSlotOutput(event: TodayEvent | null) {
       const text = run.sessionId ? await fetchRunOutput(client, run.sessionId, profile) : run.preview;
       if (active && text) setOutput({ key, text });
     };
-    // Preview is optional: keep the prompt and the link to the full history if the fetch fails.
+    // Preview is optional: keep the schedule summary and the link to the full history if the fetch fails.
     const timer = setTimeout(() => void load().catch(() => {}), 350);
     return () => { active = false; clearTimeout(timer); };
   }, [client, id, key, profile, at, lastRunAt, lastStatus]);
@@ -101,7 +102,8 @@ export function TodayScreen({
 }: TodayScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const dockPad = useDockPad('dockt');
+  const dockPadTabs = useDockPad('dockt');
+  const dockPad = onBackToHub ? 28 + insets.bottom : dockPadTabs;
   const { height } = useWindowDimensions();
   const profiles = useProfiles();
   const nameOf = useBotName();
@@ -150,7 +152,7 @@ export function TodayScreen({
     && active?.routine.enabled && active.at <= nowMs ? active : null);
 
   const displayHour = selectedIdx < 0 && active ? active.hour : clockHour;
-  const sky = skyColor(displayHour);
+  const sky = todaySky(skyColor(displayHour), theme, listedShown);
   const skyInk = skyInkColor(sky);
   const dateLabel = `${now.getMonth() + 1}月${now.getDate()}日 ${WEEK[now.getDay()]}曜日`;
 
@@ -268,7 +270,8 @@ export function TodayScreen({
   const clockText = Math.abs(hourGap(active.hour, displayHour)) < 0.001
     ? clock(active.at).padStart(5, '0') : Math.abs(hourGap(nowHour, displayHour)) < 0.001
       ? clock(nowMs).padStart(5, '0') : formatClockHour(displayHour);
-  const moonTop = Math.min(Math.max(topH + (compact ? 72 : 106), height * 0.68), height - dockPad - 82);
+  // Keep the ring's current-time pin and major ticks clear of the bottom controls.
+  const moonTop = Math.min(Math.max(topH + (compact ? 72 : 106), height * 0.68), height - dockPad - 112);
 
   const insertAt = listedShown ? events.findIndex((e) => e.at > nowMs) : -1;
   const divider = (
@@ -320,6 +323,7 @@ export function TodayScreen({
           nowMs={nowMs}
           selectedIndex={activeIdx}
           moonTop={moonTop}
+          bottomPad={dockPad}
           active={focused && appActive && !listedShown && !sheetOpen}
           profiles={profiles}
           focusRequest={focusReq}
@@ -348,23 +352,23 @@ export function TodayScreen({
             contentContainerStyle={{ paddingTop: insets.top + 8, paddingHorizontal: 16, paddingBottom: 4, gap: compact ? 6 : 8 }}>
             {header}
             {banners}
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: -8 }}>
               <StepButton icon="chevron-left" label="前の予定" onPress={() => step(-1)} />
               <Text accessibilityRole="header" accessibilityLabel={`${clockText}の予定`} numberOfLines={1} adjustsFontSizeToFit
-                style={{ flex: 1, textAlign: 'center', ...fontStyle('800'), ...TABULAR_NUMS, fontSize: compact ? 64 : 76, lineHeight: compact ? 72 : 86, letterSpacing: -3, color: skyInk }}>
+                style={{ flex: 1, textAlign: 'center', ...fontStyle('800'), ...TABULAR_NUMS, fontSize: compact ? 64 : 76, lineHeight: compact ? 64 : 76, letterSpacing: compact ? -3.5 : -4.2, color: skyInk }}>
                 {clockText}
               </Text>
               <StepButton icon="chevron-right" label="次の予定" onPress={() => step(1)} />
             </View>
             <Card>
-              <View style={{ paddingTop: compact ? 14 : 18, paddingHorizontal: 18, paddingBottom: 14 }}>
+              <View style={{ paddingTop: compact ? 14 : 18, paddingHorizontal: 20, paddingBottom: 14 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                   <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{botName}</Text>
                   <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: paused ? theme.fg2 : theme.fg }}>{status}</Text>
                 </View>
                 <Text numberOfLines={2} style={{ ...fontStyle('700'), fontSize: 19, lineHeight: 26, color: theme.fg }}>{job.title}</Text>
-                <Text numberOfLines={compact ? 2 : 3} style={{ marginTop: 7, minHeight: compact ? 44 : 48, ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg }}>
-                  {output || job.prompt.trim() || '指示はありません'}
+                <Text numberOfLines={compact ? 2 : 3} style={{ marginTop: 7, minHeight: 52, ...fontStyle('400'), fontSize: 15, lineHeight: 26, color: theme.fg }}>
+                  {todayCardBody(job, output)}
                 </Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 }}>
                   <AppSwitch label={`${job.title}、有効`} value={job.enabled} onValueChange={(on) => { void toggle(job, on); }} disabled={testMode || !connected} />
