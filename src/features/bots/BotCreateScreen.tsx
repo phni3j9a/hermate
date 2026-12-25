@@ -47,7 +47,6 @@ interface DoneState {
   name: string;
   entry: LookEntry;
   inheritance?: { result: SkillInheritanceResult } | { error: string };
-  autoStartError?: string;
 }
 
 function useSkillSources(rows: readonly ProfileRow[], active: boolean) {
@@ -127,7 +126,8 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   const [done, setDone] = useState<DoneState | null>(null);
   const made = useRef<string | null>(null);
   const inheritedFor = useRef<string | null>(null);
-  const autoStartFailure = useRef<string | undefined>(undefined);
+  // Undefined until the first attempt, null once verified. Keep the result across model retries.
+  const [autoStartResult, setAutoStartResult] = useState<string | null>();
   const saving = useRef(false);
 
   const current = entries[selected] ?? entries[0]!;
@@ -185,6 +185,12 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
     setChoice({ model: ref.model, provider: ref.provider });
   }
 
+  async function saveAutoStart(profile: string) {
+    const error = await setBotDesktopAutoStart(client, profile, autoStart).then(() => null, guardMessage);
+    setAutoStartResult(error);
+    return error;
+  }
+
   async function save(modelDecision?: 'confirm' | 'skip') {
     if (saving.current || busy || done) return;
     if (blocked) {
@@ -212,14 +218,8 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
       if (!modelDecision) {
         await saveMeta(made.current, { ...look, created: Date.now(), description: d, title });
         if (newEffort) await setProfileReasoning(client, made.current, newEffort);
-        try {
-          await setBotDesktopAutoStart(client, made.current, autoStart);
-          autoStartFailure.current = undefined;
-        } catch (e) {
-          // Keep the failure across model confirmation without blocking skill inheritance.
-          autoStartFailure.current = guardMessage(e);
-        }
       }
+      const autoStartError = autoStartResult === undefined ? await saveAutoStart(made.current) : autoStartResult;
       if (choice && modelDecision !== 'skip') {
         const result = await setBotModel(client, made.current, choice.model, choice.provider, { confirmExpensive: modelDecision === 'confirm' });
         if (!result.ok) {
@@ -239,13 +239,12 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
           inheritance = { error: e instanceof Error ? e.message : String(e) };
         }
       }
-      const autoStartError = autoStartFailure.current;
       if (inheritance || autoStartError) {
         setDone({
           profile,
           name: n,
           entry: { ...entry, ...(outline ? { outline: [...outline] } : {}) },
-          inheritance, autoStartError,
+          inheritance,
         });
         return;
       }
@@ -259,14 +258,11 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   }
 
   async function retryAutoStart() {
-    if (saving.current || busy || !done?.autoStartError) return;
+    if (saving.current || busy || !made.current || !autoStartResult) return;
     saving.current = true;
     setBusy('save');
     try {
-      await setBotDesktopAutoStart(client, done.profile, autoStart);
-      setDone({ ...done, autoStartError: undefined });
-    } catch (e) {
-      setDone({ ...done, autoStartError: guardMessage(e) });
+      await saveAutoStart(made.current);
     } finally {
       saving.current = false;
       setBusy(null);
@@ -294,6 +290,13 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
     setRejectMessage(null);
     setMode('draw');
   }
+
+  const autoStartNotice = autoStartResult ? (
+    <NoticeBar tone="warn" icon="circle-alert"
+      text={`エージェントは作成済みです。${autoStartResult}。再試行するか、あとから編集画面で変更できます。`}
+      action={done ? undefined : '再試行'} onAction={() => void retryAutoStart()}
+      style={{ marginTop: 12, alignSelf: 'stretch' }} />
+  ) : null;
 
   if (done) {
     return (
@@ -324,17 +327,13 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
                 : `スキルを引き継げませんでした。\n${done.inheritance.error}`}</Text>
             </View>
           ) : null}
-          {done.autoStartError ? (
-            <>
-              <NoticeBar tone="warn" icon="circle-alert"
-                text={`エージェントは作成済みです。${done.autoStartError}。再試行するか、あとから編集画面で変更できます。`}
-                style={{ marginTop: done.inheritance ? 12 : 20, alignSelf: 'stretch' }} />
-              <PrimaryButton label="再試行" busy={busy === 'save'} disabled={busy === 'save'}
-                onPress={() => void retryAutoStart()} style={{ marginTop: 12, alignSelf: 'stretch' }} />
-            </>
+          {autoStartNotice}
+          {autoStartResult ? (
+            <PrimaryButton label="再試行" busy={busy === 'save'} disabled={busy === 'save'}
+              onPress={() => void retryAutoStart()} style={{ marginTop: 12, alignSelf: 'stretch' }} />
           ) : null}
-          <PrimaryButton label="一覧へ" tone={done.autoStartError ? 'quiet' : 'default'} disabled={busy === 'save'}
-            onPress={() => navigation.goBack()} style={{ marginTop: done.autoStartError ? 10 : 20, alignSelf: 'stretch' }} />
+          <PrimaryButton label="一覧へ" tone={autoStartResult ? 'quiet' : 'default'} disabled={busy === 'save'}
+            onPress={() => navigation.goBack()} style={{ marginTop: autoStartResult ? 10 : 20, alignSelf: 'stretch' }} />
         </ScrollView>
         <ScreenHeader title="新しいエージェント" left={<HeaderBack label="一覧に戻る" onPress={() => navigation.goBack()} />} />
       </View>
@@ -629,8 +628,9 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
             ) : null}
           </ScrollView>
           <View style={{ paddingHorizontal: 22, paddingTop: 12, paddingBottom: 14 + bottomInset }}>
+            {!busy && !askModel ? autoStartNotice : null}
             <PrimaryButton
-              label="追加する"
+              label={made.current ? '残りの設定を保存' : '追加する'}
               busy={busy === 'save'}
               disabled={!!blocked || !n || badName || busy === 'save'}
               onPress={() => void save()}

@@ -9,7 +9,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import * as Components from '../../components';
 import {
-  BottomSheet, BrandMark, ConfirmDialog, Spinner, Tap, TextField, hapticSelection,
+  BottomSheet, BrandMark, ConfirmDialog, Spinner, SwitchRow, Tap, TextField, hapticSelection,
 } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { loadSoulDocument, saveSoulDocument } from '../../hermes/bots/soul-api';
@@ -408,29 +408,17 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
         {advanced ? (
           <View style={{ paddingBottom: 8 }}>
             <EffortRow paper model={effortModel} allowed={allowed} value={effort} onChange={setEffort} />
-            <CardRow paper first icon="monitor" label="画面を自動起動"
-              toggle={{
-                value: autoStart.status === 'ready' ? autoStart.value : false,
-                onChange: (on) => {
-                  if (!canWrite || busy !== null) return;
-                  setAutoStart((s) => (s.status === 'ready' ? { ...s, value: on } : s));
-                },
+            <SwitchRow
+              label="画面を自動起動"
+              description={autoStart.status === 'loading' ? '設定を読み込んでいます…'
+                : autoStart.status === 'error' ? autoStart.reason
+                : '画面操作が必要なときに仮想デスクトップを自動で起動します'}
+              value={autoStart.status === 'ready' && autoStart.value}
+              disabled={lockedFields || autoStart.status !== 'ready'}
+              onValueChange={(value) => {
+                if (!lockedFields && autoStart.status === 'ready') setAutoStart({ ...autoStart, value });
               }}
-              disabled={!canWrite || busy !== null || autoStart.status !== 'ready'} />
-            <Text
-              accessibilityLiveRegion="polite"
-              style={{
-                marginTop: -4, marginBottom: 8, paddingLeft: 35, paddingRight: 4,
-                ...fontStyle(), fontSize: 13, lineHeight: 20,
-                color: autoStart.status === 'error' ? theme.warn : theme.fg2,
-              }}
-            >
-              {autoStart.status === 'loading'
-                ? '設定を読み込んでいます…'
-                : autoStart.status === 'error'
-                  ? autoStart.reason
-                  : '画面操作が必要なときに仮想デスクトップを自動で起動します'}
-            </Text>
+            />
             <CardRow paper icon="tools" label="スキルとツール" value="スキル、ツール、MCP"
               onPress={() => navigation.navigate('Skills', { profile })} />
             {!soulUnavailable ? (

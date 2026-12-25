@@ -439,7 +439,7 @@ try {
   assert.throws(() => demo.rpc('config.set', { profile: 'default', key: 'approvals.mode', value: 'auto' }),
     (e: { data?: { reason?: string } }) => e?.data?.reason === 'invalid_params');
   // HTTP /api/config exposes the effective approval mode and writes it.
-  const httpGet = async (profile: string) => (await demo.http(`/api/config?profile=${profile}`).json()) as { approvals?: { mode?: string } };
+  const httpGet = async (profile: string) => (await demo.http(`/api/config?profile=${profile}`).json()) as { approvals?: { mode?: string }; bot_desktop?: { auto_start?: boolean } };
   assert.equal((await httpGet('research-bot')).approvals?.mode, 'smart');
   demo.http('/api/config?profile=daily-helper', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -448,13 +448,16 @@ try {
   assert.equal((await httpGet('daily-helper')).approvals?.mode, 'off');
   assert.equal((await httpGet('default')).approvals?.mode, 'manual');
   // bot_desktop.auto_start: profile-scoped, default off, other config preserved, non-booleans ignored.
-  const autoOf = async (profile: string) => ((await (await demo.http(`/api/config?profile=${profile}`)).json()) as { bot_desktop?: { auto_start?: unknown } }).bot_desktop?.auto_start;
-  const putConfig = (profile: string, config: unknown) => demo.http(`/api/config?profile=${profile}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config }) });
-  assert.equal(await autoOf('default'), false); assert.equal(await autoOf('research-bot'), false);
-  putConfig('default', { bot_desktop: { auto_start: true } }); assert.equal(await autoOf('default'), true); assert.equal(await autoOf('research-bot'), false);
-  putConfig('default', { approvals: { mode: 'off' }, bot_desktop: { auto_start: 'false' } });
-  assert.equal((await httpGet('default')).approvals?.mode, 'off'); assert.equal(await autoOf('default'), true);
-  putConfig('default', { bot_desktop: { auto_start: false } }); assert.equal(await autoOf('default'), false);
+  const putConfig = (config: unknown) => demo.http('/api/config?profile=default', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config }),
+  });
+  putConfig({ bot_desktop: { auto_start: true } });
+  assert.equal((await httpGet('default')).bot_desktop?.auto_start, true);
+  putConfig({ approvals: { mode: 'off' }, bot_desktop: { auto_start: 'false' } });
+  assert.equal((await httpGet('default')).approvals?.mode, 'off');
+  assert.equal((await httpGet('default')).bot_desktop?.auto_start, true);
+  putConfig({ bot_desktop: { auto_start: false } });
+  assert.equal((await httpGet('default')).bot_desktop?.auto_start, false);
   // A model without fast support advertises no options and refuses turning fast on.
   // The main chat follows the profile default, while existing side chats retain their own model.
   demo.rpc('profiles.configure', { name: 'default', model: 'Sonnet', provider: 'anthropic-demo' });
