@@ -35,6 +35,7 @@ import { guardMessage, useBotActions } from './bot-actions';
 import { AreaField, EffortRow } from './bot-parts';
 import { DraftModelList, type ModelChoice } from './draft-model-list';
 import { LookCarousel, LookGlyph, type LookCarouselHandle } from './look-carousel';
+import type { LookBirth } from './look-birth';
 import {
   addDrawnLook, applyLookColor, initialLook, lookFormLabel, type LookEntry,
 } from './look-logic';
@@ -139,6 +140,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   const [drawing, setDrawing] = useState(false);
   const [rejectMessage, setRejectMessage] = useState<string | null>(null);
   const [hintVisible, setHintVisible] = useState(true);
+  const [birth, setBirth] = useState<LookBirth | null>(null);
   const carouselRef = useRef<LookCarouselHandle>(null);
 
   const [name, setName] = useState('');
@@ -254,6 +256,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   function completeDraw(result: StrokeCanvasResult) {
     try {
       const added = addDrawnLook(entries, selected, result.shape.shape, hue);
+      setBirth(result.shape);
       setEntries(added.entries);
       setSelected(added.index);
       setMode('pick');
@@ -267,6 +270,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
 
   function drawFromStart() {
     if (blocked || busy === 'save') return;
+    setBirth(null);
     setRejectMessage(null);
     setMode('draw');
   }
@@ -386,13 +390,15 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: pageBg }}>
       {header}
       <View style={{ flex: 1, paddingTop: topInset + 54 }}>
-        <View style={keyboard ? { height: 0, overflow: 'hidden' } : { flex: 1, minHeight: 100 }}>
+        <View style={keyboard ? { height: 0, overflow: 'hidden' } : { flex: 1, minHeight: 100, zIndex: birth ? 1 : 0 }}>
           <LookCarousel
             ref={carouselRef}
             entries={entries}
             initialIndex={selected}
             onSelect={selectForm}
             onInteractionStart={interactionStart}
+            birth={birth}
+            onBirthDone={() => setBirth(null)}
             disabled={!!blocked || busy === 'save'}
             style={{ flex: 1 }}
           />

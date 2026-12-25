@@ -4,10 +4,10 @@
 // their existing behaviour; the ink skin is opt-in via `accentColor` (Bot Chat passes the Agent's colour).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useIsFocused } from '@react-navigation/native';
 import { Tap } from '../../../components';
-import { SPRING_SNAPPY } from '../../../components/motion';
+import { SPRING_GENTLE, SPRING_SNAPPY } from '../../../components/motion';
 import { DEMO_UNAVAILABLE } from '../../../hermes/demo/backend';
 import { useHermesClient } from '../../../hermes/client-context';
 import { fontStyle, useTheme } from '../../../theme';
@@ -203,6 +203,16 @@ export function InputBar({
   const { theme } = useTheme();
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  // Smooth entrance (mock dock .ask): rises 14 dp and fades in; ReduceMotion.System jumps straight to rest.
+  const appear = useSharedValue(0);
+  useEffect(() => {
+    appear.value = withSpring(1, SPRING_GENTLE);
+    return () => cancelAnimation(appear);
+  }, [appear]);
+  const appearStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(0, Math.min(1, appear.value)),
+    transform: [{ translateY: (1 - appear.value) * 14 }],
+  }));
   const focusChange = useRef(onFocusChange);
   focusChange.current = onFocusChange;
   useEffect(() => () => focusChange.current?.(false), []);
@@ -231,9 +241,9 @@ export function InputBar({
   };
 
   return (
-    <View
+    <Animated.View
       pointerEvents={locked ? 'none' : 'auto'}
-      style={{
+      style={[{
         marginTop: 6,
         marginHorizontal: 12,
         marginBottom: 8,
@@ -242,7 +252,7 @@ export function InputBar({
         borderRadius: 34,
         backgroundColor: theme.inv,
         boxShadow: theme.dark ? undefined : '0 0 0 1.5px rgba(255, 255, 255, 0.14)',
-      }}
+      }, appearStyle]}
     >
       {!textOnly && <AttachmentStrip items={draft.items} preparing={draft.preparing} onRemove={onRemoveAttachment ?? draft.remove} />}
       <View style={{ minHeight: 56, flexDirection: 'row', alignItems: draft.dictating ? 'center' : 'flex-end' }}>
@@ -320,6 +330,6 @@ export function InputBar({
           </>
         )}
       </View>
-    </View>
+    </Animated.View>
   );
 }

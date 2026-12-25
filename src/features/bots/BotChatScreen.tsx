@@ -12,10 +12,10 @@ import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useReducedMotion as useInitialMotion, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SkImage } from '@shopify/react-native-skia';
-import { AppIcon, BottomSheet, EmptyState, hapticLight, PressableRow, PrimaryButton, Spinner, Tap, useDockFoot, useKeyboardHeight } from '../../components';
+import { AppIcon, BottomSheet, EmptyState, hapticLight, PressableRow, PrimaryButton, Spinner, Tap, useDockFoot, useKeyboardHeight, useReducedMotion } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity, unreadCount } from '../../hermes/bots/local-state';
@@ -36,9 +36,11 @@ import { promptText, stageAttachments, type Attachment } from '../chat/logic/att
 import { branchSession, compressSession, createChat, detachChat, effortLabels, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
 import { answerBranchTarget, branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { buildConversationItems, approvalChoiceAllowed, type StepsRow } from '../chat/logic/conversation-content';
+import type { Point } from '../chat/logic/chat-motion';
 import type { ToolPart } from '../chat/logic/thread';
 import { ConversationBotTurn, ConversationStepsRow, InkUserBubble } from '../chat/thread/ConversationMessages';
-import { ApprovalPromptCard, ClarifyPromptCard } from '../chat/thread/ConversationCards';
+import { ApprovalPromptCard, ClarifyPromptCard, type ApprovalCardVisual } from '../chat/thread/ConversationCards';
+import { CardCollapseGhost, ChatCardMotion, type CardMotionItem } from '../chat/thread/ChatCardMotion';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
@@ -91,7 +93,8 @@ const HEADER_SIDE = { width: 44, height: 44, borderRadius: 22, alignItems: 'cent
 interface Own { submission: string; text: string; admission?: string; gen?: number; stopping?: boolean }
 type UserRow = Extract<ChatItem, { kind: 'user' }> & { problem?: Mine['problem']; sub?: string; wire?: string };
 type Row = Exclude<ChatItem, { kind: 'user' }> | UserRow | StepsRow | { kind: 'card'; key: string; card: Prompt }
-  | { kind: 'command'; key: string; item: CommandItem };
+  | { kind: 'command'; key: string; item: CommandItem }
+  | { kind: 'ghost'; key: string; height: number };
 /** The open long-press sheet: `token` guards the async fresh-snapshot lookup against a newer selection. */
 type Selection = {
   token: number; item: UserRow; loading?: boolean; session?: string;
@@ -503,6 +506,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const [older, setOlder] = useState(false);
   const [tail, setTail] = useState<Tail[]>([]);
   const [cards, setCards] = useState<Prompt[]>([]);
+  const reducedMotion = useReducedMotion(useInitialMotion());
+  const [cardMotions, setCardMotions] = useState<CardMotionItem[]>([]);
+  const motionSeq = useRef(0);
+  const mouthOwner = useRef<number | null>(null);
+  const answering = useRef(new WeakSet<Prompt>());
   const [own, setOwnState] = useState<Own | null>(null);
   // S-7: the context window's fill, a turn the server reports running (any surface's), a compaction in flight,
   // and the lines a compaction leaves in the list (local, like the normal chat's command rows)
@@ -539,7 +547,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const [commandHint, setCommandHint] = useState<string | null>(null);
   // Search hides the composer and drawers / sheets / the tool detail cover it: none may leave the mic live.
   const draft = useComposerDraft(toast,
-    !writable || search || sidebarOpen || contextOpen || !!selection || modelChoiceOpen || pastOpen || !!selectedTool);
+    !writable || phase !== 'ready' || search || sidebarOpen || contextOpen || !!selection || modelChoiceOpen || pastOpen || !!selectedTool);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
   const draftModelRef = useRef(draftModel);
@@ -581,6 +589,78 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const lookRef = useRef(look);
   lookRef.current = look;
   const outlineKey = look.outline ? look.outline.join(',') : '';
+  const approvalGazeRef = useRef(new Map<object, Point>());
+
+
+  const setSceneCue = useCallback((cue: Parameters<ChatScene['setCue']>[0]) => {
+    chatScene.current?.setCue(cue);
+    invalidate();
+  }, [invalidate]);
+  const updatePointer = useCallback((x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    world.ptr.x = x; world.ptr.y = y; world.ptr.t = world.t;
+    invalidate();
+  }, [world, invalidate]);
+  // Approval hold 0..1 drives the Mate's wide.t and the fill in real time (mock askCard step).
+  const onApprovalHold = useCallback((progress: number) => setSceneCue({ approvalHold: progress }), [setSceneCue]);
+  // The pending paper card's centre is the gaze target until a reply / eat overrides it.
+  const onApprovalGaze = useCallback((token: object, point: Point | null) => {
+    const map = approvalGazeRef.current;
+    if (point) map.set(token, point); else map.delete(token);
+    const last = [...map.values()].at(-1) ?? null;
+    setSceneCue({ approval: last });
+  }, [setSceneCue]);
+  const reportStreamGaze = useCallback((point: Point | null) => setSceneCue({ reply: point }), [setSceneCue]);
+  const openMouth = useCallback((id: number) => {
+    if (mouthOwner.current !== id || chatScene.current?.target !== profile) return;
+    const mate = world.mates.find((m) => m.id === profile);
+    if (mate) { mate.mouth.t = 1; invalidate(); }
+  }, [world, profile, invalidate]);
+  const landCard = useCallback((id: number) => {
+    if (mouthOwner.current !== id) return;
+    mouthOwner.current = null;
+    if (chatScene.current?.target !== profile) return;
+    const mate = world.mates.find((m) => m.id === profile);
+    if (mate) {
+      mate.mouth.t = 0;
+      if (!world.reducedMotion) {
+        mate.boing(160);
+        mate.smile(2.2);
+      }
+    }
+    setSceneCue({ eat: null });
+  }, [world, profile, setSceneCue]);
+  const finishCard = useCallback((id: number) => {
+    landCard(id);
+    setCardMotions((items) => items.filter((item) => item.id !== id));
+  }, [landCard]);
+  useLayoutEffect(() => {
+    if (worldActive && !reducedMotion) return;
+    // Interruption is not a landing: retire the cue without starting a new smile as continuous frames stop.
+    if (mouthOwner.current !== null) {
+      mouthOwner.current = null;
+      if (chatScene.current?.target === profile) {
+        world.mates.find((m) => m.id === profile)?.mouth.set(0);
+        setSceneCue({ eat: null });
+      }
+    }
+    setCardMotions([]);
+  }, [worldActive, reducedMotion, world, profile, setSceneCue]);
+  const animateAnswer = useCallback((visual: ApprovalCardVisual, denied: boolean, at: number) => {
+    if (chatScene.current?.target !== profile) return;
+    const mate = world.mates.find((m) => m.id === profile);
+    if (!mate) return;
+    const { rect } = visual;
+    if (!rect || world.reducedMotion) return;
+    const [x, y] = mate.mouthAt();
+    const id = ++motionSeq.current;
+    if (!denied) {
+      mouthOwner.current = id;
+      setSceneCue({ eat: { x, y: rect.y + 60 } });
+    }
+    const item: CardMotionItem = { id, kind: denied ? 'toss' : 'eat', visual, rect, mouth: { x, y }, at };
+    setCardMotions((items) => [...items, item]);
+  }, [world, profile, setSceneCue]);
 
   // The selected Agent expands from the shared Team world into the conversation header; leaving collapses it and
   // restores the other bodies. The face anchor sits where the mock draws its eyes (safe top + 38).
@@ -1154,27 +1234,40 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   }, [client, profile, setOwn, toast, writable]);
 
   const authorize = useStepUp(profile, client);
-  const respond = useCallback(async (card: Prompt, value: string): Promise<boolean> => {
+  const respond = useCallback(async (card: Prompt, value: string, visual?: ApprovalCardVisual): Promise<boolean> => {
     const id = sid.current;
     if (!id || !writable) return false;
     const approval = card.kind === 'approval';
     if (approval && !approvalChoiceAllowed(card.choices, value)) return false;
     // A replacement prompt must never inherit a previous hold or device authorization.
     const stillCurrent = () => alive.current && navigation.isFocused() && id === sid.current && cardsRef.current.includes(card);
-    if (!stillCurrent()) return false;
-    if (approval && value === 'always') {
-      if (!await authorize('ツールの実行を常に許可する', stillCurrent) || !stillCurrent()) return false;
-    }
+    if (!stillCurrent() || answering.current.has(card)) return false;
+    // Keep the send lock above the virtualized list: scrolling a row out and back must not unlock it.
+    answering.current.add(card);
+    const at = cardsRef.current.indexOf(card);
+    let sent = false;
     try {
+      if (approval && value === 'always') {
+        if (!await authorize('ツールの実行を常に許可する', stillCurrent) || !stillCurrent()) return false;
+      }
       await client.writeRpc(approval ? 'approval.respond' : 'clarify.respond', { session_id: id, profile,
         execution_generation: card.execution_generation, prompt_id: card.prompt_id, [approval ? 'choice' : 'answer']: value });
-      if (sid.current === id) setCards((cs) => cs.filter((c) => c !== card));
-      return true;
+      sent = true;
     } catch (e) {
       toast(sendError(e));
       return false;
+    } finally {
+      if (!sent) answering.current.delete(card);
     }
-  }, [client, profile, toast, authorize, writable, navigation]);
+    if (alive.current && sid.current === id) {
+      setCards((cs) => cs.filter((c) => c !== card));
+      // A server event may already have removed this card, or replaced it with a different prompt of the same id.
+      if (visual && navigation.isFocused() && !cardsRef.current.some((c) => c !== card && c.prompt_id === card.prompt_id)) {
+        animateAnswer(visual, value === 'deny', at);
+      }
+    }
+    return true;
+  }, [client, profile, toast, authorize, writable, navigation, animateAnswer]);
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
@@ -1510,9 +1603,15 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       }
     }
     for (const n of notes) list.push({ kind: 'notice', key: n.key, text: n.text });
+    // Keep the answered card's slot until its eat clone reaches the mouth, then collapse it (mock shrink).
+    const start = list.length;
     for (const card of cards) list.push({ kind: 'card', key: 'card:' + card.prompt_id, card });
+    for (const m of cardMotions) {
+      if (m.kind === 'eat') list.splice(start + m.at, 0, { kind: 'ghost', key: 'ghost:' + m.id, height: m.rect.height });
+    }
     return list.reverse(); // newest first for the inverted list
-  }, [base, tail, notes, cards]);
+  }, [base, tail, notes, cards, cardMotions]);
+  const streamingLiveKey = data.find((x) => x.kind === 'bot' && x.live && x.text.trim())?.key;
   const list = useRef<FlatList<Row>>(null);
   const reading = useReading(entry, list, data, phase === 'ready', search || !!edit);
   const hits = useMemo(() => {
@@ -1601,8 +1700,10 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       }
       case 'notice': return <Notice text={item.text} />;
       case 'command': return <CommandRow item={item.item} onDismiss={dismissCommand} />;
+      case 'ghost': return <CardCollapseGhost height={item.height} />;
       case 'card': return item.card.kind === 'approval'
-        ? <ApprovalPromptCard card={item.card} accentColor={accent} onAnswer={(v) => respond(item.card, v)} />
+        ? <ApprovalPromptCard card={item.card} accentColor={accent} onAnswer={(v, visual) => respond(item.card, v, visual)}
+            active={worldActive} reduced={reducedMotion} onHoldProgress={onApprovalHold} onApprovalGaze={onApprovalGaze} />
         : <ClarifyPromptCard card={item.card} whoName={who.name} accentColor={accent} onAnswer={(v) => respond(item.card, v)} />;
       default: {
         // A completed live turn still has live=false until its transcript row replaces it.
@@ -1635,12 +1736,15 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           steps={!isLive ? stepsByAnchor.get(item.key) : undefined} onOpenTool={openTool} onRoutine={openRoutines}
           onRegenerate={!routine && regenReason === null && canRegen ? regen : undefined} regenerateReason={routine ? null : regenReason}
           onBranch={!routine && branchReason === null ? () => void branchAnswer(item) : undefined}
-          branchReason={routine ? null : branchReason} />;
+          branchReason={routine ? null : branchReason}
+          onStreamGaze={worldActive && item.key === streamingLiveKey ? reportStreamGaze : undefined} />;
       }
     }
   }, [who, profile, liveStoredId, history.sessionId, runtimeSessionId, dismissCommand, lastBot, canRegen, regen, openRoutines,
     respond, highlight, query, canResend, retryMine, dropMine, openSelection, openTool, accent, stepsByAnchor, startedAsDraft,
-    archived, canWrite, online, running, branching, sending, compacting, edit, writable, regenFrom, regenAttachments, branchAnswer]);
+    archived, canWrite, online, running, branching, sending, compacting, edit, writable, regenFrom, regenAttachments, branchAnswer,
+    onApprovalHold, onApprovalGaze, worldActive, reducedMotion,
+    streamingLiveKey, reportStreamGaze]);
 
   const connectionPill = phase !== 'error' && !online && !search;
   const shownText = edit ? edit.text : text;
@@ -1801,6 +1905,12 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     chatScene.current?.setExpansion(1);
     invalidate();
   }, [swipe, invalidate]);
+  const closeConversation = useCallback(() => {
+    // Mock closeChat: one boing(200) as the body collapses back to the Team.
+    chatScene.current?.close(world);
+    invalidate();
+    navigation.goBack();
+  }, [world, invalidate, navigation]);
   const headerPan = usePanGesture({
     runOnJS: true,
     activeOffsetY: 10,
@@ -1821,7 +1931,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           closeSearch();
           resetSwipe();
         } else if (navigation.canGoBack()) {
-          navigation.goBack();
+          closeConversation();
         } else {
           resetSwipe();
         }
@@ -1830,11 +1940,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       resetSwipe();
     },
   });
-  const headerFade = useAnimatedStyle(() => ({ opacity: swipe.value }));
+  const eating = cardMotions.some((m) => m.kind === 'eat');
+  const headerFade = useAnimatedStyle(() => ({ opacity: eating ? 0 : swipe.value }));
   const contentFade = useAnimatedStyle(() => ({ opacity: swipe.value }));
 
   return (
-    <ArtifactHost><View style={{ flex: 1, backgroundColor: pageBg }}>
+    <ArtifactHost><View style={{ flex: 1, backgroundColor: pageBg }}
+      onTouchStart={(e) => updatePointer(e.nativeEvent.pageX, e.nativeEvent.pageY)}
+      onTouchMove={(e) => updatePointer(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
       {facePhoto}
       <AgentWorldHost active={worldActive} scene={chatScene.current} width={winW} height={winH} photosRef={photosRef}
         style={{ position: 'absolute', left: 0, top: 0, width: winW, height: winH }} />
@@ -2011,14 +2124,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       <GestureDetector gesture={headerPan}>
         <View collapsable={false} style={{ position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, height: headerBottom }}>
           <Tap accessibilityRole="button" accessibilityLabel={search ? '検索を閉じる' : 'チームに戻る'}
-            onPress={search ? closeSearch : () => navigation.goBack()}
+            onPress={search ? closeSearch : () => { if (navigation.canGoBack()) closeConversation(); }}
             style={{ position: 'absolute', left: 8, top: top + 4, ...HEADER_SIDE }}>
             <AppIcon name="arrow-left" size={26} strokeWidth={2} color={theme.fg} />
           </Tap>
           <Tap accessibilityRole="button" accessibilityLabel={`${bot.name}の記憶を見る`} accessibilityHint="タップで記憶を開く"
             onPress={() => navigation.navigate('Memory', { profile })}
             style={{ position: 'absolute', left: '50%', marginLeft: -70, top: layout.faceTop, width: 140, height: 70, borderRadius: 35 }} />
-          <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, headerFade]}>
+          <Animated.View pointerEvents={eating ? 'none' : 'box-none'} style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, headerFade]}>
             <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.nameTop, left: 22, right: 22, alignItems: 'center' }}>
               <Tap accessibilityRole="button" accessibilityLabel={`${bot.name}、プロフィールを開く`}
                 onPress={() => navigation.navigate('BotDetail', { profile })}
@@ -2120,6 +2233,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         ))}
       </BottomSheet>
 
+      {cardMotions.map((m) => (
+        <ChatCardMotion key={m.id} item={m} onOpen={openMouth} onLand={landCard} onDone={finishCard} />
+      ))}
       {toastNode}
     </View></ArtifactHost>
   );

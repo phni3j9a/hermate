@@ -4,7 +4,7 @@
 import { useFocusEffect } from '@react-navigation/native';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View,
+  AppState, BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,10 +24,13 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { featureLink } from '../../navigation/hub-layout';
 import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
 import type { BotsStackScreenProps } from '../../navigation/types';
+import { currentAccount } from '../../storage/account-data';
 import { getPrefs } from '../../storage/prefs-store';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { headline, type MateState, type ViewState } from '../agent-world';
-import { TeamView, type TeamItem, type TeamRowTarget } from '../agent-world/react';
+import { TeamView, useAgentWorld, type TeamItem, type TeamRowTarget } from '../agent-world/react';
+import type { FeedPoint } from '../agent-world/team-feed';
+import { useTeamFeed } from '../agent-world/use-team-feed';
 import { FaceCluster, GroupIcon, SheetRow, useGroups, type GroupIconName, type RoomPreview } from '../groups/group-parts';
 import { unreadCount } from '../notifications/inbox-model';
 import { useInbox } from '../notifications/use-inbox';
@@ -258,6 +261,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const [roomAttention, setRoomAttention] = useContext(RoomAttention);
   const { theme } = useTheme();
   const client = useHermesClient();
+  const { world, invalidate } = useAgentWorld();
   const api = useGroups();
   const { state, profiles: rows, origin, username } = useAuthState();
   const local = useBotsLocal();
@@ -304,8 +308,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const groupSendRef = useRef<{ key: string; id: string } | null>(null);
   const askSubmitLock = useRef(false);
   const askRunRef = useRef(0);
+  const askError = useRef<string | null>(null);
 
   const plusRef = useRef<React.ComponentRef<typeof View>>(null);
+  const { start: startFeed, cancel: cancelFeed, lookRef: feedLookRef, body: feedBody, node: feedNode } = useTeamFeed(world, invalidate);
   const loadRooms = useRef<() => Promise<void>>(async () => {});
   const bodySizeRef = useRef({ width: 0, height: 0 });
   const rowLayoutsRef = useRef(new Map<string, { y: number; height: number }>());
@@ -505,6 +511,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   }, []);
   const handleTeamOpen = useCallback((id: string) => {
     if (asking) {
+      if (askSubmitLock.current) return;
       pickAskByHand(id);
       return;
     }
@@ -548,6 +555,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   }, []);
 
   const endAsk = useCallback(() => {
+    askError.current = null;
     askRunRef.current += 1;
     setAsking(false);
     setAskText('');
@@ -560,7 +568,20 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     setAskOpen(false);
   }, []);
 
-  const submitAsk = useCallback(() => {
+  // Skipping the flight is not a cancellation. A pending group RPC owns its draft and event id until it settles.
+  const closeAsk = useCallback(() => {
+    if (askSubmitLock.current) cancelFeed('finish');
+    else endAsk();
+  }, [cancelFeed, endAsk]);
+
+  const showAskError = useCallback(() => {
+    if (askError.current && navigation.isFocused() && AppState.currentState === 'active') {
+      toast.show(askError.current);
+      askError.current = null;
+    }
+  }, [navigation, toast.show]);
+
+  const submitAsk = useCallback((origin?: FeedPoint) => {
     if (!asking || askBusy || askSubmitLock.current) return;
     const text = askText.trim();
     if (!text) return;
@@ -573,53 +594,60 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       toast.show('接続が戻ると送れます');
       return;
     }
-    askSubmitLock.current = true;
-    if (recipient.group) {
-      const roomId = roomIdOfMate(recipient.id);
-      const room = rooms.find((r) => r.room_id === roomId);
-      if (!room) {
-        askSubmitLock.current = false;
-        toast.show('グループが見つかりません');
-        return;
-      }
-      setAskBusy(true);
-      const key = `${room.room_id}\0${text}`;
-      if (groupSendRef.current?.key !== key) groupSendRef.current = { key, id: newDraftId() };
-      const eventId = groupSendRef.current.id;
-      const run = askRunRef.current;
-      void api.send(room, text, eventId, []).then(() => {
-        if (askRunRef.current !== run) return;
-        groupSendRef.current = null;
-        setAskBusy(false);
-        endAsk();
-        navigation.navigate('Group', { groupId: room.room_id });
-      }, (e: unknown) => {
-        if (askRunRef.current !== run) return;
-        askSubmitLock.current = false;
-        setAskBusy(false);
-        toast.show(guardMessage(e));
-      });
+    const groupRoom = recipient.group ? rooms.find((r) => r.room_id === roomIdOfMate(recipient.id)) : undefined;
+    if (recipient.group && !groupRoom) {
+      toast.show('グループが見つかりません');
       return;
     }
-    if (TEST_PROFILE_ONLY && recipient.id !== TEST_PROFILE) {
-      askSubmitLock.current = false;
+    if (!recipient.group && TEST_PROFILE_ONLY && recipient.id !== TEST_PROFILE) {
       toast.show(guardMessage(new Error('Test authority required')));
       return;
     }
-    const profile = recipient.id;
-    if (askSideActive) {
-      const draftId = newDraftId();
-      queueQuickSend({ kind: 'draft', profile, draftId }, text, { literal: true });
-      endAsk();
-      navigation.navigate('BotChat', { profile, draftId, sessionId: undefined });
-    } else {
-      queueQuickSend({ kind: 'main', profile }, text, { literal: true });
-      endAsk();
-      navigation.navigate('BotChat', { profile, sessionId: undefined, draftId: undefined });
-    }
-  }, [asking, askBusy, askText, askRecipient, askSideActive, state, rooms, api, endAsk, toast, navigation]);
+    askSubmitLock.current = true;
+    const run = askRunRef.current;
+    const owner = currentAccount();
+    const failed = (message: string) => {
+      if (askRunRef.current !== run || owner !== currentAccount()) return;
+      askSubmitLock.current = false;
+      setAskBusy(false);
+      askError.current = message;
+      showAskError();
+    };
+    // Existing send path: run once after the pill lands (or immediately when the flight is skipped).
+    const finish = () => {
+      if (run !== askRunRef.current || owner !== currentAccount()) return;
+      if (client.getSnapshot().state !== 'connected') return failed('接続が戻ると送れます');
+      if (groupRoom) {
+        const room = groupRoom;
+        setAskBusy(true);
+        const key = `${room.room_id}\0${text}`;
+        if (groupSendRef.current?.key !== key) groupSendRef.current = { key, id: newDraftId() };
+        const eventId = groupSendRef.current.id;
+        void api.send(room, text, eventId, []).then(() => {
+          if (askRunRef.current !== run || owner !== currentAccount()) return;
+          endAsk();
+          if (navigation.isFocused()) navigation.navigate('Group', { groupId: room.room_id });
+        }, (e: unknown) => failed(guardMessage(e)));
+        return;
+      }
+      const profile = recipient.id;
+      if (askSideActive) {
+        const draftId = newDraftId();
+        queueQuickSend({ kind: 'draft', profile, draftId }, text, { literal: true });
+        endAsk();
+        navigation.navigate('BotChat', { profile, draftId, sessionId: undefined });
+      } else {
+        queueQuickSend({ kind: 'main', profile }, text, { literal: true });
+        endAsk();
+        navigation.navigate('BotChat', { profile, sessionId: undefined, draftId: undefined });
+      }
+    };
+    if (startFeed(recipient.id, text, origin, listing, finish)) setAskBusy(true);
+    else finish();
+  }, [asking, askBusy, askText, askRecipient, askSideActive, state, rooms, api, endAsk, toast, navigation, client, listing, startFeed, showAskError]);
 
   const openAskResult = useCallback((item: UnifiedItem) => {
+    if (askSubmitLock.current) return;
     rememberSearch(askText);
     const query = askText.trim();
     endAsk();
@@ -627,6 +655,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   }, [askText, endAsk, navigation, rememberSearch]);
 
   const showAllAskResults = useCallback(() => {
+    if (askSubmitLock.current) return;
     rememberSearch(askText);
     const query = askText.trim();
     endAsk();
@@ -637,11 +666,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   useEffect(() => {
     if (!asking) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      endAsk();
+      if (!navigation.isFocused()) return false;
+      closeAsk();
       return true;
     });
-    return () => sub.remove();
-  }, [asking, endAsk]);
+    const app = AppState.addEventListener('change', (s) => { if (s === 'active') showAskError(); });
+    return () => { sub.remove(); app.remove(); };
+  }, [asking, closeAsk, navigation, showAskError]);
 
   const restoreHidden = async (bot: RosterBot) => {
     if (restoring) return;
@@ -676,10 +707,11 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   }, []);
 
   const onBodyLayout = useCallback((e: LayoutChangeEvent) => {
-    const { width, height } = e.nativeEvent.layout;
+    const { x, y, width, height } = e.nativeEvent.layout;
+    feedBody.current = { x, y };
     bodySizeRef.current = { width, height };
     setBodySize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-  }, []);
+  }, [feedBody]);
 
   const onListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = e.nativeEvent.contentOffset.y;
@@ -689,6 +721,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   }, [listing]);
 
   useEffect(() => {
+    cancelFeed('abort');
     setRooms([]);
     setPreviews({});
     setRoomStatus('loading');
@@ -706,7 +739,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     setRoomAttention(false);
     listRef.current?.scrollTo({ y: 0, animated: false });
     endAsk();
-  }, [account, setRoomAttention, endAsk]);
+    return () => { askRunRef.current++; };
+  }, [account, setRoomAttention, endAsk, cancelFeed]);
 
   useEffect(() => {
     if (!inHub) setTabAttention('home', roster.counts.attention > 0 || roomAttention);
@@ -719,9 +753,17 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   // Open Team's Ask state when the tab bar's 依頼 is pressed from any tab; close it when this screen blurs.
   // Registered before the room-loading focus effect: test harnesses keep the last focus callback.
   useFocusEffect(useCallback(() => {
-    if (takeAskRequest()) startAsk();
-    return () => { endAsk(); };
-  }, [askReq, startAsk, endAsk]));
+    const requested = takeAskRequest();
+    if (askSubmitLock.current || askError.current) {
+      setAskOpen(true);
+      showAskError();
+    } else if (requested) startAsk();
+    return () => {
+      if (askSubmitLock.current) cancelFeed('finish');
+      if (askSubmitLock.current || askError.current) setAskOpen(false);
+      else endAsk();
+    };
+  }, [askReq, startAsk, endAsk, cancelFeed, showAskError]));
 
   useFocusEffect(useCallback(() => {
     if (state !== 'connected') {
@@ -914,6 +956,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             skipHandoff={handoffSkipped}
             asking={asking}
             pickedId={asking ? pickedAskId : null}
+            feedLook={feedLookRef}
             onOpen={handleTeamOpen}
             onMenu={openMenu}
           />
@@ -1078,7 +1121,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           <AskDock
             value={askText}
             onChangeText={setAskText}
-            onClose={endAsk}
+            onClose={closeAsk}
             onSubmit={submitAsk}
             recipientName={askRecipient?.name}
             face={askFace}
@@ -1086,6 +1129,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             canSend={!!askQuery && !!askRecipient}
           />
         ) : null}
+        {feedNode}
       </View>
 
       {createMenu}

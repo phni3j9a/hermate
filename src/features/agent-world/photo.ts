@@ -25,14 +25,14 @@ export function useSkiaPhoto(id: string, uri: string | undefined, bind: (id: str
         image = Skia.Image.MakeImageFromEncoded(data);
         bind(id, image);
       } finally {
-        data.dispose();
+        if (typeof data?.dispose === 'function') data.dispose();
       }
     }).catch(() => { /* Missing or invalid avatars fall back to the drawn face. */ });
     return () => {
       cancelled = true;
       // Unbind before disposing: no later frame can record a released native image.
       bind(id, null);
-      image?.dispose();
+      if (typeof image?.dispose === 'function') image.dispose();
     };
   }, [id, uri, bind]);
 }

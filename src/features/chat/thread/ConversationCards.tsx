@@ -1,15 +1,22 @@
 // The paper cards of an Agent conversation (#229 Phase 5a): approval (hold-to-allow + explicit confirm dialog)
 // and clarify (single / multi / other / skip). Both reuse the conversation's existing respond/useStepUp path.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, Text, TextInput, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+// #247: the 720 ms allow hold is driven by a clamped rAF clock whose 0..1 progress feeds both the fill and the
+// Mate's wide.t; releasing decays at 260 ms and re-pressing resumes from what remains. Allowing plays the paper
+// eat animation (mouth, boing + smile, height shrink) once the answer is actually confirmed; denying tosses it.
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AppState, Pressable, Text, TextInput, View, type ViewStyle } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, type AnimatedStyle } from 'react-native-reanimated';
 import type { CanonicalPendingPrompt } from '../../../hermes/vendor/gateway-contract.generated';
 import { hapticSelection, PrimaryButton, SecondaryButton, Spinner, Tap } from '../../../components';
+import { buzz } from '../../../components/motion';
 import { AGENT_PALETTE, agentColor, fontStyle, mix, useTheme } from '../../../theme';
 import {
-  APPROVAL_HOLD_MS, APPROVAL_SCOPE_LABELS, approvalAllowsDeny, approvalChoiceAllowed, approvalScopes, clarifyAnswerValue,
+  APPROVAL_SCOPE_LABELS, approvalAllowsDeny, approvalChoiceAllowed, approvalScopes, clarifyAnswerValue,
   clarifyChoices, defaultApprovalScope, type ApprovalScope,
 } from '../logic/conversation-content';
+import {
+  AnswerGate, ApprovalHold, holdCompletionAllowed, type Point, type Rect,
+} from '../logic/chat-motion';
 import { ChatDialog } from '../parts';
 import { Fill } from './Fill';
 import { Icon } from './Icon';
@@ -20,174 +27,65 @@ function paperFor(theme: ReturnType<typeof useTheme>['theme'], accentColor?: str
   return theme.dark && accentColor ? mix(accentColor, theme.surface, 0.08) : theme.surface;
 }
 
-/** Paper 承認カード: eyebrow, description, readable command, offered-only scope segment, deny, hold-to-allow
- *  (720 ms) and the non-hold confirmation dialog. Both allow paths call the same `onAnswer` (parent revalidates
- *  the card and runs useStepUp for 常に). */
-export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
+const clamp01 = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+
+/** Everything needed to draw a faithful, non-interactive copy of an approval card (eat / toss overlay). */
+export interface ApprovalCardVisual {
   card: CanonicalPendingPrompt;
+  scope?: ApprovalScope;
   accentColor?: string;
-  onAnswer: (choice: string) => Promise<boolean>;
-}) {
+  rect?: Rect;
+  /** Hold progress 0..1 at the moment the answer was sent. */
+  hold: number;
+  pressed: boolean;
+  label: string;
+  /** Measured width of the hold button so the filled layer keeps its label centred in the clone. */
+  holdWidth: number;
+}
+
+interface ApprovalCardViewProps {
+  card: CanonicalPendingPrompt;
+  scope?: ApprovalScope;
+  accentColor?: string;
+  holdProgress?: number;
+  holdWidth?: number;
+  label?: string;
+  pressed?: boolean;
+  busy?: boolean;
+  disabled?: boolean;
+  clone?: boolean;
+  fillStyle?: AnimatedStyle<ViewStyle>;
+  cardRef?: React.Ref<React.ComponentRef<typeof View>>;
+  onRootLayout?: () => void;
+  onScope?: (option: ApprovalScope) => void;
+  onDeny?: () => void;
+  onHoldIn?: () => void;
+  onHoldOut?: () => void;
+  onHoldLayout?: (width: number) => void;
+  onTapAllow?: () => void;
+}
+
+/** Shared visual for the live approval card and its eat / toss clone. */
+export function ApprovalCardView({
+  card, scope, accentColor, holdProgress = 0, holdWidth = 0, label = '長押しで許可', pressed, busy,
+  disabled, clone, fillStyle, cardRef, onRootLayout, onScope, onDeny,
+  onHoldIn, onHoldOut, onHoldLayout, onTapAllow,
+}: ApprovalCardViewProps) {
   const { theme } = useTheme();
   const scopes = approvalScopes(card.choices);
   const canDeny = approvalAllowsDeny(card.choices);
-  const [scope, setScope] = useState<ApprovalScope | undefined>(() => defaultApprovalScope(card.choices));
-  const [busy, setBusy] = useState(false);
-  const [pressing, setPressing] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [confirmScope, setConfirmScope] = useState<ApprovalScope | undefined>(undefined);
-  const [holdWidth, setHoldWidth] = useState(0);
-  const fill = useSharedValue(0);
-  const lock = useRef(false);
-  const holdActive = useRef(false);
-  const confirmActive = useRef(false);
-  const alive = useRef(true);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const pressScope = useRef<ApprovalScope | undefined>(undefined);
-  const scopeRef = useRef(scope);
-  scopeRef.current = scope;
-
-  const resetHold = useCallback(() => {
-    holdActive.current = false;
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = undefined;
-    }
-    setPressing(false);
-    cancelAnimation(fill);
-    fill.value = 0;
-  }, [fill]);
-
-  const cancelHold = useCallback(() => {
-    if (!holdActive.current) return;
-    holdActive.current = false;
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = undefined;
-    }
-    setPressing(false);
-    cancelAnimation(fill);
-    fill.value = withTiming(0, { duration: 220, easing: Easing.out(Easing.quad), reduceMotion: ReduceMotion.Never });
-  }, [fill]);
-
-  const beginAnswer = useCallback((choice: string) => {
-    if (lock.current || !approvalChoiceAllowed(card.choices, choice)) return false;
-    lock.current = true;
-    setBusy(true);
-    void (async () => {
-      let sent = false;
-      try {
-        sent = await onAnswer(choice);
-      } catch {
-        sent = false;
-      }
-      if (!alive.current) return;
-      if (!sent) {
-        lock.current = false;
-        setBusy(false);
-        resetHold();
-      }
-    })();
-    return true;
-  }, [card.choices, onAnswer, resetHold]);
-
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      holdActive.current = false;
-      if (timer.current) {
-        clearTimeout(timer.current);
-        timer.current = undefined;
-      }
-      cancelAnimation(fill);
-    };
-  }, [fill]);
-
-  // A replacement event or reconnect must cancel any hold or confirmation, even for the same prompt id.
-  useEffect(() => {
-    resetHold();
-    lock.current = false;
-    confirmActive.current = false;
-    setBusy(false);
-    setConfirmOpen(false);
-    setConfirmScope(undefined);
-    setScope(defaultApprovalScope(card.choices));
-  }, [card, resetHold]);
-
-  // Leaving the app mid-hold must not approve when the timer wakes up.
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') cancelHold();
-    });
-    return () => sub.remove();
-  }, [cancelHold]);
-
-  const disabled = busy || pressing;
   const canAllow = !!scope && approvalChoiceAllowed(card.choices, scope);
   const accent = accentColor ?? agentColor(AGENT_PALETTE[0].light, theme.dark);
   const onAccent = theme.dark ? theme.bg : theme.fg;
-
-  const startHold = () => {
-    if (lock.current || holdActive.current || confirmOpen || disabled) return;
-    const current = scopeRef.current;
-    if (!current || !approvalChoiceAllowed(card.choices, current)) return;
-    holdActive.current = true;
-    pressScope.current = current;
-    setPressing(true);
-    cancelAnimation(fill);
-    fill.value = 0;
-    fill.value = withTiming(1, { duration: APPROVAL_HOLD_MS, easing: Easing.linear, reduceMotion: ReduceMotion.Never });
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      timer.current = undefined;
-      if (!alive.current || lock.current || !holdActive.current) return;
-      const chosen = pressScope.current;
-      if (!chosen || chosen !== scopeRef.current || !approvalChoiceAllowed(card.choices, chosen)) {
-        cancelHold();
-        return;
-      }
-      holdActive.current = false;
-      setPressing(false);
-      if (!beginAnswer(chosen)) {
-        resetHold();
-        return;
-      }
-      fill.value = 1;
-    }, APPROVAL_HOLD_MS);
-  };
-
-  const openConfirm = () => {
-    if (lock.current || holdActive.current || busy) return;
-    if (!scope || !approvalChoiceAllowed(card.choices, scope)) return;
-    confirmActive.current = true;
-    setConfirmScope(scope);
-    setConfirmOpen(true);
-  };
-  const closeConfirm = () => {
-    confirmActive.current = false;
-    setConfirmOpen(false);
-  };
-  const confirmAllow = () => {
-    if (!confirmActive.current) return;
-    confirmActive.current = false;
-    const chosen = confirmScope;
-    setConfirmOpen(false);
-    if (!chosen || lock.current || holdActive.current) return;
-    if (!approvalChoiceAllowed(card.choices, chosen)) return;
-    beginAnswer(chosen);
-  };
-
-  const fillStyle = useAnimatedStyle(() => ({
-    width: Math.max(0, Math.min(1, fill.value)) * holdWidth,
-  }));
-  const label = pressing ? '押し続けてください' : '長押しで許可';
   const title = card.description?.trim() || 'コマンドの実行を許可しますか？';
-
+  const filledWidth = clamp01(holdProgress) * holdWidth;
   return (
-    <View accessibilityLabel="承認の依頼"
+    <View ref={cardRef} collapsable={false} onLayout={onRootLayout} accessibilityLabel="承認の依頼"
+      accessibilityElementsHidden={!!clone} importantForAccessibility={clone ? 'no-hide-descendants' : 'auto'}
+      pointerEvents={clone ? 'none' : 'auto'}
       style={{ borderRadius: 26, paddingTop: 19, paddingHorizontal: 20, paddingBottom: canAllow || canDeny ? 12 : 19,
-        backgroundColor: paperFor(theme, accentColor), boxShadow: theme.elevSoft }}>
+        backgroundColor: paperFor(theme, accentColor),
+        boxShadow: clone ? '0 14px 40px rgba(56,58,66,.24)' : theme.elevSoft }}>
       <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>許可を待っています</Text>
       <Text accessibilityRole="header" style={{ marginTop: 3, ...fontStyle('700'), fontSize: 19, lineHeight: 27, color: theme.fg }}>
         {title}
@@ -207,11 +105,7 @@ export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
             return (
               <Tap key={option} accessibilityRole="radio" accessibilityLabel={APPROVAL_SCOPE_LABELS[option]}
                 accessibilityState={{ checked: on, disabled }} disabled={disabled}
-                onPress={() => {
-                  if (lock.current || holdActive.current) return;
-                  hapticSelection();
-                  setScope(option);
-                }}
+                onPress={() => { if (!clone) onScope?.(option); }}
                 style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' }}>
                 <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: 14,
                   backgroundColor: theme.surface, boxShadow: on ? theme.elevSoft : undefined, opacity: on ? 1 : 0 }} />
@@ -227,10 +121,7 @@ export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
         <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 12 }}>
           {canDeny ? (
             <Tap accessibilityLabel="拒否" accessibilityState={{ disabled }} disabled={disabled}
-              onPress={() => {
-                if (lock.current || holdActive.current) return;
-                beginAnswer('deny');
-              }}
+              onPress={() => { if (!clone) onDeny?.(); }}
               style={{ flex: 1, height: HOLD_HEIGHT, borderRadius: HOLD_HEIGHT / 2, backgroundColor: theme.fill2,
                 alignItems: 'center', justifyContent: 'center', opacity: !canDeny || busy ? 0.6 : 1 }}>
               <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>拒否</Text>
@@ -238,23 +129,25 @@ export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
           ) : null}
           {canAllow ? (
             <Pressable
-              accessible
+              accessible={!clone}
               accessibilityRole="button"
               accessibilityLabel="長押しで許可"
               accessibilityHint="押し続けると許可します。長押しできない場合は「長押しせずに許可する」を使ってください"
-              accessibilityState={{ disabled: busy, busy }}
-              disabled={busy}
-              onPressIn={startHold}
-              onPressOut={cancelHold}
-              onLayout={(e) => setHoldWidth(e.nativeEvent.layout.width)}
+              accessibilityState={{ disabled: !!busy, busy: !!busy }}
+              disabled={!!busy || !!clone}
+              onPressIn={clone ? undefined : onHoldIn}
+              onPressOut={onHoldOut}
+              onTouchEnd={onHoldOut}
+              onTouchCancel={onHoldOut}
+              onLayout={clone ? undefined : (e) => onHoldLayout?.(e.nativeEvent.layout.width)}
               style={{ flex: 1.6, height: HOLD_HEIGHT, borderRadius: HOLD_HEIGHT / 2, overflow: 'hidden',
-                backgroundColor: theme.inv, opacity: !canAllow ? 0.5 : 1, transform: [{ scale: pressing ? 0.985 : 1 }] }}
+                backgroundColor: theme.inv, opacity: !canAllow ? 0.5 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] }}
             >
               <View pointerEvents="none" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
                 <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.invfg }}>{label}</Text>
               </View>
-              <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, top: 0, bottom: 0, overflow: 'hidden',
-                backgroundColor: accent }, fillStyle]}>
+              <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, top: 0, bottom: 0,
+                overflow: 'hidden', backgroundColor: accent }, fillStyle ?? { width: filledWidth }]}>
                 <View style={{ width: holdWidth, height: '100%', alignItems: 'center', justifyContent: 'center' }}>
                   <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: onAccent }}>{label}</Text>
                 </View>
@@ -269,13 +162,199 @@ export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
       )}
       {canAllow ? (
         <Tap accessibilityRole="button" accessibilityLabel="長押しせずに許可する" accessibilityState={{ disabled }}
-          disabled={disabled} onPress={openConfirm}
+          disabled={disabled} onPress={() => { if (!clone) onTapAllow?.(); }}
           style={{ minHeight: 44, marginTop: 4, marginBottom: -8, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>長押しせずに許可する</Text>
         </Tap>
       ) : null}
+    </View>
+  );
+}
 
-      <ChatDialog visible={confirmOpen} onClose={closeConfirm} title="この操作を許可しますか？" alert>
+/** Paper 承認カード: eyebrow, description, readable command, offered-only scope segment, deny, hold-to-allow
+ *  (720 ms, rAF-driven, linked live to the Mate's wide.t) and the non-hold confirmation dialog. Both allow paths
+ *  call the same `onAnswer` (parent revalidates the card and runs useStepUp for 常に); eat / toss only play once
+ *  the answer is confirmed so an immediately removed card still animates through its parent-owned clone. */
+export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswer, onHoldProgress, onApprovalGaze }: {
+  card: CanonicalPendingPrompt;
+  accentColor?: string;
+  active: boolean;
+  reduced: boolean;
+  onAnswer: (choice: string, visual: ApprovalCardVisual) => Promise<boolean>;
+  onHoldProgress: (progress: number) => void;
+  onApprovalGaze: (token: object, point: Point | null) => void;
+}) {
+  const { theme } = useTheme();
+  const [scope, setScope] = useState(() => defaultApprovalScope(card.choices));
+  const [busy, setBusy] = useState(false);
+  const [pressing, setPressing] = useState(false);
+  const [confirmScope, setConfirmScope] = useState<ApprovalScope>();
+  const [holdWidth, setHoldWidth] = useState(0);
+  const fill = useSharedValue(0);
+  const machine = useRef(new ApprovalHold()).current;
+  const gate = useRef(new AnswerGate()).current;
+  const raf = useRef<number | null>(null);
+  const lastTs = useRef<number | null>(null);
+  const pressedScope = useRef<ApprovalScope | undefined>(undefined);
+  const cardRef = useRef<React.ComponentRef<typeof View>>(null);
+  const rectRef = useRef<Rect | undefined>(undefined);
+  const confirmActive = useRef(false);
+  const current = useRef<CanonicalPendingPrompt | null>(null);
+
+  const stopClock = useCallback(() => {
+    if (raf.current !== null) cancelAnimationFrame(raf.current);
+    raf.current = lastTs.current = null;
+    machine.reset();
+    fill.value = 0;
+    onHoldProgress(0);
+  }, [machine, fill, onHoldProgress]);
+  const resetHold = useCallback(() => {
+    stopClock();
+    setPressing(false);
+  }, [stopClock]);
+
+  const closeConfirm = useCallback(() => {
+    confirmActive.current = false;
+    setConfirmScope(undefined);
+  }, []);
+
+  // Same-id replacements, blur and background must cancel untouched confirmations and any hold credit.
+  useLayoutEffect(() => {
+    current.current = card;
+    gate.reset();
+    resetHold();
+    closeConfirm();
+    setBusy(false);
+    setScope(defaultApprovalScope(card.choices));
+    return () => {
+      current.current = null;
+      gate.reset();
+      stopClock();
+      rectRef.current = undefined;
+    };
+  }, [card, gate, resetHold, stopClock, closeConfirm]);
+
+  useLayoutEffect(() => {
+    const cancel = () => { resetHold(); closeConfirm(); };
+    if (!active) cancel();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') cancel();
+    });
+    return () => sub.remove();
+  }, [active, resetHold, closeConfirm]);
+
+  // Measurements are advisory only: never await layout before answering a prompt.
+  const measure = useCallback((visual?: ApprovalCardVisual) => {
+    const node = cardRef.current;
+    if (!active || !node) return;
+    node.measureInWindow((x, y, width, height) => {
+      if (current.current !== card || node !== cardRef.current || !(width > 0 && height > 0)) return;
+      rectRef.current = { x, y, width, height };
+      if (visual) visual.rect = rectRef.current;
+      onApprovalGaze(card, { x: x + width / 2, y: y + height / 2 });
+    });
+  }, [card, active, onApprovalGaze]);
+  useEffect(() => {
+    measure();
+    return () => onApprovalGaze(card, null);
+  }, [card, measure, onApprovalGaze]);
+
+  const canAct = () => current.current === card && active && AppState.currentState === 'active' && !gate.isLocked;
+  const beginAnswer = (choice: string) => {
+    if (!canAct() || !approvalChoiceAllowed(card.choices, choice)) return;
+    const token = gate.begin();
+    if (token === null) return;
+    const visual: ApprovalCardVisual = {
+      card, scope, accentColor, rect: rectRef.current, hold: machine.value, holdWidth, pressed: machine.done,
+      label: machine.done ? '押し続けてください' : '長押しで許可',
+    };
+    if (machine.done) buzz('double', reduced);
+    else resetHold();
+    setBusy(true);
+    if (!reduced) measure(visual);
+    void onAnswer(choice, visual).catch(() => false).then((sent) => {
+      if (gate.settle(token, sent) !== 'unlocked') return;
+      setBusy(false);
+      resetHold();
+    });
+  };
+
+  // Keep rAF on the latest scope/callbacks, without rebuilding a timer on every chat update.
+  const tick = useRef<() => void>(() => {});
+  tick.current = () => {
+    raf.current = null;
+    const now = performance.now();
+    const result = machine.step(now - (lastTs.current ?? now));
+    lastTs.current = now;
+    fill.value = machine.value;
+    onHoldProgress(machine.value);
+    if (result === 'complete') {
+      const chosen = pressedScope.current;
+      if (canAct() && holdCompletionAllowed(chosen, scope, card.choices)) beginAnswer(chosen);
+      else resetHold();
+    } else if (result === 'active') {
+      raf.current = requestAnimationFrame(() => tick.current());
+    }
+  };
+  const startHold = () => {
+    if (!canAct() || machine.pressed || machine.done || confirmActive.current || !scope || !approvalChoiceAllowed(card.choices, scope)) return;
+    const now = performance.now();
+    if (lastTs.current !== null) machine.step(now - lastTs.current); // decay since the last release frame
+    machine.press();
+    pressedScope.current = scope;
+    lastTs.current = now;
+    setPressing(true);
+    if (raf.current === null) raf.current = requestAnimationFrame(() => tick.current());
+  };
+  const releaseHold = () => {
+    if (!machine.pressed) return;
+    machine.release();
+    lastTs.current = performance.now();
+    setPressing(false);
+  };
+  const openConfirm = () => {
+    if (!canAct() || machine.pressed || !scope || !approvalChoiceAllowed(card.choices, scope)) return;
+    resetHold();
+    confirmActive.current = true;
+    setConfirmScope(scope);
+  };
+  const confirmAllow = () => {
+    if (!confirmActive.current || !confirmScope || confirmScope !== scope || machine.pressed) return;
+    closeConfirm();
+    beginAnswer(confirmScope);
+  };
+
+  const disabled = busy || pressing;
+  const label = pressing ? '押し続けてください' : '長押しで許可';
+  const fillStyle = useAnimatedStyle(() => ({
+    width: Math.max(0, Math.min(1, fill.value)) * holdWidth,
+  }));
+
+  const title = card.description?.trim() || 'コマンドの実行を許可しますか？';
+
+  return (
+    <View>
+      <ApprovalCardView
+        card={card} scope={scope} accentColor={accentColor} label={label} pressed={pressing} busy={busy}
+        disabled={disabled} fillStyle={fillStyle}
+        holdWidth={holdWidth} cardRef={cardRef} onRootLayout={() => measure()}
+        onScope={(option) => {
+          if (gate.isLocked || machine.pressed || busy) return;
+          // Changing the scope cancels any residual release decay so a later press starts clean for the new scope.
+          resetHold();
+          hapticSelection();
+          setScope(option);
+        }}
+        onDeny={() => {
+          if (machine.pressed || confirmActive.current) return;
+          beginAnswer('deny');
+        }}
+        onHoldIn={startHold}
+        onHoldOut={releaseHold}
+        onHoldLayout={setHoldWidth}
+        onTapAllow={openConfirm}
+      />
+      <ChatDialog visible={!!confirmScope} onClose={closeConfirm} title="この操作を許可しますか？" alert>
         <Text style={{ ...fontStyle(), fontSize: 15, lineHeight: 24, color: theme.fg }}>{title}</Text>
         {card.command?.trim() ? (
           <Text numberOfLines={3} style={{ marginTop: 4, paddingVertical: 9, paddingHorizontal: 12, borderRadius: 12,
@@ -288,7 +367,7 @@ export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
         </Text>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
           <SecondaryButton label="キャンセル" onPress={closeConfirm} style={{ flex: 1 }} />
-          <PrimaryButton label="許可する" disabled={!confirmOpen || !confirmScope || !approvalChoiceAllowed(card.choices, confirmScope)}
+          <PrimaryButton label="許可する" disabled={!confirmScope || !approvalChoiceAllowed(card.choices, confirmScope)}
             onPress={confirmAllow} style={{ flex: 1, height: 48, borderRadius: 24 }} />
         </View>
       </ChatDialog>

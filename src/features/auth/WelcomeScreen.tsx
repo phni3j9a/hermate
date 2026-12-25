@@ -4,6 +4,7 @@ import React, { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { buzz } from '../../components/motion';
 import { useHermesClient } from '../../hermes/client-context';
 import { DemoBackend } from '../../hermes/demo/backend';
 import type { RootScreenProps } from '../../navigation/types';
@@ -48,7 +49,7 @@ export function WelcomeScreen({ navigation }: RootScreenProps<'Welcome'>) {
     minDistance: 0,
     onBegin: (e) => {
       world.ptr.x = e.x; world.ptr.y = e.y; world.ptr.t = world.t;
-      scene.dragStart(world, e.x, e.y);
+      if (scene.dragStart(world, e.x, e.y)) buzz('light', world.reducedMotion);
       invalidate();
     },
     onUpdate: (e) => {

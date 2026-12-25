@@ -23,17 +23,29 @@ export const SPRING_POPOVER: WithSpringConfig = { damping: 30, stiffness: 500, m
 // ---- haptics: fire and forget, never throw (no vibrator, old Android, web) ----
 // On Android the view's own haptic constants (respect the system touch-feedback setting); a missing constant rejects
 // on older releases and falls back to the vibrator patterns.
-function buzz(android: Haptics.AndroidHaptics, fallback: () => Promise<void>): void {
+function nativeBuzz(android: Haptics.AndroidHaptics, fallback: () => Promise<void>): void {
   try {
     (Platform.OS === 'android' ? Haptics.performAndroidHapticsAsync(android).catch(fallback) : fallback()).catch(() => {});
   } catch {
     // the native module is missing
   }
 }
-export const hapticLight = () => buzz(Haptics.AndroidHaptics.Virtual_Key, () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
-export const hapticSelection = () => buzz(Haptics.AndroidHaptics.Clock_Tick, () => Haptics.selectionAsync());
-export const hapticSuccess = () => buzz(Haptics.AndroidHaptics.Confirm, () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
-export const hapticWarning = () => buzz(Haptics.AndroidHaptics.Reject, () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning));
+export const hapticLight = () => nativeBuzz(Haptics.AndroidHaptics.Virtual_Key, () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
+export const hapticSelection = () => nativeBuzz(Haptics.AndroidHaptics.Clock_Tick, () => Haptics.selectionAsync());
+export const hapticSuccess = () => nativeBuzz(Haptics.AndroidHaptics.Confirm, () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
+export const hapticWarning = () => nativeBuzz(Haptics.AndroidHaptics.Reject, () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning));
+
+// A native success notification supplies both pulses without a JS timer that could outlive the screen.
+export function buzz(kind: 'light' | 'selection' | 'double', reduced: boolean): void {
+  if (reduced) return;
+  if (kind === 'light') return hapticLight();
+  if (kind === 'selection') return hapticSelection();
+  try {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  } catch {
+    // Feedback is optional, including on devices without native haptics.
+  }
+}
 
 /** UI-thread enter / leave: `progress` springs 0 → 1 while `visible` is on, then eases back to 0 (a spring's tail
  * would hold the overlay's touches) and `mounted` turns false once it is there. */

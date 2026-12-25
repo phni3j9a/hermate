@@ -7,6 +7,7 @@ import {
   GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture, useTapGesture,
 } from 'react-native-gesture-handler';
 import type { SkImage } from '@shopify/react-native-skia';
+import { buzz } from '../../components/motion';
 import { fontStyle, useTheme } from '../../theme';
 import type { ProfileRow } from '../../hermes/transport/client';
 import { readBotMeta, type BotMeta } from '../../hermes/bots/bot-meta';
@@ -20,6 +21,7 @@ import {
 import { LABEL_LINE_HEIGHT } from './labels';
 import { useSkiaPhoto } from './photo';
 import type { WorldPhotos } from './renderer';
+import type { FeedLookSource } from './team-feed';
 
 export type TeamItem = AgentWorldMateInput & {
   /**
@@ -58,6 +60,8 @@ export interface TeamViewProps {
   /** Ask mode: the picked Mate grows (1.7 vs .84) and labels show roles; a hand pick always wins. */
   asking?: boolean;
   pickedId?: string | null;
+  /** Ask feed flight: the target Mate watches the flying pill (world-local point). */
+  feedLook?: FeedLookSource | null;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
@@ -218,7 +222,7 @@ function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, o
 
 export function TeamView({
   items, view = 'ok', onOpen, onMenu, region, rowTargets = null, onRowsSettled, skipHandoff,
-  asking: askingProp, pickedId: pickedIdProp, style, testID,
+  asking: askingProp, pickedId: pickedIdProp, feedLook = null, style, testID,
 }: TeamViewProps) {
   const active = useAgentWorldFocus();
   const { world, ask, scene: worldScene, syncMates, invalidate } = useAgentWorld();
@@ -250,6 +254,11 @@ export function TeamView({
   const hasShown = !hideAll && items.some((item) => !item.away);
   const interactive = active && !listing && hasShown;
   const interactiveRef = useRef(interactive); interactiveRef.current = interactive;
+
+  useLayoutEffect(() => {
+    scene.feedLook = feedLook;
+    return () => { if (scene.feedLook === feedLook) scene.feedLook = null; };
+  }, [feedLook, scene]);
 
   const photosRef = useRef<Map<string, SkImage>>(new Map());
   const labelSyncsRef = useRef(new Map<string, (layout: LabelLayout) => void>());
@@ -382,6 +391,7 @@ export function TeamView({
       pressRef.current = target;
       if (target) {
         scene.dragStart(world, e.x, e.y, target);
+        buzz('light', world.reducedMotion);
         invalidate();
       }
     },

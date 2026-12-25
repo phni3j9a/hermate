@@ -1,16 +1,17 @@
 // The ink Ask input dock (mock `.ask`): × closes Ask, the field takes a request or a search, and the mini face
 // is the recipient/send control. It replaces the tab bar while Ask is open and rides above the keyboard.
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import { Spinner, Tap } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
+import type { FeedPoint } from '../agent-world/team-feed';
 import { BotIcon } from './bot-icons';
 
 export interface AskDockProps {
   value: string;
   onChangeText: (value: string) => void;
   onClose: () => void;
-  onSubmit: () => void;
+  onSubmit: (origin?: FeedPoint) => void;
   recipientName?: string;
   face?: React.ReactNode;
   busy?: boolean;
@@ -23,9 +24,13 @@ export function AskDock({
   const { theme } = useTheme();
   const [fieldHeight, setFieldHeight] = useState(44);
   const disabled = !!busy || !canSend;
+  const originRef = useRef<FeedPoint | undefined>(undefined);
+  const submit = () => onSubmit(originRef.current);
 
   return (
-    <View style={{ marginHorizontal: 12, marginTop: 4 }}>
+    <View style={{ marginHorizontal: 12, marginTop: 4 }} onLayout={({ nativeEvent: { layout } }) => {
+      originRef.current = { x: layout.x + layout.width / 2, y: layout.y + layout.height / 2 };
+    }}>
       <View
         style={{
           minHeight: 68,
@@ -50,9 +55,9 @@ export function AskDock({
         <View style={{ flex: 1, minWidth: 0, justifyContent: 'center', paddingHorizontal: 4 }}>
           <TextInput
             editable={!busy}
-            value={value}
+            value={busy ? '' : value}
             onChangeText={onChangeText}
-            placeholder="依頼や検索したいことを入力"
+            placeholder={busy ? '送信中…' : '依頼や検索したいことを入力'}
             accessibilityLabel="依頼や検索したいことを入力"
             placeholderTextColor={theme.invfg2}
             cursorColor={theme.invfg}
@@ -61,7 +66,7 @@ export function AskDock({
             multiline
             submitBehavior="submit"
             returnKeyType="send"
-            onSubmitEditing={onSubmit}
+            onSubmitEditing={submit}
             onContentSizeChange={(e) => {
               const next = Math.min(104, Math.max(44, Math.ceil(e.nativeEvent.contentSize.height)));
               setFieldHeight((prev) => (prev === next ? prev : next));
@@ -85,7 +90,7 @@ export function AskDock({
           accessibilityLabel={recipientName ? `${recipientName}に送る` : '送る'}
           accessibilityState={{ disabled, busy: !!busy }}
           disabled={disabled}
-          onPress={onSubmit}
+          onPress={submit}
           style={{
             width: 56,
             height: 56,
