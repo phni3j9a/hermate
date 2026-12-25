@@ -5,7 +5,7 @@
 // The components stay API-compatible with the Vault / Providers / Kanban screens that import them.
 import React, { useEffect, useState } from 'react';
 import {
-  Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps,
+  Image, Pressable, StyleSheet, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps,
   type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SvgXml } from 'react-native-svg';
@@ -15,6 +15,9 @@ import { currentAccount } from '../../storage/account-data';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { brandKey } from '../../theme/brand-icons';
 import { Icon, type ConnectorIconName } from './icons';
+
+// PageHead / PageSlab / PillRow moved to src/components; keep the old import path working.
+export { PageHead, PageSlab, PillRow } from '../../components';
 
 /** describeError's text for NEEDS_NOUS_AUTH (connectors-api REASON_TEXT). */
 export const NOUS_NEEDED = 'Nous アカウントへのサインインが必要です';
@@ -373,34 +376,6 @@ export function MiniAction({ label, icon, onPress, disabled, accessibilityLabel,
   );
 }
 
-/** A page's paper slab: surface, 34 dp top corners and 20 dp side padding (the mock's .paper.slab). */
-export function PageSlab({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
-  const { theme } = useTheme();
-  return (
-    <View style={[{ flexGrow: 1, backgroundColor: theme.surface, borderTopLeftRadius: 34, borderTopRightRadius: 34,
-      paddingTop: 22, paddingHorizontal: 20 }, style]}>
-      {children}
-    </View>
-  );
-}
-
-/** The big page heading on the stone background (29 / 700) with an optional subtitle and leading mark. */
-export function PageHead({ title, subtitle, leading, children, style }: {
-  title: string; subtitle?: string; leading?: React.ReactNode; children?: React.ReactNode; style?: StyleProp<ViewStyle>;
-}) {
-  const { theme } = useTheme();
-  return (
-    <View style={[{ paddingTop: 4, paddingHorizontal: 22, paddingBottom: 22, flexDirection: 'row', alignItems: 'center', gap: 12 }, style]}>
-      {leading ? <View style={{ flexShrink: 0 }}>{leading}</View> : null}
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 29, lineHeight: 37, letterSpacing: -0.4, color: theme.fg }}>{title}</Text>
-        {subtitle ? <Text style={{ marginTop: 4, ...fontStyle('700'), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>{subtitle}</Text> : null}
-      </View>
-      {children}
-    </View>
-  );
-}
-
 /** An empty / not-found message inside a paper slab (22 / 700 title, 15 / 26 fg2 body). */
 export function Blank({ title, children, action, style }: {
   title: string; children?: string; action?: React.ReactNode; style?: StyleProp<ViewStyle>;
@@ -412,20 +387,6 @@ export function Blank({ title, children, action, style }: {
       {children ? <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 26, color: theme.fg2 }}>{children}</Text> : null}
       {action}
     </View>
-  );
-}
-
-/** A horizontal row of filter chips, full bleed inside a paper slab (20 dp inset). */
-export function PillRow({ children, accessibilityLabel, style }: {
-  children: React.ReactNode; accessibilityLabel?: string; style?: StyleProp<ViewStyle>;
-}) {
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false}
-      accessibilityRole={accessibilityLabel ? 'radiogroup' : undefined} accessibilityLabel={accessibilityLabel}
-      style={[{ flexGrow: 0, marginHorizontal: -20 }, style]}
-      contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 2, gap: 6, flexDirection: 'row', alignItems: 'center' }}>
-      {children}
-    </ScrollView>
   );
 }
 

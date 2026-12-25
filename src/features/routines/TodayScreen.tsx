@@ -16,7 +16,7 @@ import {
 import { buzz, useReducedMotion } from '../../components/motion';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ConnectionState, ProfileRow } from '../../hermes/transport/client';
-import { clock, findRunForFocus, normalizeRuns, routineKey, WEEK } from '../../hermes/routines/routine-format';
+import { clock, findRunForFocus, normalizeRuns, routineKey, scheduleLabel, WEEK } from '../../hermes/routines/routine-format';
 import { fetchRunOutput, fetchRuns, type Routine } from '../../hermes/routines/routines-api';
 import {
   expandToday, hourGap, nearestEventIndex, relativeLabel, skyColor, skyInkColor, todayCardBody, todaySky,
@@ -38,7 +38,6 @@ export interface TodayScreenProps {
   testMode: boolean;
   http: boolean;
   refreshing: boolean;
-  sheetOpen: boolean;
   toggle: (job: Routine, on: boolean) => Promise<void>;
   isRunning: (job: Routine) => boolean;
   onRefresh: () => void;
@@ -61,7 +60,7 @@ const profileOf = (ev: TodayEvent) => ev.routine.bot ?? ev.profile ?? '';
 function formatClockHour(hour: number): string {
   const bucket = Math.round(mod24(hour) * 12);
   const mins = (bucket * 5) % 1440;
-  return `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
+  return `${Math.floor(mins / 60)}:${pad2(mins % 60)}`;
 }
 
 // Wait for the ring to settle before reading one result; never fetch a transcript for every flag passed.
@@ -99,7 +98,7 @@ function StepButton({ icon, label, onPress }: { icon: FeatureIconName; label: st
 }
 
 export function TodayScreen({
-  jobs, error, banners, connected, connectionState, testMode, http, refreshing, sheetOpen,
+  jobs, error, banners, connected, connectionState, testMode, http, refreshing,
   toggle, isRunning, onRefresh, onRetry, onReconnect, onCreate, onOpenAll, onOpenDetail, onOpenRuns, onRun, onBackToHub,
 }: TodayScreenProps) {
   const { theme } = useTheme();
@@ -154,10 +153,18 @@ export function TodayScreen({
   const active = activeIdx >= 0 ? events[activeIdx] : null;
   const listedShown = listed && ready;
   // The shell's full-window world host sits behind this route: keep the layer registered only on the live ring.
-  const ringActive = focused && appActive && !listedShown && !sheetOpen && worldFocused;
+  const ringActive = focused && appActive && !listedShown && worldFocused;
   useEffect(() => { if (ringActive) invalidateWorld(); }, [ringActive, invalidateWorld]);
-  const output = useSlotOutput(http && connected && focused && appActive && !listedShown && !sheetOpen
+  const output = useSlotOutput(http && connected && focused && appActive && !listedShown
     && active?.routine.enabled && active.at <= nowMs ? active : null);
+
+  const card = useMemo(() => {
+    const job = active?.routine;
+    return job && {
+      body: todayCardBody(job, output),
+      toggle: scheduleLabel(job.schedule, job.runAt).startsWith('毎日') ? '毎日' : '有効',
+    };
+  }, [active?.routine, output]);
 
   const displayHour = selectedIdx < 0 && active ? active.hour : clockHour;
   const sky = todaySky(skyColor(displayHour), theme, listedShown);
@@ -223,7 +230,7 @@ export function TodayScreen({
   );
 
   // ---------------------------------------------------------------- loading / error / offline / empty
-  if (!ready || !active) {
+  if (!ready || !active || !card) {
     let body: React.ReactNode;
     if (offlineNoData) {
       body = (
@@ -278,8 +285,8 @@ export function TodayScreen({
   const cardLabel = running ? '実行中…' : isPast ? '結果を見る' : '今実行';
   const cardDisabled = running || !connected || (!isPast && (!http || testMode || job.state === 'completed'));
   const clockText = Math.abs(hourGap(active.hour, displayHour)) < 0.001
-    ? clock(active.at).padStart(5, '0') : Math.abs(hourGap(nowHour, displayHour)) < 0.001
-      ? clock(nowMs).padStart(5, '0') : formatClockHour(displayHour);
+    ? clock(active.at) : Math.abs(hourGap(nowHour, displayHour)) < 0.001
+      ? clock(nowMs) : formatClockHour(displayHour);
   // Keep the ring's current-time pin and major ticks clear of the bottom controls.
   const moonTop = Math.min(Math.max(topH + (compact ? 72 : 106), height * 0.68), height - dockPad - 112);
 
@@ -378,13 +385,17 @@ export function TodayScreen({
                 </View>
                 <Text numberOfLines={2} style={{ ...fontStyle('700'), fontSize: 19, lineHeight: 26, color: theme.fg }}>{job.title}</Text>
                 <Text numberOfLines={compact ? 2 : 3} style={{ marginTop: 7, minHeight: 52, ...fontStyle('400'), fontSize: 15, lineHeight: 26, color: theme.fg }}>
-                  {todayCardBody(job, output)}
+                  {card.body}
                 </Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 }}>
-                  <AppSwitch label={`${job.title}、有効`} value={job.enabled} onValueChange={(on) => { void toggle(job, on); }} disabled={testMode || !connected} />
-                  <View style={{ flex: 1 }} />
+                  <View style={{ flex: 1, minWidth: 104, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <AppSwitch label={`${job.title}、有効`} value={job.enabled} onValueChange={(on) => { void toggle(job, on); }} disabled={testMode || !connected || job.state === 'completed'} />
+                    <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+                      {card.toggle}
+                    </Text>
+                  </View>
                   <ActionPill label="詳細" accessibilityLabel={`${job.title}の詳細`} onPress={() => onOpenDetail(job)} />
-                  <ActionPill label={cardLabel} primary disabled={cardDisabled}
+                  <ActionPill label={cardLabel} disabled={cardDisabled}
                     accessibilityLabel={isPast ? `${job.title}の結果を見る` : `${job.title}を今実行`}
                     onPress={() => {
                       if (isPast) onOpenRuns(job, active.at);

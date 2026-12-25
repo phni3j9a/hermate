@@ -3,7 +3,7 @@
 // switch's new value until the gateway confirms it, and runs a job now / stops its live run (one request per job at
 // a time, never retried: a lost answer does not say whether the run started).
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { routineKey } from '../../hermes/routines/routine-format';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import {
@@ -14,7 +14,23 @@ import {
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 
 const cache = new Map<string, Routine[]>();
-onAccountChange(() => cache.clear());
+// Today and the detail page can be mounted together, even with different list scopes.
+const flight = singleFlight();
+type Result = RunNotice & { jobKey: string; jobId: string; profile?: string };
+let requests = { pending: new Set<string>(), notices: new Map<string, Result>() };
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+function publish(next: typeof requests) {
+  requests = next;
+  for (const listener of listeners) listener();
+}
+onAccountChange(() => {
+  cache.clear();
+  publish({ pending: new Set(), notices: new Map() });
+});
 // Hermes answers a run-now when the run ends. shortcut: a run longer than this reads as a lost answer; raise it if
 // routines that long are common.
 const RUN_WAIT_MS = 15 * 60_000;
@@ -23,7 +39,9 @@ export function useRoutines(scope?: string) {
   const client = useHermesClient();
   const snap = useAuthState();
   const connected = snap.state === 'connected';
-  const key = `${accountKey(snap)}\n${scope ?? ''}`;
+  const account = accountKey(snap);
+  const key = `${account}\n${scope ?? ''}`;
+  const requestScope = `${currentAccount().epoch}\n${account}`;
   const [jobs, setJobs] = useState<Routine[] | null>(() => cache.get(key) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -34,10 +52,14 @@ export function useRoutines(scope?: string) {
     setJobs(cache.get(key) ?? null);
   }
   const seq = useRef(0);
-  // `run\n<id>` / `stop\n<id>` while that request is out
-  const [pending, setPending] = useState<Record<string, true>>({});
-  // the last run-now / stop result, with the job it is about
-  const [notice, setNotice] = useState<(RunNotice & { jobKey: string }) | null>(null);
+  const { pending, notices } = useSyncExternalStore(subscribe, () => requests);
+  const notice = notices.get(key);
+  const clearNotice = useCallback(() => {
+    if (!notice) return;
+    const next = new Map(requests.notices);
+    for (const [scope, result] of next) if (result === notice) next.delete(scope);
+    publish({ ...requests, notices: next });
+  }, [notice]);
 
   const load = useCallback(async () => {
     const n = ++seq.current;
@@ -53,12 +75,12 @@ export function useRoutines(scope?: string) {
     }
   }, [client, scope, key]);
 
-  useFocusEffect(
-    useCallback(() => {
-      if (connected) void load();
-    }, [connected, load]),
-  );
-  useEffect(() => (connected ? client.on('cron.changed', () => void load()) : undefined), [client, connected, load]);
+  // A manual run can finish after its originating screen has been popped.
+  useFocusEffect(useCallback(() => {
+    if (!connected) return;
+    void load();
+    return client.on('cron.changed', () => void load());
+  }, [client, connected, load, notice]));
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -92,22 +114,29 @@ export function useRoutines(scope?: string) {
     [client, load],
   );
 
-  const flight = useRef(singleFlight()).current;
   const once = useCallback((job: Routine, kind: 'run' | 'stop', act: () => Promise<RunNotice>) => {
-    const key = `${kind}\n${routineKey(job)}`;
+    const owner = currentAccount();
+    const key = `${requestScope}\n${kind}\n${routineKey(job)}`;
     return flight(key, async () => {
-      setPending((p) => ({ ...p, [key]: true }));
-      setNotice(null);
+      const scopes = [`${account}\n`, `${account}\n${job.profile ?? ''}`];
+      const notices = new Map(requests.notices);
+      for (const scope of scopes) notices.delete(scope);
+      publish({ pending: new Set(requests.pending).add(key), notices });
+      let result: RunNotice;
       try {
-        setNotice({ ...(await act()), jobKey: routineKey(job) });
+        result = await act();
       } catch (e) {
-        setNotice({ ...runFailureNotice(e, job, kind), jobKey: routineKey(job) });
-      } finally {
-        setPending(({ [key]: _, ...rest }) => rest);
-        void load();
+        result = runFailureNotice(e, job, kind);
       }
+      if (owner !== currentAccount()) return;
+      const pending = new Set(requests.pending);
+      pending.delete(key);
+      const next = new Map(requests.notices);
+      const notice = { ...result, jobKey: routineKey(job), jobId: job.id, profile: job.profile ?? undefined };
+      for (const scope of scopes) next.set(scope, notice);
+      publish({ pending, notices: next });
     });
-  }, [flight, load]);
+  }, [requestScope, account]);
 
   /** Runs the job now (a paused one is resumed too: confirm that first). Resolves when the run ends. */
   const runNow = useCallback((job: Routine) => once(job, 'run', async () => {
@@ -130,8 +159,8 @@ export function useRoutines(scope?: string) {
   }) ?? null, [jobs, switching]);
   return {
     jobs: shown, error, refreshing, refresh, reload: load, toggle, remove, connected, runNow, stopRun, notice,
-    isRunning: (job: Routine) => !!pending[`run\n${routineKey(job)}`],
-    isStopping: (job: Routine) => !!pending[`stop\n${routineKey(job)}`],
-    clearNotice: useCallback(() => setNotice(null), []),
+    isRunning: (job: Routine) => pending.has(`${requestScope}\nrun\n${routineKey(job)}`),
+    isStopping: (job: Routine) => pending.has(`${requestScope}\nstop\n${routineKey(job)}`),
+    clearNotice,
   };
 }

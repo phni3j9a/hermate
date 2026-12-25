@@ -1,10 +1,11 @@
-// Pieces the routine screens share: a Bot's display name, a result mark, the schedule chip, the sheets'
-// label / value lines, the instruction / output box, the code chip, the alert line and the full-width sheet buttons.
-import React from 'react';
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { FieldNote, Spinner, Tap } from '../../components';
+// The shared routine rows, confirmation dialog and form controls.
+import React, { useMemo, useRef, useState } from 'react';
+import { Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { FieldNote, PressableRow, Spinner, Tap } from '../../components';
+import { displayName } from '../../hermes/bots/bot-meta';
 import { useProfiles } from '../../hermes/client-context';
-import { nextWhen, type LastResult } from '../../hermes/routines/routine-format';
+import type { ProfileRow } from '../../hermes/transport/client';
+import { deliverLabel, nextWhen, type RunStatus } from '../../hermes/routines/routine-format';
 import type { Routine } from '../../hermes/routines/routines-api';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Icon, type FeatureIconName } from './icons';
@@ -12,9 +13,18 @@ import { Icon, type FeatureIconName } from './icons';
 /** A profile's display name (falls back to the profile name, then `Agent`). */
 export function useBotName() {
   const profiles = useProfiles();
-  return (name?: string | null) => {
-    const p = profiles.find((x) => x.name === name);
-    return p?.display_name || p?.name || name || 'Agent';
+  return useMemo(() => {
+    const names = new Map(profiles.map((p) => [p.name, displayName(p)]));
+    return (name?: string | null) => name ? names.get(name) ?? name : 'Agent';
+  }, [profiles]);
+}
+
+/** The profile row for a face (the profile list, else a bare name). */
+export function useProfileRow() {
+  const profiles = useProfiles();
+  return (name?: string | null): ProfileRow | undefined => {
+    if (!name) return undefined;
+    return profiles.find((p) => p.name === name) ?? { name, path: '' };
   };
 }
 
@@ -24,60 +34,90 @@ export function nextText(job: Routine): string {
   return job.enabled && job.nextRunAt ? `次回 ${nextWhen(job.nextRunAt)}` : '';
 }
 
-export function ResultMark({ kind, size }: { kind: LastResult; size: number }) {
+/** The mock history dot (.rdot): good green, bad red square, half an open red ring, running the agent-coloured bead. */
+export function RunDot({ kind, size = 14 }: { kind: RunStatus; size?: number }) {
   const { theme } = useTheme();
-  if (kind === 'running') return <Spinner size={size - 2} />;
-  const [name, stroke, color] = ({
-    ok: ['check', 2.8, theme.green],
-    error: ['x', 2.8, theme.red],
-    half: ['triangle-alert', 2.2, theme.yellow],
-    none: ['minus', 2.6, theme.fg2],
-  } as const)[kind];
-  return <Icon name={name} size={size} strokeWidth={stroke} color={color} />;
+  if (kind === 'error') {
+    return <View importantForAccessibility="no" style={{ width: size, height: size, borderRadius: size * 0.28, backgroundColor: theme.red }} />;
+  }
+  if (kind === 'half') {
+    return <View importantForAccessibility="no" style={{ width: size, height: size, borderRadius: size / 2, borderWidth: Math.max(2, size * 0.25), borderColor: theme.red }} />;
+  }
+  if (kind === 'running') {
+    return <View importantForAccessibility="no" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: theme.blue, borderWidth: 2, borderColor: theme.fg }} />;
+  }
+  return <View importantForAccessibility="no" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: theme.green }} />;
 }
 
-/** chip2 with calendar-clock: 毎日 7:00. */
-export function ScheduleChip({ label }: { label: string }) {
+/** The mock page's section heading (.sh): 18 / 700, at least 44 dp tall, 20 dp above. */
+export function PageSection({ children, right, style }: {
+  children: string; right?: React.ReactNode; style?: StyleProp<ViewStyle>;
+}) {
   const { theme } = useTheme();
   return (
-    <View style={{ flexShrink: 0, height: 26, paddingLeft: 8, paddingRight: 10, borderRadius: 13, backgroundColor: theme.fill2, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-      <Icon name="calendar-clock" size={14} strokeWidth={2.2} color={theme.fg2} />
-      <Text numberOfLines={1} style={{ ...TABULAR_NUMS, fontSize: 13, ...fontStyle('500'), lineHeight: 20, color: theme.fg }}>{label}</Text>
+    <View style={[{ marginTop: 20, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }, style]}>
+      <Text accessibilityRole="header" style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 18, lineHeight: 26, color: theme.fg }}>{children}</Text>
+      {typeof right === 'string'
+        ? <Text numberOfLines={1} style={{ flexShrink: 1, ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{right}</Text>
+        : right}
     </View>
   );
 }
 
-/** A raw schedule string; `onCard` on a sheet (fill2 / fg2), else on the page (fill / fg). */
-export function Code({ children, onCard }: { children: string; onCard?: boolean }) {
+/** The mock .note1 under a section. */
+export function PageNote({ children, style }: { children: React.ReactNode; style?: StyleProp<TextStyle> }) {
   const { theme } = useTheme();
-  return (
-    <View style={{ flexShrink: 1, paddingHorizontal: 7, paddingVertical: onCard ? 2 : 1, borderRadius: 7, backgroundColor: onCard ? theme.fill2 : theme.fill }}>
-      <Text numberOfLines={1} style={{ ...fontStyle('400', true), fontSize: 12.5, lineHeight: 18, color: onCard ? theme.fg2 : theme.fg }}>{children}</Text>
-    </View>
-  );
+  return <Text style={[{ marginTop: 10, ...fontStyle('400'), fontSize: 14, lineHeight: 24, color: theme.fg2 }, style]}>{children}</Text>;
 }
 
-/** A 40 dp label / value line of a sheet's dl (no hairlines, unlike KeyValue). */
-export function Line({ label, children }: { label: string; children: React.ReactNode }) {
+/** A flat paper row (mock .r): 58 dp, a hairline above all but the first, optional face / dot, value and chevron. */
+export function PaperRow({ title, subtitle, leading, right, onPress, disabled, danger, first, chevron, accessibilityLabel, style }: {
+  title: string; subtitle?: string; leading?: React.ReactNode; right?: React.ReactNode;
+  onPress?: () => void; disabled?: boolean; danger?: boolean; first?: boolean; chevron?: boolean;
+  accessibilityLabel?: string; style?: StyleProp<ViewStyle>;
+}) {
   const { theme } = useTheme();
-  return (
-    <View accessible style={{ height: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-      <Text style={{ ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
-      {typeof children === 'string' ? (
-        <Text numberOfLines={1} style={{ flexShrink: 1, ...TABULAR_NUMS, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg }}>{children}</Text>
-      ) : children}
-    </View>
+  const body = (
+    <>
+      {leading !== undefined ? <View style={{ flexShrink: 0, minWidth: 24, alignItems: 'center', justifyContent: 'center' }}>{leading}</View> : null}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: danger ? theme.red : theme.fg }}>{title}</Text>
+        {subtitle ? <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>{subtitle}</Text> : null}
+      </View>
+      {right !== undefined ? (
+        typeof right === 'string' ? (
+          <Text numberOfLines={2} style={{ flexShrink: 1, maxWidth: '52%', textAlign: 'right', ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{right}</Text>
+        ) : right
+      ) : null}
+      {onPress && !disabled && chevron !== false ? <Icon name="chevron-right" size={18} strokeWidth={2.2} color={theme.fg2} /> : null}
+    </>
   );
+  const rowStyle: StyleProp<ViewStyle> = [
+    {
+      minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
+      borderTopWidth: first ? 0 : 1, borderTopColor: theme.line, opacity: disabled ? 0.48 : 1,
+    },
+    style,
+  ];
+  const label = accessibilityLabel ?? [title, subtitle].filter(Boolean).join('、');
+  if (onPress && !disabled) {
+    return <PressableRow accessibilityLabel={label} onPress={onPress} style={rowStyle}>{body}</PressableRow>;
+  }
+  return <View accessible={!!label} accessibilityLabel={label} accessibilityState={disabled ? { disabled: true } : undefined} style={rowStyle}>{body}</View>;
 }
 
-/** The fill2 box of an instruction or an output; scrolls inside when long. */
-export function TextBox({ children, maxHeight = 180 }: { children: React.ReactNode; maxHeight?: number }) {
+/** A label / value line of the mock's kv list: bold soft label on the left, a wrapping value on the right. */
+export function Line({ label, children, style }: { label: string; children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   const { theme } = useTheme();
   return (
-    <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false} style={{ flexGrow: 0, marginTop: 6, maxHeight, borderRadius: 16, backgroundColor: theme.fill2 }}
-      contentContainerStyle={{ paddingVertical: 12, paddingHorizontal: 14 }}>
-      {typeof children === 'string' ? <Text selectable style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg }}>{children}</Text> : children}
-    </ScrollView>
+    <View accessible style={[{ paddingVertical: 5, minHeight: 36, flexDirection: 'row', alignItems: 'flex-start', gap: 16 }, style]}>
+      <Text style={{ flexShrink: 0, ...fontStyle('700'), fontSize: 15, lineHeight: 24, color: theme.fg2 }}>{label}</Text>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {typeof children === 'string' ? (
+          <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg }}>{children}</Text>
+        ) : children}
+      </View>
+    </View>
   );
 }
 
@@ -116,29 +156,64 @@ export function Loading() {
   );
 }
 
-/** A compact pill action on a routine card / sheet (48 dp target, 44 dp pill). */
-export function ActionPill({ label, onPress, primary, disabled, icon, accessibilityLabel, style }: {
-  label: string; onPress: () => void; primary?: boolean; disabled?: boolean; icon?: FeatureIconName;
-  accessibilityLabel?: string; style?: StyleProp<ViewStyle>;
+/** A compact pill action on a routine card (48 dp target, 48 dp pill, like #tdCard .obtn). */
+export function ActionPill({ label, onPress, disabled, accessibilityLabel }: {
+  label: string; onPress: () => void; disabled?: boolean; accessibilityLabel: string;
 }) {
   const { theme } = useTheme();
-  const fg = primary ? theme.invfg : theme.fg;
   return (
-    <Tap accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
-      style={[{ height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: primary ? theme.inv : theme.fill2,
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: disabled ? 0.5 : 1 }, style]}>
-      {icon ? <Icon name={icon} size={16} strokeWidth={2.2} color={fg} /> : null}
-      <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: fg }}>{label}</Text>
+    <Tap accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+      style={{ height: 48, paddingHorizontal: 15, borderRadius: 24, backgroundColor: theme.fill,
+        alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.5 : 1 }}>
+      <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{label}</Text>
     </Tap>
   );
 }
 
-/** A section heading inside a sheet (13 / 20, fg2). */
-export function SheetSection({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
+/** A collapsible paper section (mock .folds > .fold.big): 58 dp header with a chevron and a 18 dp padded body. */
+export function DetailFold({ title, defaultOpen = false, children }: {
+  title: string; defaultOpen?: boolean; children: React.ReactNode;
+}) {
   const { theme } = useTheme();
+  const [open, setOpen] = useState(defaultOpen);
   return (
-    <Text accessibilityRole="header" style={[{ marginTop: 14, paddingHorizontal: 4, ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }, style]}>
-      {children}
-    </Text>
+    <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line }}>
+      <PressableRow haptic="selection" accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((v) => !v)}
+        style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>{title}</Text>
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={18} strokeWidth={2.4} color={theme.fg2} />
+      </PressableRow>
+      {open ? <View style={{ paddingTop: 2, paddingBottom: 18 }}>{children}</View> : null}
+    </View>
   );
+}
+
+type Action = 'run' | 'stop' | 'delete';
+type Confirmation = { kind: Action; target: Routine };
+
+// Freeze the target the person saw. Consume the request before any async work — the closing
+// dialog stays mounted for its exit animation, and triggerRoutine checks this exact enabled flag.
+export function useRoutineConfirmation() {
+  const [request, setRequest] = useState<Confirmation | null>(null);
+  const pending = useRef<Confirmation | null>(null);
+  const ask = (kind: Action, target: Routine) => {
+    pending.current = { kind, target };
+    setRequest(pending.current);
+  };
+  const take = (kind?: Action) => {
+    if (!request || request !== pending.current || (kind && request.kind !== kind)) return;
+    pending.current = null;
+    setRequest(null);
+    return request.target;
+  };
+  return { ask, take, request };
+}
+
+export function runNowBody(job: Routine, nameOf: (name?: string | null) => string): string {
+  const to = deliverLabel(job.deliver, nameOf(job.bot ?? job.profile), nameOf);
+  const plan = job.enabled
+    ? `「${job.title}」を今すぐ 1 回実行します。\n次回の予定は変わりません。`
+    : `「${job.title}」の一時停止を解除して、今すぐ実行します。\nこのあとも予定どおり実行されます。`;
+  return `${plan}\n結果は${to}に届きます。`;
 }
