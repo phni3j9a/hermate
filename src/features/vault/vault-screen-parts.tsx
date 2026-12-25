@@ -7,14 +7,42 @@ import { useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY, type ProfileRow } from '../../hermes/transport/client';
 import type { VaultEntry } from '../../hermes/vault/vault-api';
 import { fontStyle, useTheme } from '../../theme';
+import { BotAvatar } from '../bots/BotAvatar';
 import { VaultIcon, type VaultIconName } from './parts';
+import { dedupeProfiles, vaultMiniFaces } from './vault-groups';
 
 /** Never substitute a synthetic default agent. In restricted builds the test profile is the only owner. */
 export function useVaultProfiles(): ProfileRow[] {
-  const profiles = useProfiles();
+  const profiles = dedupeProfiles(useProfiles());
   if (!TEST_PROFILE_ONLY) return profiles;
   const test = profiles.find((p) => p.name === TEST_PROFILE);
-  return [test ?? { name: TEST_PROFILE, path: '', display_name: `テスト（${TEST_PROFILE}）` }];
+  return test ? [test] : [{ name: TEST_PROFILE, path: '', display_name: `テスト（${TEST_PROFILE}）` }];
+}
+
+/** The overlapping mini faces on a cross-agent row plus `+N` when more owners exist than fit. */
+export function VaultMiniFaces({ rows, size = 24, max = 2 }: {
+  rows: readonly ProfileRow[]; size?: number; max?: number;
+}) {
+  const { theme } = useTheme();
+  const { shown, overflowCount } = vaultMiniFaces(rows.map((row) => row.name), max);
+  const byName = new Map(rows.map((row) => [row.name, row]));
+  if (!shown.length) return null;
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 0 }}>
+      {shown.map((name, i) => {
+        const row = byName.get(name);
+        return (
+          <View key={name} style={{ marginLeft: i ? -7 : 0, borderRadius: size / 2, backgroundColor: theme.surface }}>
+            {row ? <BotAvatar row={row} size={size} /> : null}
+          </View>
+        );
+      })}
+      {overflowCount > 0 ? (
+        <Text style={{ marginLeft: 4, ...fontStyle('700'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>{`+${overflowCount}`}</Text>
+      ) : null}
+    </View>
+  );
 }
 
 export function useVaultOwner(profile: string) {

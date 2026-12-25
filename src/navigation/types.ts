@@ -104,7 +104,7 @@ export type RootStackParamList = {
   McpDetail: { name: string; profile?: string };
   // 2C-2 Vault & Providers / API Keys
   Vault: { profile?: string } | undefined;
-  VaultItem: { id?: string; profile?: string; initialKind?: VaultKind } | undefined;
+  VaultItem: { id?: string; profile?: string; initialKind?: VaultKind; all?: boolean } | undefined;
   Managers: { profile?: string } | undefined;
   Providers: undefined;
   ProviderDetail: { slug: string };

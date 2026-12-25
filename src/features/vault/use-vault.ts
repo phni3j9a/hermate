@@ -2,7 +2,7 @@
 // value per account + profile (a revisit starts filled), pull-to-refresh, and the provider browser sign-in flow.
 // Only metadata and masked previews are cached — never a secret (the screens keep typed secrets in local state only).
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { accountKey } from '../../hermes/routines/routines-api';
@@ -77,8 +77,106 @@ export function useRemote<T>(name: string, profile: string, load: (c: HermesClie
   return { data, error, refreshing, connected, refresh, reload };
 }
 
-export const useVault = (profile?: string) =>
-  useRemote<VaultEntry[]>('vault', vaultProfile(profile), listVault, '保管庫を読み込めませんでした');
+// A mutation invalidates in-flight lists as well as mounted (including unfocused) screens.
+// Notify once per batch rather than reloading every vault after each individual write.
+const vaultVersions = new Map<string, number>();
+const listeners = new Set<(profiles: ReadonlySet<string>) => void>();
+onAccountChange(() => vaultVersions.clear());
+
+export function invalidateVaultCache(profiles: readonly string[]) {
+  if (!profiles.length) return;
+  const changed = new Set(profiles);
+  for (const profile of changed) vaultVersions.set(profile, (vaultVersions.get(profile) ?? 0) + 1);
+  for (const key of cache.keys()) {
+    if (profiles.some((profile) => key.endsWith(`\n${profile}\nvault`))) cache.delete(key);
+  }
+  for (const notify of listeners) notify(changed);
+}
+
+interface VaultProfileState {
+  profile: string;
+  data: VaultEntry[] | null;
+  error: string | null;
+  fresh: boolean;
+}
+
+/** One cache entry per real owner, shared with the single-vault hub and search. A failed list is not an empty vault. */
+export function useAllVaults(profiles: readonly string[]) {
+  const client = useHermesClient();
+  const snap = useAuthState();
+  const connected = snap.state === 'connected';
+  const account = accountKey(snap);
+  const owner = currentAccount();
+  const namesKey = JSON.stringify(profiles);
+  const names = useMemo(() => [...new Set(profiles)], [namesKey]);
+  const key = JSON.stringify([owner.epoch, account, namesKey]);
+  const cacheKey = useCallback((profile: string) => `${account}\n${profile}\nvault`, [account]);
+  const cached = (): VaultProfileState[] => names.map((profile) => ({
+    profile, data: (cache.get(cacheKey(profile)) as VaultEntry[] | undefined) ?? null, error: null, fresh: false,
+  }));
+  const [states, setStates] = useState(cached);
+  const [refreshing, setRefreshing] = useState(false);
+  const [shownKey, setShownKey] = useState(key);
+  const seq = useRef(0);
+  if (shownKey !== key) {
+    seq.current++;
+    setShownKey(key);
+    setStates(cached());
+  }
+
+  const reload = useCallback(async () => {
+    if (currentAccount() !== owner) return;
+    const run = ++seq.current;
+    setStates((prev) => prev.map((state) => ({ ...state, fresh: false })));
+    const values = await Promise.all(names.map(async (profile): Promise<VaultProfileState> => {
+      const version = vaultVersions.get(profile);
+      const id = cacheKey(profile);
+      let error: string | null = null;
+      try {
+        const data = await listVault(client, profile);
+        if (run === seq.current && currentAccount() === owner && vaultVersions.get(profile) === version) {
+          cache.set(id, data);
+          return { profile, data, error, fresh: true };
+        }
+      } catch (e) {
+        error = describeError(e, '保管庫を読み込めませんでした');
+      }
+      return { profile, data: (cache.get(id) as VaultEntry[] | undefined) ?? null, error, fresh: false };
+    }));
+    if (run === seq.current && currentAccount() === owner) setStates(values);
+  }, [client, owner, cacheKey, names]);
+
+  useEffect(() => {
+    const invalidate = (changed: ReadonlySet<string>) => {
+      if (!names.some((name) => changed.has(name))) return;
+      seq.current++;
+      setStates((prev) => prev.map((state) => changed.has(state.profile)
+        ? { ...state, data: null, fresh: false, error: null } : state));
+    };
+    listeners.add(invalidate);
+    return () => { seq.current++; listeners.delete(invalidate); };
+  }, [names]);
+  useFocusEffect(useCallback(() => {
+    if (!connected) return;
+    void reload();
+    const refreshChanged = (changed: ReadonlySet<string>) => {
+      if (names.some((name) => changed.has(name))) void reload();
+    };
+    listeners.add(refreshChanged);
+    return () => { listeners.delete(refreshChanged); };
+  }, [connected, reload, names]));
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await reload(); } finally { setRefreshing(false); }
+  }, [reload]);
+  return { connected, states, refreshing, refresh, reload };
+}
+
+export function useVault(profile?: string): Remote<VaultEntry[]> {
+  const { states, ...remote } = useAllVaults([vaultProfile(profile)]);
+  return { ...remote, data: states[0].data, error: states[0].error };
+}
 export const useVaultSources = (profile?: string) =>
   useRemote<VaultSourceRow[]>('vault-sources', vaultProfile(profile), vaultSources, 'パスワード管理の状態を読み込めませんでした');
 export const useProviders = () =>
