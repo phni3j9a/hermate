@@ -264,6 +264,20 @@ const graphOf = (nodes: MemoryNode[], cards: MemoryCard[]): MemoryGraph => ({
   assert.equal(mapWrapList.accessibilityElementsHidden, true);
   assert.equal(propsOf(tree).find((p) => p.graph && p.onLongPressNode).active, false);
   assert.ok(textOf(tree).includes('5件の記憶'), 'list subtitle uses list rows');
+  // Compact one-line capacity meters (MEMORY.md / USER.md) and restrained 44px share rows.
+  const meters = propsOf(tree).filter((p) => p.accessibilityRole === 'progressbar');
+  assert.equal(meters.length, 2, 'two compact capacity meters');
+  const memoryMeter = meters.find((p) => typeof p.accessibilityLabel === 'string' && p.accessibilityLabel.startsWith('MEMORY.md の使用量'));
+  const profileMeter = meters.find((p) => typeof p.accessibilityLabel === 'string' && p.accessibilityLabel.startsWith('USER.md の使用量'));
+  assert.ok(memoryMeter && profileMeter, 'both capacity meters have accessible labels');
+  assert.match(memoryMeter.accessibilityLabel, /文字/);
+  assert.match(textOf(memoryMeter.children).join(''), /2,200 文字/);
+  assert.match(textOf(profileMeter.children).join(''), /1,375 文字/);
+  assert.equal(memoryMeter.style.minHeight, 20, 'capacity row stays compact');
+  const shareCopy = byLabel(tree, '共有コードをコピー');
+  const shareImport = byLabel(tree, '共有された地図を読み込む');
+  assert.equal(shareCopy.style.minHeight, 44, 'share actions stay usable but understated');
+  assert.equal(shareImport.style.minHeight, 44);
   // Unmatched memory nodes without cards are listed with the right kind/source.
   const nodeMemoryRow = byLabelPrefix(tree, 'カードなし仕事、');
   const nodeProfileRow = byLabelPrefix(tree, 'カードなし好み、');

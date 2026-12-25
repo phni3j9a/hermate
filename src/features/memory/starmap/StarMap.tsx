@@ -2,20 +2,26 @@
 // Copyright (c) 2025 Nous Research
 // MIT License — see ./LICENSE for the full permission notice.
 //
-// Night-sky tree map (#235): full-bleed #1b1e24 sky, concentric real-age
-// rings (newer outward), the Agent's actual face at the centre, shaded skill
-// spheres, white filled MEMORY.md / hollow USER.md diamonds and curved
+// Night-sky tree map (#235 / polish #244): full-bleed #1b1e24 sky, concentric
+// real-age rings (newer outward), the Agent's actual face at the centre, shaded
+// skill spheres, white filled MEMORY.md / hollow USER.md diamonds and curved
 // accent-selected relations. RN / Skia adaptation:
-// - one recorded SkPicture per frame, disposed on replacement/unmount; the
-//   paint loop only runs while focused, app-active and the map mode is shown;
+// - one recorded SkPicture per frame, disposed on replacement/unmount and only
+//   painted while focused, app-active and the map mode is shown;
+// - orbit camera (yaw / clamped pitch / clamped pinch zoom) with perspective
+//   depth scale, far dimming and one-finger inertia + gentle auto-spin;
 // - gestures: tap select (tap selected memory opens it, double-tap empty
-//   resets), long-press node menu, pan, pinch; playback + scrub are bottom
-//   controls sharing the tree-ring age mapping;
-// - reduced motion freezes dust twinkle/playback easing and snaps the reveal.
+//   resets), long-press node menu, drag rotate, pinch;
+// - timeline playback/scrub springs each node across its reveal boundary,
+//   the face gazes at the newest born / selected node and blinks;
+// - first mount opens through a 720ms circular clip around the eyes and lets
+//   the memory group spring in after 380ms; reduced motion makes every effect
+//   immediate and stops inertia, auto-spin and blinking.
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { AppState, Text, View } from 'react-native';
 import { Canvas, Picture, type SkPicture } from '@shopify/react-native-skia';
 import { useFocusEffect } from '@react-navigation/native';
+import { useReducedMotion as useInitialMotion } from 'react-native-reanimated';
 import {
   GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture, usePinchGesture,
   useSimultaneousGestures, useTapGesture,
@@ -29,18 +35,25 @@ import { agentFaceColor } from '../../bots/avatar-draft';
 import { buildAdjacency } from './graph';
 import { resolveRgb } from './color';
 import { clamp } from './geometry';
-import { pickNodeHitAt, zoomViewportAt } from './interaction';
-import { renderTreeMapPicture, type TreeMapFace, type TreeMapLink } from './render';
+import { pickNodeHitAt } from './interaction';
+import { disposeTreeMapRenderResources, renderTreeMapPicture, type TreeMapFace, type TreeMapLink } from './render';
 import { createRevealSignal } from './reveal-signal';
 import { Timeline } from './Timeline';
 import {
-  fitTreeMapViewport, layoutTreeMap, type TreeMapLayout,
+  createTreeSpring, defaultTreeCamera, fitTreeMapProjection, isNodeVisibleAtReveal,
+  projectTreeNode, releaseYawVelocity, rotateTreeCamera, smoothTreeValue, stepTreeCameraMotion,
+  stepTreeGaze, stepTreeSpring, treeGazeTarget, treeGroupAppearTarget, treeIntroProgress,
+  layoutTreeMap, TREE_INTRO_MS, zoomTreeCamera,
+  type TreeCamera, type TreeGaze, type TreeMapLayout, type TreeMapNode, type TreeProjectionFrame, type TreeSpring,
 } from './treering';
-import type { NodeHit, Rgb, StarmapGraph, Viewport } from './types';
+import type { NodeHit, Rgb, StarmapGraph } from './types';
 
 const NODE_HIT_EXTRA = 14;
 const DOUBLE_TAP_MS = 300;
 const PLAYBACK_MS = 4200;
+const CENTER_RATE = 6;
+const SELECTED_LIFT = 0.07;
+const FRAME_MS = 1000 / 30;
 
 interface PictureHandle {
   setPicture: (picture: SkPicture | null) => void;
@@ -118,7 +131,7 @@ export function StarMap({
   onLongPressNode,
 }: StarMapProps) {
   const insets = useSafeAreaInsets();
-  const reduced = useReducedMotion();
+  const reduced = useReducedMotion(useInitialMotion());
 
   const layout: TreeMapLayout = useMemo(() => layoutTreeMap(graph, nowSec), [graph, nowSec]);
   const links: TreeMapLink[] = useMemo(() => {
@@ -144,10 +157,7 @@ export function StarMap({
   const pictureRef = useRef<PictureHandle | null>(null);
   const sizeRef = useRef({ w: width, h: height });
   sizeRef.current = { w: width, h: height };
-  const viewportRef = useRef<Viewport>({
-    k: 1, x: width / 2, y: height / 2,
-  });
-  const hitsRef = useRef<NodeHit[]>([]);
+  const pickRef = useRef<(x: number, y: number) => NodeHit | null>(() => null);
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
   const importedRef = useRef(imported);
@@ -170,6 +180,19 @@ export function StarMap({
   onOpenMemoryRef.current = onOpenMemory;
   onLongPressRef.current = onLongPressNode;
 
+  // ── Camera / animation state (all frame-updated in refs; no re-renders) ──────
+  const cameraRef = useRef<TreeCamera>(defaultTreeCamera());
+  const yawVelocityRef = useRef(0);
+  const heldRef = useRef(false);
+  const pinchActiveRef = useRef(false);
+  const lastPanRef = useRef({ x: 0, y: 0 });
+  const centerYRef = useRef<number | null>(null);
+  const gazeRef = useRef<TreeGaze>({ x: 0, y: 0 });
+  const bornIdRef = useRef<string | null>(null);
+  const nodeShowsRef = useRef<Map<string, TreeSpring>>(new Map());
+  const clockRef = useRef(0);
+  const previousRevealRef = useRef<number | null>(null);
+
   const revealSignal = useMemo(() => createRevealSignal(1), []);
   const revealRef = useRef(1);
   const [playing, setPlaying] = useState(false);
@@ -180,9 +203,9 @@ export function StarMap({
   const shift = footerTop ? Math.min(cardHeight / 2, height * 0.14) : 0;
   const shiftRef = useRef(shift);
   shiftRef.current = shift;
-  const fitViewport = useCallback(() => {
+  const fitViewport = useCallback((): TreeProjectionFrame => {
     const { w, h } = sizeRef.current;
-    return fitTreeMapViewport(w, h, {
+    return fitTreeMapProjection(w, h, {
       top: insets.top + 78,
       bottom: insets.bottom + (showFooter ? 138 : 112),
       side: 16,
@@ -191,80 +214,135 @@ export function StarMap({
   const fitRef = useRef(fitViewport);
   fitRef.current = fitViewport;
 
-  // ── Paint scheduler (idle at rest; ~30 fps while playback/gesture invalidates) ──
-  const dirtyRef = useRef(true);
+  // ── Paint / animation scheduler (rAF stops while hidden, blurred, backgrounded or unmounted) ──
   const invalidateRef = useRef<() => void>(() => {});
-  const focusedRef = useRef(true);
-  const appActiveRef = useRef(true);
+  const focusedRef = useRef(false);
+  const appActiveRef = useRef(AppState.currentState == null || AppState.currentState === 'active');
   const activeRef = useRef(active);
   activeRef.current = active;
-  const visibleRef = useRef(true);
-  const [visible, setVisible] = useState(true);
-
-  const setRevealValue = useCallback((value: number) => {
-    const next = clamp(value, 0, 1);
-    revealRef.current = next;
-    revealSignal.set(next);
-    dirtyRef.current = true;
-    invalidateRef.current();
-  }, [revealSignal]);
+  const visibleRef = useRef(false);
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    let raf = 0;
-    let lastPaint = 0;
+    if (!visible) return;
+    let raf: number | null = null;
     let disposed = false;
+    let lastPaint: number | null = null;
 
-    const paint = (ts: number) => {
+    const schedule = () => {
+      if (disposed || raf !== null || !visibleRef.current) return;
+      raf = requestAnimationFrame(frame);
+    };
+
+    const frame = (ts: number) => {
+      raf = null;
+      if (disposed || !visibleRef.current) return;
+      // Allow for sub-millisecond timestamp jitter on 60Hz screens.
+      if (lastPaint !== null && ts - lastPaint < FRAME_MS - 1) {
+        schedule();
+        return;
+      }
       const { w, h } = sizeRef.current;
       if (w <= 0 || h <= 0) return;
+      const elapsedMs = lastPaint === null ? 0 : Math.max(0, ts - lastPaint);
+      lastPaint = ts;
+      const dt = Math.min(0.05, elapsedMs / 1000);
+      const reduce = reducedRef.current;
+      // Only visible time counts. Reduced motion finishes the entry permanently.
+      clockRef.current = reduce ? Math.max(clockRef.current, TREE_INTRO_MS) : clockRef.current + elapsedMs;
+      const timeMs = clockRef.current;
+      const groupReady = treeGroupAppearTarget(timeMs, reduce) === 1;
+
+      // Camera frame: fit to the visible bands, lift the map while a node/card is selected.
+      const base = fitRef.current();
+      const selected = selectedIdRef.current;
+      const selectedLift = selected ? Math.max(shiftRef.current, h * SELECTED_LIFT) : 0;
+      const targetCenterY = base.centerY - selectedLift;
+      const prevCenterY = centerYRef.current;
+      const centerY = reduce || prevCenterY === null
+        ? targetCenterY
+        : smoothTreeValue(prevCenterY, targetCenterY, CENTER_RATE, dt);
+      centerYRef.current = centerY;
+      const projectionFrame: TreeProjectionFrame = { fit: base.fit, centerX: base.centerX, centerY };
+
+      // Orbit camera: drag rotation is applied in the gesture; inertia / auto-spin here.
+      const motion = stepTreeCameraMotion(cameraRef.current, yawVelocityRef.current, dt, {
+        held: heldRef.current || pinchActiveRef.current,
+        selected: !!selected,
+        reduceMotion: reduce,
+      });
+      cameraRef.current = motion.camera;
+      yawVelocityRef.current = motion.yawVelocity;
+
+      // Advance playback on the same clock as the stars. No second rAF to pause.
+      const playingNow = playingRef.current;
+      if (playingNow && groupReady) {
+        revealRef.current = reduce ? 1 : Math.min(1, revealRef.current + elapsedMs / PLAYBACK_MS);
+        revealSignal.set(revealRef.current);
+        if (revealRef.current === 1) setPlaying(false);
+      }
+
+      const reveal = revealRef.current;
+      const nodeShows = nodeShowsRef.current;
+      let born: TreeMapNode | null = null;
+      for (const node of layoutRef.current.nodes) {
+        const shown = groupReady && isNodeVisibleAtReveal(node.ageDays, reveal);
+        const target = shown ? 1 : 0;
+        const spring = nodeShows.get(node.id) ?? createTreeSpring();
+        nodeShows.set(node.id, reduce ? createTreeSpring(target) : stepTreeSpring(spring, target, dt));
+        const previous = previousRevealRef.current;
+        if (playingNow && shown && (previous === null || !isNodeVisibleAtReveal(node.ageDays, previous))
+          && (!born || node.ageDays < born.ageDays)) born = node;
+      }
+      previousRevealRef.current = groupReady ? reveal : null;
+      if (born) bornIdRef.current = born.id;
+
+      // Use exactly the same world height and bob as the renderer.
+      // Let a star born on the final frame finish its glance as it grows.
+      if (!playingNow && bornIdRef.current &&
+        (reveal < 1 || (nodeShows.get(bornIdRef.current)?.value ?? 1) >= 1)) {
+        bornIdRef.current = null;
+      }
+      const targetId = selected ?? (reduce ? null : bornIdRef.current);
+      const target = targetId && layoutRef.current.byId.get(targetId);
+      const glance = target ? projectTreeNode(target, motion.camera, projectionFrame, reduce ? undefined : timeMs) : null;
+      const targetGaze = treeGazeTarget(glance, { x: base.centerX, y: centerY });
+      gazeRef.current = stepTreeGaze(gazeRef.current, targetGaze, dt, reduce);
+
       const result = renderTreeMapPicture({
         width: w,
         height: h,
         layout: layoutRef.current,
         links: linksRef.current,
-        selectedId: selectedIdRef.current,
+        selectedId: selected,
         relatedIds: relatedRef.current,
-        viewport: { ...viewportRef.current, y: viewportRef.current.y - shiftRef.current },
-        reveal: revealRef.current,
+        camera: motion.camera,
+        frame: projectionFrame,
+        reveal,
         face: faceRef.current,
-        reduceMotion: reducedRef.current,
-        timeMs: playingRef.current ? ts : 0,
+        reduceMotion: reduce,
+        timeMs,
+        nodeShows,
+        gaze: gazeRef.current,
+        introProgress: treeIntroProgress(timeMs, reduce),
       });
-      hitsRef.current = result.hits;
-      pictureRef.current?.setPicture(result.picture);
+      const { hits, faceContains } = result;
+      pickRef.current = (x, y) => pickNodeHitAt(hits, x, y, NODE_HIT_EXTRA, faceContains);
+      if (pictureRef.current) pictureRef.current.setPicture(result.picture);
+      else result.picture.dispose();
+
+      // Dust and blinking keep animating even when a selection stops rotation.
+      if (!reduce) schedule();
     };
 
-    const schedule = () => {
-      if (disposed || raf || !visibleRef.current) return;
-      raf = requestAnimationFrame(frame);
-    };
-
-    const frame = (ts: number) => {
-      raf = 0;
-      if (disposed || !visibleRef.current) return;
-      if (ts - lastPaint < 1000 / 30) {
-        schedule();
-        return;
-      }
-      lastPaint = ts;
-      if (!dirtyRef.current) return;
-      dirtyRef.current = false;
-      paint(ts);
-      if (dirtyRef.current) schedule();
-    };
-
-    const invalidate = () => {
-      dirtyRef.current = true;
-      schedule();
-    };
-    invalidateRef.current = invalidate;
+    invalidateRef.current = schedule;
     schedule();
     return () => {
       disposed = true;
-      if (raf) cancelAnimationFrame(raf);
+      if (raf !== null) cancelAnimationFrame(raf);
       invalidateRef.current = () => {};
     };
-  }, []);
+  }, [visible, revealSignal]);
 
   const syncPause = useCallback(() => {
     const next = focusedRef.current && appActiveRef.current && activeRef.current;
@@ -272,10 +350,7 @@ export function StarMap({
       visibleRef.current = next;
       setVisible(next);
     }
-    if (next) {
-      dirtyRef.current = true;
-      invalidateRef.current();
-    }
+    if (next) invalidateRef.current();
   }, []);
 
   useFocusEffect(useCallback(() => {
@@ -300,54 +375,55 @@ export function StarMap({
     syncPause();
   }, [active, syncPause]);
 
-  // Reset the camera when the canvas size changes.
+  // Release cached native face paths on unmount (pictures are disposed by PictureView).
+  useEffect(() => () => {
+    disposeTreeMapRenderResources();
+  }, []);
+
+  // Refit the base frame when the canvas / safe-area bands change; keep orientation.
   useEffect(() => {
     sizeRef.current = { w: width, h: height };
-    viewportRef.current = fitRef.current();
-    dirtyRef.current = true;
+    centerYRef.current = null;
     invalidateRef.current();
-  }, [width, height, insets.top, insets.bottom]);
+  }, [width, height, insets.top, insets.bottom, showFooter]);
 
-  // A fresh graph returns to today's fully revealed view.
+  // A fresh graph returns to today's fully revealed view and the default camera.
   useEffect(() => {
     setPlaying(false);
     revealRef.current = 1;
     revealSignal.set(1);
-    viewportRef.current = fitRef.current();
-    dirtyRef.current = true;
+    cameraRef.current = defaultTreeCamera();
+    yawVelocityRef.current = 0;
+    centerYRef.current = null;
+    gazeRef.current = { x: 0, y: 0 };
+    bornIdRef.current = null;
+    nodeShowsRef.current.clear();
+    previousRevealRef.current = null;
+    pickRef.current = () => null;
     invalidateRef.current();
   }, [graph, revealSignal]);
 
-  // Repaint on layout/selection/theme-face/dust-motion changes.
+  // Repaint on layout/selection/theme-face/dust-motion changes; selecting stops inertia.
   useEffect(() => {
-    dirtyRef.current = true;
     invalidateRef.current();
   }, [layout, links, selectedId, relatedIds, faceSpec, reduced, shift]);
 
-  // ── Playback (reduced motion jumps straight to 今日) ─────────────────────────
   useEffect(() => {
-    if (!playing || !visible) return;
-    if (reduced) {
-      setRevealValue(1);
-      setPlaying(false);
-      return;
-    }
-    let raf = 0;
-    let start: number | null = null;
-    const from = revealRef.current;
-    const step = (now: number) => {
-      if (start === null) start = now;
-      const progress = from + (now - start) / PLAYBACK_MS;
-      setRevealValue(progress);
-      if (progress < 1) {
-        raf = requestAnimationFrame(step);
-      } else {
-        setPlaying(false);
-      }
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [playing, visible, reduced, setRevealValue, playSignal]);
+    if (selectedId || reduced) yawVelocityRef.current = 0;
+  }, [selectedId, reduced]);
+
+  const setRevealValue = useCallback((value: number) => {
+    const next = clamp(value, 0, 1);
+    revealRef.current = next;
+    revealSignal.set(next);
+    invalidateRef.current();
+  }, [revealSignal]);
+
+  const restartPlayback = useCallback(() => {
+    nodeShowsRef.current.clear();
+    previousRevealRef.current = null;
+    setRevealValue(reducedRef.current ? 1 : 0);
+  }, [setRevealValue]);
 
   const onTogglePlay = useCallback(() => {
     if (playingRef.current) {
@@ -360,14 +436,16 @@ export function StarMap({
       setRevealValue(1);
       return;
     }
-    if (revealRef.current >= 1 - 1e-4) setRevealValue(0);
+    if (revealRef.current >= 1 - 1e-4) restartPlayback();
     selectedIdRef.current = null;
     onSelectRef.current(null);
+    bornIdRef.current = null;
     setPlaying(true);
-  }, [setRevealValue]);
+  }, [setRevealValue, restartPlayback]);
 
   const onScrub = useCallback((value: number) => {
     setPlaying(false);
+    bornIdRef.current = null;
     if (selectedIdRef.current) {
       selectedIdRef.current = null;
       onSelectRef.current(null);
@@ -377,10 +455,13 @@ export function StarMap({
 
   const resetView = useCallback(() => {
     setPlaying(false);
-    viewportRef.current = fitRef.current();
+    cameraRef.current = defaultTreeCamera();
+    yawVelocityRef.current = 0;
+    centerYRef.current = null;
+    gazeRef.current = { x: 0, y: 0 };
+    bornIdRef.current = null;
     selectedIdRef.current = null;
     onSelectRef.current(null);
-    dirtyRef.current = true;
     invalidateRef.current();
   }, []);
 
@@ -397,20 +478,19 @@ export function StarMap({
     lastPlayRef.current = playSignal;
     selectedIdRef.current = null;
     onSelectRef.current(null);
-    setRevealValue(reducedRef.current ? 1 : 0);
+    bornIdRef.current = null;
+    restartPlayback();
     setPlaying(!reducedRef.current);
-  }, [playSignal, setRevealValue]);
+  }, [playSignal, restartPlayback]);
 
   // ── Gestures ────────────────────────────────────────────────────────────────
   const lastTapRef = useRef({ hit: false, t: 0 });
-  const pinchActiveRef = useRef(false);
-  const panStartRef = useRef<Viewport | null>(null);
 
   const handleTap = useCallback((x: number, y: number) => {
     if (pinchActiveRef.current) return;
     const { w, h } = sizeRef.current;
     if (w <= 0 || h <= 0) return;
-    const node = pickNodeHitAt(hitsRef.current, x, y, NODE_HIT_EXTRA);
+    const node = pickRef.current(x, y);
     const now = Date.now();
     const last = lastTapRef.current;
     // Double-tap empty sky resets the view (desktop double-click reset).
@@ -422,6 +502,7 @@ export function StarMap({
     lastTapRef.current = { hit: !!node, t: now };
     if (node) {
       setPlaying(false);
+      bornIdRef.current = null;
       if (selectedIdRef.current === node.id) {
         if (node.kind === 'memory' && !importedRef.current) {
           onOpenMemoryRef.current(node.id);
@@ -433,13 +514,12 @@ export function StarMap({
         selectedIdRef.current = node.id;
         onSelectRef.current(node.id);
       }
-      dirtyRef.current = true;
+      yawVelocityRef.current = 0;
       invalidateRef.current();
       return;
     }
     selectedIdRef.current = null;
     onSelectRef.current(null);
-    dirtyRef.current = true;
     invalidateRef.current();
   }, [resetView]);
 
@@ -447,12 +527,13 @@ export function StarMap({
     if (pinchActiveRef.current || importedRef.current) return;
     const { w, h } = sizeRef.current;
     if (w <= 0 || h <= 0) return;
-    const node = pickNodeHitAt(hitsRef.current, x, y, NODE_HIT_EXTRA);
+    const node = pickRef.current(x, y);
     if (!node) return;
     setPlaying(false);
+    bornIdRef.current = null;
     selectedIdRef.current = node.id;
     onSelectRef.current(node.id);
-    dirtyRef.current = true;
+    yawVelocityRef.current = 0;
     invalidateRef.current();
     onLongPressRef.current({ id: node.id, kind: node.kind, label: node.label });
   }, []);
@@ -461,36 +542,55 @@ export function StarMap({
     runOnJS: true,
     minDistance: 8,
     maxPointers: 1,
+    // BEGAN is touch-down, before tap/long-press/pan recognition. Stop the
+    // orbit now so the same star stays under the finger for a long press.
+    onBegin: () => {
+      heldRef.current = true;
+      yawVelocityRef.current = 0;
+    },
     onActivate: () => {
-      panStartRef.current = { ...viewportRef.current };
+      lastPanRef.current = { x: 0, y: 0 };
       if (playingRef.current) setPlaying(false);
     },
     onUpdate: (e) => {
-      const start = panStartRef.current;
-      if (!start) return;
-      viewportRef.current = { k: start.k, x: start.x + e.translationX, y: start.y + e.translationY };
-      dirtyRef.current = true;
+      const dx = e.translationX - lastPanRef.current.x;
+      const dy = e.translationY - lastPanRef.current.y;
+      lastPanRef.current = { x: e.translationX, y: e.translationY };
+      if (pinchActiveRef.current || e.numberOfPointers !== 1) return;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return;
+      cameraRef.current = rotateTreeCamera(cameraRef.current, dx, dy);
       invalidateRef.current();
     },
-    onDeactivate: () => { panStartRef.current = null; },
-    onFinalize: () => { panStartRef.current = null; },
+    onDeactivate: (e) => {
+      const velocity = e.canceled || pinchActiveRef.current ? 0 : e.velocityX;
+      yawVelocityRef.current = releaseYawVelocity(velocity, reducedRef.current);
+      invalidateRef.current();
+    },
+    onFinalize: () => {
+      heldRef.current = false;
+    },
   });
 
   const pinch = usePinchGesture({
     runOnJS: true,
     onActivate: () => {
       pinchActiveRef.current = true;
+      yawVelocityRef.current = 0;
       if (playingRef.current) setPlaying(false);
     },
     onUpdate: (e) => {
       const factor = e.scaleChange && Number.isFinite(e.scaleChange) ? e.scaleChange : 1;
       if (factor <= 0 || factor === 1) return;
-      viewportRef.current = zoomViewportAt(viewportRef.current, e.focalX, e.focalY + shiftRef.current, factor);
-      dirtyRef.current = true;
+      cameraRef.current = zoomTreeCamera(cameraRef.current, factor);
       invalidateRef.current();
     },
-    onDeactivate: () => { pinchActiveRef.current = false; },
-    onFinalize: () => { pinchActiveRef.current = false; },
+    onDeactivate: () => {
+      pinchActiveRef.current = false;
+      invalidateRef.current();
+    },
+    onFinalize: () => {
+      pinchActiveRef.current = false;
+    },
   });
 
   const tap = useTapGesture({
@@ -528,7 +628,7 @@ export function StarMap({
           accessible
           accessibilityRole="image"
           accessibilityLabel={a11yLabel}
-          accessibilityHint={imported ? 'タップで選択、ドラッグで移動、ピンチで拡大縮小' : 'タップで選択、長押しで操作メニュー、ドラッグで移動、ピンチで拡大縮小'}
+          accessibilityHint={imported ? 'タップで選択、ドラッグで回転、ピンチで拡大縮小' : 'タップで選択、長押しで操作メニュー、ドラッグで回転、ピンチで拡大縮小'}
           style={{ width, height }}
         >
           <PictureView ref={pictureRef} width={width} height={height} />

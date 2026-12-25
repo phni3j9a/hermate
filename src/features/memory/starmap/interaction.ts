@@ -106,21 +106,41 @@ export function pickNodeAt(
   return best
 }
 
-/** Pick only among nodes the renderer actually drew in its last picture. */
+/** Z order resolves overlapping markers. Touch padding must never steal a
+ *  direct hit; padding-only and legacy hits use the nearest centre. */
 export function pickNodeHitAt(
   hits: readonly NodeHit[],
   cssX: number,
   cssY: number,
-  extra = 14
+  extra = 14,
+  faceContains?: (x: number, y: number) => boolean
 ): null | NodeHit {
   let best: null | NodeHit = null
   let bestD = Infinity
+  let bestDepth = -Infinity
+  const onFace = faceContains?.(cssX, cssY)
 
   for (const hit of hits) {
     const r = hit.radius + extra
-    const d = (hit.x - cssX) ** 2 + (hit.y - cssY) ** 2
-
-    if (d < r * r && d < bestD) {
+    const dx = cssX - hit.x
+    const dy = cssY - hit.y
+    const d = dx * dx + dy * dy
+    if (!(d < r * r)) continue
+    let direct = d <= hit.radius ** 2
+    if (direct && hit.kind === 'memory') {
+      // Undo the 45° rotation in diagonal units. Corner radius = 40% of half-side.
+      const core = hit.radius * 0.6
+      const u = Math.max(0, Math.abs(dx + dy) - core)
+      const v = Math.max(0, Math.abs(dx - dy) - core)
+      direct = u * u + v * v <= (hit.radius * 0.4) ** 2
+    }
+    const z = hit.depth ?? 0
+    if (onFace && (z < 0 || !direct)) continue
+    if (!direct && z < 0 && faceContains?.(hit.x, hit.y)) continue
+    const depth = direct && Number.isFinite(hit.depth) ? z : -Infinity
+    const closer = d < bestD || (d === bestD && (hit.depth ?? 0) > (best?.depth ?? 0))
+    if (depth > bestDepth || (depth === bestDepth && closer)) {
+      bestDepth = depth
       bestD = d
       best = hit
     }

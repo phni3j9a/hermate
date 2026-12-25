@@ -442,33 +442,35 @@ function CapacityMeter({ cap, tint }: { cap: MemoryCapacity; tint: string }) {
   const percent = cap.ratio * 100;
   const color = cap.over ? theme.warn : tint;
   return (
-    <View style={{ gap: 4 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Text
-          numberOfLines={1}
-          style={{ width: 104, ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}
-        >
-          {cap.fileName}
-        </Text>
-        <View
-          accessible
-          accessibilityLabel={`${cap.fileName} の使用量 ${cap.percentLabel}`}
-          style={{ flex: 1, height: 12, borderRadius: 6, backgroundColor: theme.fill, overflow: 'hidden' }}
-        >
-          <View style={{ width: `${percent}%`, height: 12, borderRadius: 6, backgroundColor: color }} />
-        </View>
-        <Text style={{
-          width: 46, textAlign: 'right', ...fontStyle('800'), ...TABULAR_NUMS,
-          fontSize: 13, lineHeight: 18, color: cap.over ? theme.warn : theme.fg,
-        }}>
-          {cap.percentLabel}
-        </Text>
+    <View
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={`${cap.fileName} の使用量 ${cap.percentLabel}（${cap.countLabel} 文字）`}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 20 }}
+    >
+      <Text
+        numberOfLines={1}
+        style={{ minWidth: 82, ...fontStyle('700'), fontSize: 12, lineHeight: 18, color: theme.fg }}
+      >
+        {cap.fileName}
+      </Text>
+      <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: theme.fill, overflow: 'hidden' }}>
+        <View style={{ width: `${percent}%`, height: 6, borderRadius: 3, backgroundColor: color }} />
       </View>
-      <Text style={{
-        marginLeft: 114, ...fontStyle('400'), ...TABULAR_NUMS, fontSize: 11.5, lineHeight: 16,
-        color: cap.over ? theme.warn : theme.fg2,
-      }}>
+      <Text
+        numberOfLines={1}
+        style={{ flexShrink: 1, ...fontStyle('400'), ...TABULAR_NUMS, fontSize: 11.5, lineHeight: 18, color: cap.over ? theme.warn : theme.fg2 }}
+      >
         {cap.countLabel} 文字
+      </Text>
+      <Text
+        numberOfLines={1}
+        style={{
+          minWidth: 34, textAlign: 'right', ...fontStyle('700'), ...TABULAR_NUMS,
+          fontSize: 12, lineHeight: 18, color: cap.over ? theme.warn : theme.fg2,
+        }}
+      >
+        {cap.percentLabel}
       </Text>
     </View>
   );
@@ -1105,7 +1107,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         </ScrollView>
 
         {capacities && !imported ? (
-          <View style={{ marginTop: 10, gap: 9 }}>
+          <View style={{ marginTop: 8, gap: 4, paddingHorizontal: 2 }}>
             <CapacityMeter cap={capacities.memory} tint={agentTint} />
             <CapacityMeter cap={capacities.profile} tint={agentTint} />
           </View>
@@ -1174,29 +1176,29 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
           </View>
         )}
 
-        <View style={{ marginTop: 18 }}>
+        <View style={{ marginTop: 14 }}>
           <View style={{
-            borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.elevSoft, overflow: 'hidden',
+            borderRadius: 20, backgroundColor: theme.surface, boxShadow: theme.elevSoft, overflow: 'hidden',
           }}>
             <PressableRow
               accessibilityLabel="共有コードをコピー"
               onPress={() => void copyShareCode()}
-              style={{ minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+              style={{ minHeight: 44, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}
             >
-              <AppIcon name="link" size={20} strokeWidth={2} color={theme.fg2} />
-              <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>共有コードをコピー</Text>
+              <AppIcon name="link" size={17} strokeWidth={2} color={theme.fg2} />
+              <Text style={{ flex: 1, ...fontStyle('600'), fontSize: 13.5, lineHeight: 20, color: theme.fg2 }}>共有コードをコピー</Text>
             </PressableRow>
-            <View style={{ height: 1, marginLeft: 48, backgroundColor: theme.line }} />
+            <View style={{ height: 1, marginLeft: 40, backgroundColor: theme.line }} />
             <PressableRow
               accessibilityLabel="共有された地図を読み込む"
               onPress={() => setShareOpen(true)}
-              style={{ minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+              style={{ minHeight: 44, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}
             >
-              <AppIcon name="arrow-down" size={20} strokeWidth={2} color={theme.fg2} />
-              <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>共有された地図を読み込む</Text>
+              <AppIcon name="arrow-down" size={17} strokeWidth={2} color={theme.fg2} />
+              <Text style={{ flex: 1, ...fontStyle('600'), fontSize: 13.5, lineHeight: 20, color: theme.fg2 }}>共有された地図を読み込む</Text>
             </PressableRow>
           </View>
-          <Text style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
+          <Text style={{ marginTop: 6, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 11.5, lineHeight: 17, color: theme.fg2 }}>
             共有コードには、スキル名、記憶の先頭行（最大64文字）、カテゴリ、使用回数、時期、関連が含まれます。共有先にご注意ください。
           </Text>
         </View>

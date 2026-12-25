@@ -2,11 +2,19 @@
 // list filters/capacities (#235). Uses only the pure modules so it runs under bun.
 import assert from 'node:assert/strict';
 import {
-  DAY_SECONDS, TREE_FACE_RADIUS, TREE_GOLDEN_ANGLE, TREE_INNER_RADIUS, TREE_MEMORY_DIAMOND_RADIUS,
-  TREE_OUTER_RADIUS, TREE_RINGS, ageDaysForTimestamp, approximateAgeDays, clampTreeAgeDays,
-  cutoffAgeDaysForReveal, cutoffDaysForReveal, cutoffLabelForReveal, fitTreeMapViewport,
-  formatTreeAgeLabel, isNodeVisibleAtReveal, layoutTreeMap, revealForAgeDays,
-  shouldShowSkillLabel, skillSphereRadius, treeRingRadius,
+  DAY_SECONDS, TREE_AUTO_SPIN, TREE_BLINK_PERIOD_MS, TREE_FACE_RADIUS, TREE_GOLDEN_ANGLE,
+  TREE_GROUP_DELAY_MS, TREE_INNER_RADIUS, TREE_INTRO_MS, TREE_MEMORY_DIAMOND_RADIUS,
+  TREE_OUTER_RADIUS, TREE_PITCH_MAX, TREE_PITCH_MIN, TREE_RINGS, TREE_SHOW_DAMPING,
+  TREE_SHOW_STIFFNESS, TREE_YAW_PER_PX, TREE_ZOOM_MAX, TREE_ZOOM_MIN, ageDaysForTimestamp,
+  approximateAgeDays, clampTreeAgeDays, clampTreePitch, clampTreeZoom, createTreeSpring,
+  cutoffAgeDaysForReveal, cutoffDaysForReveal, cutoffLabelForReveal, defaultTreeCamera,
+  fitTreeMapProjection, fitTreeMapViewport, formatTreeAgeLabel, isNodeVisibleAtReveal,
+  layoutTreeLabels, layoutTreeMap, normalizeTreeCamera, projectTreeNode, projectTreePoint,
+  releaseYawVelocity, revealForAgeDays, rotateTreeCamera, shouldShowSkillLabel, skillSphereRadius,
+  smoothTreeValue, sortTreeDepthItems, stepTreeCameraMotion, stepTreeGaze, stepTreeSpring,
+  treeBlinkAmount, treeDepthDim, treeGazeTarget,
+  treeGroupAppearTarget, treeIntroClipRadius, treeIntroProgress, treeLabelPriority, treeRingRadius,
+  zoomTreeCamera,
 } from '../src/features/memory/starmap/treering';
 import {
   MEMORY_LIST_FILTERS, MEMORY_LIST_KIND_LABELS, buildImportedMemoryList, buildLiveMemoryList,
@@ -34,7 +42,7 @@ const starNode = (id: string, over: Partial<StarmapNode> = {}): StarmapNode => (
 // ---------------------------------------------------------------- tree rings
 assert.deepEqual(TREE_RINGS.map((r) => r.label), ['3か月前', '1か月前', '1週間前', '今日']);
 assert.deepEqual(TREE_RINGS.map((r) => r.ageDays), [90, 30, 7, 0]);
-assert.equal(TREE_INNER_RADIUS, 70);
+assert.equal(TREE_INNER_RADIUS, 94);
 assert.equal(TREE_OUTER_RADIUS, 340);
 assert.equal(TREE_MEMORY_DIAMOND_RADIUS, 18);
 assert.equal(TREE_FACE_RADIUS, 42);
@@ -50,7 +58,7 @@ for (const ring of TREE_RINGS) {
 assert(treeRingRadius(0) > treeRingRadius(7));
 assert(treeRingRadius(7) > treeRingRadius(30));
 assert(treeRingRadius(30) > treeRingRadius(90));
-assert.equal(treeRingRadius(0.5), 340 - Math.sqrt(0.5 / 90) * (340 - 70));
+assert.equal(treeRingRadius(0.5), 340 - Math.sqrt(0.5 / 90) * (340 - TREE_INNER_RADIUS));
 
 assert.equal(ageDaysForTimestamp(NOW - 30 * DAY, NOW), 30);
 assert.equal(ageDaysForTimestamp(NOW - 7 * DAY, NOW), 7);
@@ -521,4 +529,276 @@ assert.equal(buildMemoryEntries(liveGraph).length, 3);
 const sample: MemoryListEntry | undefined = live[0];
 assert(sample && sample.kind === 'memory');
 
-console.log('memory treering: rings, deterministic layout, timeline, filters, capacities and imported list OK');
+// ---------------------------------------------------------------- 3D camera / perspective
+{
+  const camera = defaultTreeCamera();
+  assert.deepEqual(camera, { yaw: 0.4, pitch: 0.92, zoom: 1 });
+  const frame = { fit: 0.5, centerX: 200, centerY: 400 };
+  const origin = projectTreePoint(0, 0, 0, camera, frame);
+  assert.equal(origin.x, 200);
+  assert.equal(origin.y, 400);
+  assert.equal(origin.depth, 0);
+  assert(Math.abs(origin.scale - 0.5) < 1e-12);
+
+  // Front (positive depth) gets a larger scale, lower screen y and brighter dim;
+  // back nodes shrink, rise and dim.
+  const front = projectTreePoint(0, 0, 340, camera, frame);
+  const back = projectTreePoint(0, 0, -340, camera, frame);
+  assert(front.depth > 0 && back.depth < 0);
+  assert(front.scale > origin.scale && origin.scale > back.scale);
+  assert(Math.abs(front.scale - (620 / (620 - front.depth)) * camera.zoom * frame.fit) < 1e-12);
+  assert(front.y > origin.y && back.y < origin.y);
+  assert(treeDepthDim(front.depth) > treeDepthDim(0));
+  assert(treeDepthDim(0) === 0.62);
+  assert(treeDepthDim(back.depth) < treeDepthDim(0));
+  assert(treeDepthDim(-9999) === 0.45);
+  assert(treeDepthDim(9999) === 1);
+
+  // Layout y is the ground-plane z; world height becomes screen vertical bob.
+  const ground = { x: 125, y: -70, elevation: 0, angle: Math.PI / 2 };
+  assert.deepEqual(
+    projectTreeNode(ground, camera, frame),
+    projectTreePoint(125, 0, -70, camera, frame),
+  );
+  assert.deepEqual(projectTreeNode(ground, camera, frame, 0),
+    projectTreeNode({ ...ground, elevation: 2 }, camera, frame));
+  assert(projectTreeNode(ground, camera, frame, 0).y
+    < projectTreePoint(125, 0, -70, camera, frame).y);
+
+  // Pitch/zoom clamps and normalization.
+  assert.equal(clampTreePitch(-10), TREE_PITCH_MIN);
+  assert.equal(clampTreePitch(10), TREE_PITCH_MAX);
+  assert.equal(clampTreePitch(Number.NaN), 0.92);
+  assert.equal(clampTreeZoom(0.01), TREE_ZOOM_MIN);
+  assert.equal(clampTreeZoom(99), TREE_ZOOM_MAX);
+  assert.equal(clampTreeZoom(Number.NaN), 1);
+  assert.deepEqual(normalizeTreeCamera({ yaw: Number.NaN, pitch: 99, zoom: 0 }), {
+    yaw: 0.4, pitch: TREE_PITCH_MAX, zoom: TREE_ZOOM_MIN,
+  });
+
+  // One-finger drag: horizontal yaw, vertical pitch (clamped).
+  const dragged = rotateTreeCamera(camera, 40, -30);
+  assert(Math.abs(dragged.yaw - (0.4 + 40 * TREE_YAW_PER_PX)) < 1e-12);
+  assert(Math.abs(dragged.pitch - (0.92 - 30 * 0.006)) < 1e-12);
+  assert.equal(dragged.zoom, 1);
+  assert.equal(rotateTreeCamera(camera, 0, -10000).pitch, TREE_PITCH_MIN);
+  assert.equal(rotateTreeCamera(camera, 0, 10000).pitch, TREE_PITCH_MAX);
+
+  // Pinch zoom clamps, invalid factors are ignored.
+  assert.equal(zoomTreeCamera(camera, 10).zoom, TREE_ZOOM_MAX);
+  assert.equal(zoomTreeCamera(camera, 0.001).zoom, TREE_ZOOM_MIN);
+  assert.equal(zoomTreeCamera(camera, Number.NaN).zoom, 1);
+  assert.equal(zoomTreeCamera(camera, 0).zoom, 1);
+
+  // The projection frame shares the tree-map fit.
+  const fit = fitTreeMapProjection(390, 844, { top: 100, bottom: 150 });
+  const vp = fitTreeMapViewport(390, 844, { top: 100, bottom: 150 });
+  assert(fit.fit < vp.k);
+  for (let i = 0; i < 360; i++) {
+    const p = projectTreePoint(TREE_OUTER_RADIUS * Math.cos(i), 0, TREE_OUTER_RADIUS * Math.sin(i), camera, fit);
+    assert(p.x >= 16 && p.x <= 390 - 16, 'perspective keeps the initial ring inside both margins');
+  }
+  assert.equal(fit.centerX, vp.x);
+  assert.equal(fit.centerY, vp.y);
+  const safe = projectTreePoint(Number.NaN, Infinity, undefined as unknown as number, camera, fit);
+  assert(Number.isFinite(safe.x) && Number.isFinite(safe.y) && Number.isFinite(safe.scale));
+}
+
+// ---------------------------------------------------------------- inertia / auto-spin
+{
+  const camera = defaultTreeCamera();
+  assert.equal(releaseYawVelocity(400), 3);
+  assert.equal(releaseYawVelocity(2000), 8);
+  assert.equal(releaseYawVelocity(-2000), -8);
+  assert.equal(releaseYawVelocity(400, true), 0);
+  assert.equal(releaseYawVelocity(Number.NaN), 0);
+
+  const held = stepTreeCameraMotion(camera, 3, 0.1, { held: true });
+  assert.equal(held.camera.yaw, camera.yaw);
+  assert.equal(held.yawVelocity, 3);
+  const stopped = stepTreeCameraMotion(camera, 4, 0.1, { reduceMotion: true });
+  assert.equal(stopped.camera.yaw, camera.yaw);
+  assert.equal(stopped.yawVelocity, 0);
+
+  // Unselected: released velocity decays toward the gentle auto-spin and yaw keeps turning.
+  let freeCamera = defaultTreeCamera();
+  let freeVelocity = 0;
+  for (let i = 0; i < 180; i++) {
+    const next = stepTreeCameraMotion(freeCamera, freeVelocity, 1 / 60, {});
+    freeCamera = next.camera;
+    freeVelocity = next.yawVelocity;
+  }
+  assert(Math.abs(freeVelocity - TREE_AUTO_SPIN) < 0.005);
+  assert(freeCamera.yaw > 0.4 + 0.15);
+
+  // Selected: inertia decays to zero and the camera settles.
+  let selectedCamera = defaultTreeCamera();
+  let selectedVelocity = 4;
+  const selectedStart = selectedCamera.yaw;
+  for (let i = 0; i < 300; i++) {
+    const next = stepTreeCameraMotion(selectedCamera, selectedVelocity, 1 / 60, { selected: true });
+    selectedCamera = next.camera;
+    selectedVelocity = next.yawVelocity;
+  }
+  assert(Math.abs(selectedVelocity) < 0.01);
+  assert(selectedCamera.yaw > selectedStart && selectedCamera.yaw - selectedStart < 4);
+  assert(Number.isFinite(selectedCamera.yaw));
+
+  assert.equal(smoothTreeValue(0, 10, 6, 0), 0);
+  assert(smoothTreeValue(0, 10, 6, 1 / 60) > 0);
+  let smoothed = 0;
+  for (let i = 0; i < 120; i++) smoothed = smoothTreeValue(smoothed, 10, 6, 1 / 60);
+  assert(Math.abs(smoothed - 10) < 0.01);
+}
+
+// ---------------------------------------------------------------- appear spring + intro/blink helpers
+{
+  assert.equal(createTreeSpring(0).value, 0);
+  assert.deepEqual(stepTreeSpring(createTreeSpring(0), 1, 0), { value: 0, velocity: 0 });
+  let spring = createTreeSpring(0);
+  let max = 0;
+  for (let i = 0; i < 120; i++) {
+    spring = stepTreeSpring(spring, 1, 1 / 60);
+    max = Math.max(max, spring.value);
+  }
+  assert(max > 1.01 && max < 1.3, `light overshoot ${max}`);
+  assert(Math.abs(spring.value - 1) < 0.02);
+  let shrink = createTreeSpring(1);
+  for (let i = 0; i < 120; i++) shrink = stepTreeSpring(shrink, 0, 1 / 60);
+  assert(Math.abs(shrink.value) < 0.02 && Math.abs(shrink.velocity) < 0.1);
+  assert(TREE_SHOW_STIFFNESS === 140 && TREE_SHOW_DAMPING === 14);
+  let big = createTreeSpring(0);
+  big = stepTreeSpring(big, 1, 1);
+  assert(Number.isFinite(big.value) && Number.isFinite(big.velocity));
+
+  assert.equal(treeIntroProgress(0), 0);
+  assert.equal(treeIntroProgress(TREE_INTRO_MS / 2), 0.5);
+  assert.equal(treeIntroProgress(TREE_INTRO_MS), 1);
+  assert.equal(treeIntroProgress(TREE_INTRO_MS * 2), 1);
+  assert.equal(treeIntroProgress(0, true), 1);
+  assert.equal(treeIntroClipRadius(0, 10, 220), 10);
+  assert.equal(treeIntroClipRadius(1, 10, 220), 220);
+  const midRadius = treeIntroClipRadius(0.5, 10, 220);
+  assert(midRadius > 10 && midRadius < 220);
+
+  assert.equal(treeGroupAppearTarget(0), 0);
+  assert.equal(treeGroupAppearTarget(TREE_GROUP_DELAY_MS - 1), 0);
+  assert.equal(treeGroupAppearTarget(TREE_GROUP_DELAY_MS), 1);
+  assert.equal(treeGroupAppearTarget(0, true), 1);
+
+  const blinkPeak = treeBlinkAmount(TREE_BLINK_PERIOD_MS / 2);
+  assert(Math.abs(blinkPeak - 1) < 1e-9);
+  assert.equal(treeBlinkAmount(0), 0);
+  assert.equal(treeBlinkAmount(TREE_BLINK_PERIOD_MS / 2, true), 0);
+  for (let t = 0; t < TREE_BLINK_PERIOD_MS; t += 60) {
+    const b = treeBlinkAmount(t);
+    assert(b >= 0 && b <= 1, `blink ${b} at ${t}`);
+  }
+}
+
+// ---------------------------------------------------------------- gaze + Z order
+{
+  assert.deepEqual(treeGazeTarget(null, { x: 100, y: 100 }), { x: 0, y: 0 });
+  assert.deepEqual(treeGazeTarget({ x: 100, y: 100 }, { x: 100, y: 100 }), { x: 0, y: 0 });
+  const right = treeGazeTarget({ x: 200, y: 100 }, { x: 100, y: 100 });
+  assert(Math.abs(right.x - 100 / 120) < 1e-12 && right.y === 0);
+  const up = treeGazeTarget({ x: 100, y: 0 }, { x: 100, y: 100 });
+  assert(Math.abs(up.y + 100 / 120) < 1e-12 && up.x === 0);
+  const far = treeGazeTarget({ x: 1000, y: 100 }, { x: 100, y: 100 });
+  assert(Math.abs(far.x - 1) < 1e-12);
+  const small = treeGazeTarget({ x: 110, y: 110 }, { x: 100, y: 100 });
+  assert(Math.hypot(small.x, small.y) <= 1 && small.x > 0 && small.y > 0);
+
+  const zeroStep = stepTreeGaze({ x: 0, y: 0 }, { x: 1, y: 0 }, 0);
+  assert.deepEqual(zeroStep, { x: 0, y: 0 });
+  let gaze = { x: 0, y: 0 };
+  const oneStep = stepTreeGaze(gaze, { x: 1, y: 0 }, 1 / 60);
+  assert(oneStep.x > 0 && oneStep.x < 1 && oneStep.y === 0);
+  for (let i = 0; i < 120; i++) gaze = stepTreeGaze(gaze, { x: 1, y: 0 }, 1 / 60);
+  assert(Math.abs(gaze.x - 1) < 0.01);
+  assert.deepEqual(stepTreeGaze({ x: 0, y: 0 }, { x: 1, y: 0 }, 1 / 60, true), { x: 1, y: 0 });
+
+  const items = [
+    { id: 'near', kind: 'node' as const, depth: 120 },
+    { id: 'face', kind: 'face' as const, depth: 0 },
+    { id: 'level', kind: 'node' as const, depth: 0 },
+    { id: 'far-node', kind: 'node' as const, depth: -80 },
+  ];
+  const ordered = sortTreeDepthItems(items);
+  assert.deepEqual(ordered.map((item) => item.id), ['far-node', 'face', 'level', 'near']);
+  assert.notEqual(ordered, items);
+  assert(ordered.findIndex((i) => i.id === 'near') > ordered.findIndex((i) => i.id === 'face'),
+    'front node paints over the centre face');
+  assert(ordered.findIndex((i) => i.id === 'far-node') < ordered.findIndex((i) => i.id === 'face'),
+    'far node paints behind the centre face');
+}
+
+// ---------------------------------------------------------------- label collision avoidance
+{
+  assert(treeLabelPriority({ selected: true }) > treeLabelPriority({ related: true }));
+  assert(treeLabelPriority({ related: true, depth: -300 }) > treeLabelPriority({ useCount: 1000, depth: 300 }));
+  assert(treeLabelPriority({ useCount: 5, depth: 100 }) > treeLabelPriority({ useCount: 5, depth: -100 }));
+  assert(treeLabelPriority({ useCount: 5, depth: -300 }) > treeLabelPriority({ kind: 'ring' }));
+
+  const occupied = [{ x: 130, y: 190, w: 40, h: 40 }];
+  const bounds = { width: 300, height: 400, margin: 4 };
+  const specs = [
+    {
+      id: 'ring', text: '今日', width: 40, height: 20,
+      points: [{ x: 150, y: 210 }, { x: 60, y: 350 }],
+      priority: treeLabelPriority({ kind: 'ring' }), alpha: 0.9,
+    },
+    {
+      id: 'selected', text: '選択', width: 50, height: 20,
+      points: [{ x: 150, y: 210 }, { x: 60, y: 100 }],
+      priority: treeLabelPriority({ selected: true, depth: -100 }), alpha: 1,
+    },
+    {
+      id: 'related', text: '関係', width: 50, height: 20,
+      points: [{ x: 60, y: 100 }, { x: 250, y: 100 }],
+      priority: treeLabelPriority({ related: true, depth: -50 }), alpha: 1,
+    },
+    {
+      id: 'low', text: '低', width: 50, height: 20,
+      points: [{ x: 60, y: 100 }],
+      priority: treeLabelPriority({ useCount: 3, depth: -300 }), alpha: 1,
+    },
+    {
+      id: 'front', text: '手前', width: 50, height: 20,
+      points: [{ x: 60, y: 100 }, { x: 150, y: 350 }],
+      priority: treeLabelPriority({ useCount: 3, depth: 200 }), alpha: 1,
+    },
+  ];
+  const placed = layoutTreeLabels(specs, occupied, bounds);
+  assert.deepEqual(placed.map((label) => label.id), ['selected', 'related', 'front', 'ring']);
+  assert.equal(placed.some((label) => label.id === 'low'), false, 'colliding low-priority label is dropped');
+  const rects = [...occupied, ...placed.map(({ x, y, w, h }) => ({ x, y, w, h }))];
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i]!;
+      const b = rects[j]!;
+      const overlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      assert.equal(overlap, false, `labels/occupied ${i}/${j} must not overlap`);
+    }
+  }
+  for (const label of placed) {
+    assert(label.x >= 4 && label.y >= 4);
+    assert(label.x + label.w <= 300 - 4 + 1e-9);
+    assert(label.y + label.h <= 400 - 4 + 1e-9);
+  }
+  // No candidate free → dropped rather than overlapping text.
+  const blocked = layoutTreeLabels([
+    { id: 'only', text: '重', width: 50, height: 20, points: [{ x: 150, y: 210 }], priority: 1, alpha: 1 },
+  ], occupied, bounds);
+  assert.equal(blocked.length, 0);
+  const cluster = [{ ...specs[1]!, selected: true }, specs[3]!];
+  const fallback = layoutTreeLabels(cluster, occupied, bounds, [{ x: 50, y: 90, w: 20, h: 20 }]);
+  assert.deepEqual(fallback.map(label => label.id), ['selected']);
+  assert.equal(fallback[0]!.y, 90, 'only a dimmed marker may yield to the selection');
+  // Too wide for the bounds is skipped safely.
+  assert.equal(layoutTreeLabels([
+    { id: 'wide', text: '長い', width: 1000, height: 20, points: [{ x: 150, y: 100 }], priority: 1, alpha: 1 },
+  ], [], bounds).length, 0);
+}
+
+console.log('memory treering: rings, layout, timeline, filters, 3D camera, inertia, springs, gaze, labels and imported list OK');
