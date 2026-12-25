@@ -11,7 +11,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon, BotFace, BottomSheet, ConfirmDialog, CrewPicker, FieldNote, HeaderBack, HeaderCircleButton, PillButton, PillRow,
-  PrimaryButton, ScreenHeader, Spinner, Tap, faceOf, hapticSelection, useKeyboardHeight,
+  PrimaryButton, ScreenHeader, Spinner, SwitchRow, Tap, faceOf, hapticSelection, useKeyboardHeight,
 } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import {
@@ -28,7 +28,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { agentSurface, fontStyle, normalizeAgentColor, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
-import { setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
+import { setBotDesktopAutoStart, setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import { AgentColorPicker } from './agent-color-picker';
 import { guardMessage, useBotActions } from './bot-actions';
@@ -113,6 +113,8 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   const [nameFocused, setNameFocused] = useState(false);
   const [role, setRole] = useState('');
   const [soul, setSoul] = useState('');
+  const [autoStart, setAutoStart] = useState(true);
+  const [autoStartFailed, setAutoStartFailed] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [choice, setChoice] = useState<ModelChoice | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
@@ -209,6 +211,14 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
       if (!modelDecision) {
         await saveMeta(made.current, { ...look, created: Date.now(), description: d, title });
         if (newEffort) await setProfileReasoning(client, made.current, newEffort);
+        try {
+          await setBotDesktopAutoStart(client, made.current, autoStart);
+          setAutoStartFailed(false);
+        } catch (e) {
+          setAutoStartFailed(true);
+          toast.show(guardMessage(e));
+          return;
+        }
       }
       if (choice && modelDecision !== 'skip') {
         const result = await setBotModel(client, made.current, choice.model, choice.provider, { confirmExpensive: modelDecision === 'confirm' });
@@ -564,6 +574,16 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
                   <EffortRow model={botModel} allowed={allowed} value={effort} onChange={setEffort} />
                 </View>
 
+                <View style={{ marginTop: 6 }}>
+                  <SwitchRow
+                    label="画面を自動起動"
+                    description="画面操作が必要なときに仮想デスクトップを自動で起動します"
+                    value={autoStart}
+                    onValueChange={setAutoStart}
+                    disabled={lockedFields}
+                  />
+                </View>
+
                 <Text style={{ ...fieldLabel, marginTop: 12, marginBottom: 6 }}>スキルを引き継ぐ</Text>
                 {skillState.loading && !skillState.sources.length ? (
                   <View style={{ height: 44, justifyContent: 'center' }}><Spinner size={16} /></View>
@@ -580,8 +600,13 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
             ) : null}
           </ScrollView>
           <View style={{ paddingHorizontal: 22, paddingTop: 12, paddingBottom: 14 + bottomInset }}>
+            {autoStartFailed ? (
+              <NoticeBar tone="warn" icon="circle-alert"
+                text={`「${n}」は作成済みです。「画面を自動起動」を保存できませんでした。再試行するか、編集画面で変更できます。`}
+                style={{ marginBottom: 10 }} />
+            ) : null}
             <PrimaryButton
-              label="追加する"
+              label={autoStartFailed ? '再試行' : '追加する'}
               busy={busy === 'save'}
               disabled={!!blocked || !n || badName || busy === 'save'}
               onPress={() => void save()}

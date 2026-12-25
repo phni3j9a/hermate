@@ -19,7 +19,10 @@ import type { RootScreenProps } from '../../navigation/types';
 import { getPrefs, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
-import { getProfileReasoning, modelOptions, setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
+import {
+  getBotDesktopAutoStart, getProfileReasoning, modelOptions, setBotDesktopAutoStart, setBotModel, setProfileReasoning,
+  shortModelName,
+} from '../chat/logic/api';
 import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import { partitionProviderModels, sortProviders } from '../chat/logic/model-list';
@@ -34,6 +37,10 @@ import { liveBotSession, useBot } from './use-bot';
 
 const MockPage = Components.MockPage;
 type ModelPick = { model: string; provider: string };
+type AutoStartState =
+  | { status: 'loading' }
+  | { status: 'error'; reason: string }
+  | { status: 'ready'; loaded: boolean; value: boolean };
 const modelKey = (choice: { provider: string; model: string }) => `${choice.provider}\0${choice.model}`;
 
 /** The concise model sheet opened from the edit page: favourites first, current even when unlisted, all providers
@@ -171,6 +178,8 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
   // 思考: what the profile holds (an unset one thinks at Hermes' default, which config.get reports as medium)
   const loadedEffort = useRef<ReasoningLevel | null>(null);
   const [effort, setEffort] = useState<ReasoningLevel | null>(null);
+  // 画面を自動起動: loaded/value are one snapshot, so a save started before the GET never writes a stale choice.
+  const [autoStart, setAutoStart] = useState<AutoStartState>({ status: 'loading' });
   const options = useModelOptions(undefined, profile);
   const current = resolveBotModel(options, bot.row, pin?.name === profile ? pin.model : undefined);
   const selectedModel: ModelPick | null = modelPick ?? (current.state === 'selected' ? current.choice : null);
@@ -197,6 +206,17 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
       loadedEffort.current = v;
       setEffort((e) => e ?? v); // a pick made while it loaded stays
     }, () => {});
+    return () => { live = false; };
+  }, [client, profile]);
+
+  useEffect(() => {
+    let live = true;
+    setAutoStart({ status: 'loading' });
+    getBotDesktopAutoStart(client, profile).then((v) => {
+      if (live) setAutoStart({ status: 'ready', loaded: v, value: v });
+    }, (e: unknown) => {
+      if (live) setAutoStart({ status: 'error', reason: guardMessage(e) });
+    });
     return () => { live = false; };
   }, [client, profile]);
 
@@ -234,6 +254,12 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
     }
   }
 
+  async function saveAutoStartIfChanged(snapshot: AutoStartState) {
+    if (snapshot.status !== 'ready' || snapshot.value === snapshot.loaded) return;
+    await setBotDesktopAutoStart(client, profile, snapshot.value);
+    setAutoStart({ status: 'ready', loaded: snapshot.value, value: snapshot.value });
+  }
+
   async function save(decision?: 'confirm' | 'skip') {
     if (saving.current) return;
     if (decision === 'skip') {
@@ -251,6 +277,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
       return;
     }
     setAskModel(null);
+    const autoStartAtSave = autoStart;
     saving.current = true;
     setBusy('save');
     try {
@@ -284,6 +311,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
       }
       if (d !== init.desc.trim()) await configure(profile, { description: d });
       await saveMeta(profile, { title: n, description: d });
+      await saveAutoStartIfChanged(autoStartAtSave);
       const needsModel = !!modelPick && (current.state !== 'selected'
         || modelPick.model !== current.choice?.model || modelPick.provider !== current.choice?.provider);
       if (needsModel && modelPick) {
@@ -375,7 +403,30 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
         {advanced ? (
           <View style={{ paddingBottom: 8 }}>
             <EffortRow paper model={effortModel} allowed={allowed} value={effort} onChange={setEffort} />
-            <CardRow paper first icon="tools" label="スキルとツール" value="スキル、ツール、MCP"
+            <CardRow paper first icon="monitor" label="画面を自動起動"
+              toggle={{
+                value: autoStart.status === 'ready' ? autoStart.value : false,
+                onChange: (on) => {
+                  if (!canWrite || busy !== null) return;
+                  setAutoStart((s) => (s.status === 'ready' ? { ...s, value: on } : s));
+                },
+              }}
+              disabled={!canWrite || busy !== null || autoStart.status !== 'ready'} />
+            <Text
+              accessibilityLiveRegion="polite"
+              style={{
+                marginTop: -4, marginBottom: 8, paddingLeft: 35, paddingRight: 4,
+                ...fontStyle(), fontSize: 13, lineHeight: 20,
+                color: autoStart.status === 'error' ? theme.warn : theme.fg2,
+              }}
+            >
+              {autoStart.status === 'loading'
+                ? '設定を読み込んでいます…'
+                : autoStart.status === 'error'
+                  ? `取得できませんでした: ${autoStart.reason}`
+                  : '画面操作が必要なときに仮想デスクトップを自動で起動します'}
+            </Text>
+            <CardRow paper icon="tools" label="スキルとツール" value="スキル、ツール、MCP"
               onPress={() => navigation.navigate('Skills', { profile })} />
             {!soulUnavailable ? (
               <CardRow paper icon="book-open" label="SOUL.md を開く" onPress={() => navigation.navigate('BotSoul', { profile })} disabled={!!busy} />

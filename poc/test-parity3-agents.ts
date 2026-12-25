@@ -31,13 +31,18 @@ mock.module('react-native', () => ({
   KeyboardAvoidingView: 'KeyboardAvoidingView', StyleSheet: { absoluteFill: {}, create: (s: any) => s },
   useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }),
 }));
+mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 const theme = new Proxy({}, { get: (_t, key) => key === 'badge' ? '#00f' : '#111' });
 mock.module('../src/theme', () => ({
   useTheme: () => ({ theme }), fontStyle: () => ({}), TABULAR_NUMS: {}, agentSurface: () => '#fff',
+  normalizeAgentColor: (value: unknown) => typeof value === 'string' ? value : null,
 }));
 mock.module('../src/components', () => ({
   MockPage: 'MockPage', BottomSheet: 'BottomSheet', BrandMark: 'BrandMark', ConfirmDialog: 'ConfirmDialog', Spinner: 'Spinner',
   Tap: 'Tap', TextField: 'TextField', hapticSelection: noop, EmptyState: 'EmptyState', PillRow: 'PillRow', PressableRow: 'PressableRow',
+  AppIcon: 'AppIcon', BotFace: 'BotFace', CrewPicker: 'CrewPicker', FieldNote: 'FieldNote', HeaderBack: 'HeaderBack',
+  HeaderCircleButton: 'HeaderCircleButton', PillButton: 'PillButton', PrimaryButton: 'PrimaryButton', ScreenHeader: 'ScreenHeader',
+  SwitchRow: 'SwitchRow', faceOf: () => 'sora', useKeyboardHeight: () => 0,
 }));
 mock.module('../src/features/connectors/parts', () => ({
   Blank: 'Blank', MiniAction: 'MiniAction', PageSection: 'PageSection', SearchField: 'SearchField',
@@ -49,14 +54,25 @@ mock.module('../src/features/bots/bot-parts', () => ({
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: 'BotAvatar' }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: 'BotIcon' }));
 mock.module('../src/features/bots/BotMenuSheet', () => ({ DeleteBotDialog: 'DeleteBotDialog', FolderSheet: noop, BotDetailMenu: noop }));
+mock.module('../src/features/bots/look-carousel', () => ({ LookCarousel: 'LookCarousel', LookGlyph: 'LookGlyph' }));
+mock.module('../src/features/bots/stroke-canvas', () => ({ StrokeCanvas: 'StrokeCanvas' }));
+mock.module('../src/features/bots/agent-color-picker', () => ({ AgentColorPicker: 'AgentColorPicker' }));
+mock.module('../src/features/bots/draft-model-list', () => ({ DraftModelList: 'DraftModelList' }));
+mock.module('../src/hermes/bots/skill-inheritance', () => ({
+  formatSkillInheritanceResult: () => '', inheritSkills: async () => ({ items: [] }),
+}));
 
 const profile = 'b';
 const row = { name: profile, path: profile, display_name: 'ビー', description: '旧説明', ui_meta: {} };
 let profiles: any[] = [row];
 let modelWrites: any[] = [];
-const actionCalls = { configure: [] as any[], saveMeta: [] as any[], deleteBot: [] as string[] };
+let createSlug = 'new-bot';
+const actionCalls = { createBot: [] as any[], configure: [] as any[], saveMeta: [] as any[], deleteBot: [] as string[] };
 const soulSaves: string[] = [];
 const feedback: string[] = [];
+let autoConfig: any = {}, autoConfigError: unknown = null, autoConfigGetGate: Promise<void> | null = null;
+let autoConfigPutError: unknown = null, autoConfigPin = false, saveMetaGate: Promise<void> | null = null;
+const autoConfigPuts: { path: string; body: any }[] = [];
 const client = {
   async readRpc(method: string, params: any) {
     if (method === 'profiles.describe') return { name: profile, model: { default: 'm1', provider: 'p1' } };
@@ -75,8 +91,22 @@ const client = {
     assert.fail(`unexpected write ${method} ${JSON.stringify(params)}`);
   },
   async refreshProfiles() { return profiles; },
-  async requestHttp() { return { ok: true, json: async () => ({ agent: { reasoning_effort: 'medium' } }) }; },
-  async requestJson() { throw Error('No HTTP session'); },
+  async requestHttp(path: string, init?: RequestInit) {
+    if (path.startsWith('/api/config?') && init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body ?? '{}')); autoConfigPuts.push({ path, body });
+      if (autoConfigPutError) throw autoConfigPutError;
+      const next = body?.config?.bot_desktop?.auto_start;
+      if (!autoConfigPin && typeof next === 'boolean') autoConfig = { ...autoConfig, bot_desktop: { ...(autoConfig.bot_desktop ?? {}), auto_start: next } };
+      return new Response('{"ok":true}', { status: 200 });
+    }
+    return { ok: true, json: async () => ({ agent: { reasoning_effort: 'medium' } }) } as any;
+  },
+  async requestJson(path: string) {
+    if (!path.startsWith('/api/config?')) throw Error('No HTTP session');
+    if (autoConfigGetGate) await autoConfigGetGate;
+    if (autoConfigError) throw autoConfigError;
+    return JSON.parse(JSON.stringify(autoConfig));
+  },
   getSnapshot: () => ({ state: 'connected', demo: false, devAttach: false, profiles }),
   onEvent: noop,
 };
@@ -94,8 +124,9 @@ mock.module('../src/features/chat/hooks/useModelOptions', () => ({ useModelOptio
 mock.module('../src/features/bots/bot-actions', () => ({
   guardMessage: (e: unknown) => e instanceof Error ? e.message : String(e),
   useBotActions: () => ({
+    createBot: async (args: any) => { actionCalls.createBot.push(args); return createSlug; },
     configure: async (_profile: string, params: any) => { actionCalls.configure.push(params); },
-    saveMeta: async (_profile: string, patch: any) => { actionCalls.saveMeta.push(patch); return patch; },
+    saveMeta: async (_profile: string, patch: any) => { actionCalls.saveMeta.push(patch); if (saveMetaGate) await saveMetaGate; return patch; },
     deleteBot: async (name: string) => { actionCalls.deleteBot.push(name); },
   }),
 }));
@@ -119,6 +150,7 @@ mock.module('../src/features/bots/use-unified-search', () => ({
 
 const { BotEditScreen } = await import('../src/features/bots/BotEditScreen');
 const { BotSearchScreen } = await import('../src/features/bots/BotSearchScreen');
+const { BotCreateScreen } = await import('../src/features/bots/BotCreateScreen');
 
 type Store = { slots: any[]; cleanups: Function[] };
 function makeMount(run: () => any) {
@@ -259,6 +291,137 @@ oneOf(mcTree, (n) => n.type === 'SheetRow' && n.props.title === 'expensive', 'mo
 assert.deepEqual(pickedModels.map((m) => [m.model, m.provider]), [['expensive', 'p1']]);
 prefs.hiddenModels = [];
 
+// ---------------------------------------------------------------- #272 画面を自動起動 (bot_desktop.auto_start)
+const navMock = () => { const nav: any = { calls: [] as any[][] }; for (const m of ['goBack', 'popTo', 'navigate']) nav[m] = (...a: any[]) => { nav.calls.push([m, ...a]); }; return nav; };
+const mountEditScreen = (nav: any) => makeMount(() => { const r = BotEditScreen({ navigation: nav, route: { params: { profile } } } as any); return r.type(r.props); });
+const mountCreateScreen = (nav: any) => makeMount(() => BotCreateScreen({ navigation: nav, route: { params: undefined } } as any));
+const autoRowOf = (t: any) => oneOf(t, (n) => n.type === 'CardRow' && n.props.label === '画面を自動起動', 'auto row');
+const createdNotice = (t: any) => oneOf(t, (n) => n.type === 'NoticeBar' && String(n.props.text).includes('作成済み'), 'created notice');
+const openEdit = (t: any) => { oneOf(t, (n) => typeof n.type === 'function' && n.type.name === 'PressableFold', 'edit details').props.onPress(); };
+const editName = (t: any) => oneOf(t, (n) => n.type === 'TextField' && n.props.label === '名前', 'edit name');
+const pickModel = (t: any, value: string) => { oneOf(t, (n) => n.type === 'PillRow' && n.props.label === 'モデル', 'model pill').props.onChange(value); };
+const editSave = (t: any) => { oneOf(t, (n) => n.type === 'MockPage' && n.props.title === '名前と説明を編集', 'edit page').props.act.onPress(); };
+const createSave = (t: any) => { oneOf(t, (n) => n.type === 'PrimaryButton' && ['追加する', '再試行'].includes(n.props.label), 'create save').props.onPress(); };
+function resetAuto(config: any = {}) {
+  autoConfig = config; autoConfigError = null; autoConfigGetGate = null; autoConfigPutError = null; autoConfigPin = false;
+  autoConfigPuts.length = 0; saveMetaGate = null;
+  profiles = [row]; modelWrites = []; feedback.length = 0; createSlug = 'new-bot';
+  for (const list of [actionCalls.createBot, actionCalls.configure, actionCalls.saveMeta, actionCalls.deleteBot]) list.length = 0;
+  prefs.favoriteModels = []; prefs.hiddenModels = []; prefs.hiddenProviders = [];
+  modelOptionsState = { providers: [{ slug: 'p1', name: 'プロバイダー1', models: ['m1', 'm2', 'expensive'], authenticated: true }], model: 'm1', provider: 'p1', ready: true, loading: false, error: null, refresh: async () => {},
+    refreshAfterBotSave: async (c: any) => { modelOptionsState.model = c.model; modelOptionsState.provider = c.provider; return []; } };
+}
+async function editReady(config: any, error?: unknown) {
+  resetAuto(config); autoConfigError = error ?? null;
+  const nav = navMock(), mount = mountEditScreen(nav);
+  mount.render(); await Bun.sleep(5);
+  let t = mount.render(); openEdit(t); t = mount.render();
+  return { nav, mount, t };
+}
+function createReady(opts: { details?: boolean; name?: string; config?: any; prepare?: () => void } = {}) {
+  resetAuto(opts.config); opts.prepare?.();
+  const nav = navMock(), mount = mountCreateScreen(nav);
+  let t = mount.render();
+  oneOf(t, (n) => n.type === 'TextInput' && n.props.accessibilityLabel === '名前', 'create name').props.onChangeText(opts.name ?? '新規ボット');
+  if (opts.details) oneOf(t, (n) => n.type === 'Tap' && n.props.accessibilityLabel === '詳細設定', 'create details').props.onPress();
+  t = mount.render();
+  return { nav, mount, t };
+}
+// Edit: saved values display; unchanged saves never write; loaded false -> true and loaded true -> false write only their change.
+for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true } }, true]] as const) {
+  const { nav, mount, t } = await editReady(config);
+  assert.equal(autoRowOf(t).props.toggle.value, initial); assert.equal(autoRowOf(t).props.disabled, false);
+  assert.ok(collect(t).some((n) => n.type === 'Text' && n.props.children === '画面操作が必要なときに仮想デスクトップを自動で起動します'));
+  editName(t).props.onChangeText('別名'); let next = mount.render(); editSave(next); await Bun.sleep(10);
+  assert.equal(autoConfigPuts.length, 0, 'unchanged auto_start is not written'); assert.deepEqual(nav.calls, [['goBack']]);
+  nav.calls.length = 0; autoRowOf(mount.render()).props.toggle.onChange(!initial); next = mount.render(); editSave(next); await Bun.sleep(10);
+  assert.deepEqual(autoConfigPuts.at(-1), { path: '/api/config?profile=b', body: { config: { bot_desktop: { auto_start: !initial } } } });
+  assert.equal(autoConfig.bot_desktop.auto_start, !initial); assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Edit: failed GET disables the switch with a reason while other fields still save without writing.
+{
+  const { nav, mount, t } = await editReady({}, Error('No HTTP session'));
+  const row = autoRowOf(t);
+  assert.equal(row.props.toggle.value, false); assert.equal(row.props.disabled, true);
+  row.props.toggle.onChange(true); assert.equal(autoRowOf(mount.render()).props.toggle.value, false);
+  assert.ok(collect(t).some((n) => n.type === 'Text' && String(n.props.children).includes('取得できませんでした')
+    && String(n.props.children).includes('HTTP セッション')));
+  editName(t).props.onChangeText('取得失敗でも保存'); const next = mount.render(); editSave(next); await Bun.sleep(10);
+  assert.equal(autoConfigPuts.length, 0); assert.equal(actionCalls.saveMeta.at(-1).title, '取得失敗でも保存'); assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Edit: failed write keeps the loaded value, reports the reason, and retries on the next save.
+{
+  resetAuto({ bot_desktop: { auto_start: true } }); autoConfigPin = true;
+  const nav = navMock(), mount = mountEditScreen(nav);
+  mount.render(); await Bun.sleep(5); let t = mount.render(); openEdit(t); t = mount.render();
+  autoRowOf(t).props.toggle.onChange(false); t = mount.render(); editSave(t); await Bun.sleep(10); t = mount.render();
+  assert.equal(nav.calls.length, 0); assert.match(feedback.at(-1) ?? '', /反映されませんでした/);
+  assert.equal(autoRowOf(t).props.toggle.value, false); assert.equal(autoConfig.bot_desktop.auto_start, true);
+  autoConfigPin = false; editSave(t); await Bun.sleep(10);
+  assert.equal(autoConfigPuts.length, 2); assert.equal(autoConfig.bot_desktop.auto_start, false); assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Edit: a save started while GET is pending waits on saveMeta while GET completes true; it must not PUT stale false.
+{
+  resetAuto({ bot_desktop: { auto_start: true } });
+  let releaseGet!: () => void, releaseSave!: () => void;
+  autoConfigGetGate = new Promise<void>((r) => { releaseGet = r; });
+  saveMetaGate = new Promise<void>((r) => { releaseSave = r; });
+  const nav = navMock(), mount = mountEditScreen(nav);
+  mount.render(); await Bun.sleep(0);
+  let t = mount.render(); editName(t).props.onChangeText('競合'); t = mount.render(); editSave(t); await Bun.sleep(0);
+  assert.equal(actionCalls.saveMeta.length, 1);
+  releaseGet(); await Bun.sleep(0); t = mount.render(); openEdit(t); t = mount.render(); assert.equal(autoRowOf(t).props.toggle.value, true);
+  releaseSave(); await Bun.sleep(10);
+  assert.equal(autoConfigPuts.length, 0, 'save started before GET must not PUT stale false'); assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Create: default true is saved without opening 詳細設定.
+{
+  const { nav, t } = createReady();
+  assert.ok(!collect(t).some((n) => n.type === 'SwitchRow' && n.props.label === '画面を自動起動'));
+  createSave(t); await Bun.sleep(10);
+  assert.deepEqual(actionCalls.createBot, [{ name: '新規ボット', description: '', soul: '' }]);
+  assert.deepEqual(autoConfigPuts, [{ path: '/api/config?profile=new-bot', body: { config: { bot_desktop: { auto_start: true } } } }]);
+  assert.equal(autoConfig.bot_desktop.auto_start, true); assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Create: switching it off sends false.
+{
+  const { nav, mount, t } = createReady({ details: true });
+  const sw = oneOf(t, (n) => n.type === 'SwitchRow' && n.props.label === '画面を自動起動', 'auto switch');
+  assert.equal(sw.props.value, true); assert.equal(sw.props.description, '画面操作が必要なときに仮想デスクトップを自動で起動します');
+  sw.props.onValueChange(false); const offTree = mount.render();
+  assert.equal(oneOf(offTree, (n) => n.type === 'SwitchRow', 'auto switch').props.value, false);
+  createSave(offTree); await Bun.sleep(10);
+  assert.deepEqual(autoConfigPuts, [{ path: '/api/config?profile=new-bot', body: { config: { bot_desktop: { auto_start: false } } } }]);
+  assert.equal(autoConfig.bot_desktop.auto_start, false); assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Create: setting-only failure shows a short notice, retries without re-creating, and still saves the chosen model.
+{
+  const { nav, mount, t: first } = createReady({ details: true, prepare: () => { prefs.favoriteModels = [{ provider: 'p1', model: 'm1' }]; autoConfigPin = true; } });
+  pickModel(first, 'p1\0m1'); let t = mount.render(); createSave(t); await Bun.sleep(10); t = mount.render();
+  assert.equal(actionCalls.createBot.length, 1); assert.equal(autoConfigPuts.length, 1); assert.equal(modelWrites.length, 0);
+  const notice = createdNotice(t);
+  assert.match(notice.props.text, /画面を自動起動/); assert.match(notice.props.text, /編集画面/); assert.equal(notice.props.action, undefined);
+  assert.ok(!collect(t).some((n) => n.type === 'PrimaryButton' && n.props.label === '追加する'));
+  assert.equal(oneOf(t, (n) => n.type === 'PrimaryButton' && n.props.label === '再試行', 'retry').props.label, '再試行');
+  assert.match(feedback.at(-1) ?? '', /反映されませんでした/); assert.ok(!notice.props.text.includes('反映されませんでした'));
+  assert.deepEqual(nav.calls, []);
+  autoConfigPin = false; createSave(t); await Bun.sleep(10); t = mount.render();
+  assert.equal(actionCalls.createBot.length, 1); assert.equal(autoConfigPuts.length, 2); assert.equal(modelWrites.length, 1); assert.equal(modelWrites[0].model, 'm1');
+  assert.equal(autoConfig.bot_desktop.auto_start, true); assert.ok(!collect(t).some((n) => n.type === 'NoticeBar' && String(n.props.text).includes('作成済み')));
+  assert.deepEqual(nav.calls, [['goBack']]);
+}
+// Create: model confirmation re-entry saves the model and does not repeat the auto_start PUT.
+{
+  const { nav, mount, t: first } = createReady({ details: true, prepare: () => { prefs.favoriteModels = [{ provider: 'p1', model: 'expensive' }]; } });
+  pickModel(first, 'p1\0expensive'); let t = mount.render(); createSave(t); await Bun.sleep(10); t = mount.render();
+  assert.equal(autoConfigPuts.length, 1); assert.equal(autoConfig.bot_desktop.auto_start, true);
+  assert.equal(modelWrites.length, 1); assert.equal(modelWrites[0].model, 'expensive'); assert.equal(modelWrites[0].confirm_expensive_model, undefined);
+  const dialog = oneOf(t, (n) => n.type === 'ConfirmDialog' && n.props.visible === true, 'confirm dialog');
+  assert.equal(dialog.props.body, '高価なモデルです。'); assert.deepEqual(nav.calls, []);
+  dialog.props.onConfirm(); await Bun.sleep(10);
+  assert.equal(modelWrites.length, 2); assert.equal(modelWrites[1].confirm_expensive_model, true);
+  assert.equal(autoConfigPuts.length, 1, 'auto_start is not re-sent on model confirmation'); assert.deepEqual(nav.calls, [['goBack']]);
+}
 // ---------------------------------------------------------------- BotSearch: PAGES.search structure
 const agentItem = {
   key: 'agent:luna', kind: 'agent', title: 'ルナ', subtitle: '図書館の案内役',
@@ -358,8 +521,9 @@ for (const text of ['placeholder="名前"', 'placeholder="担当する仕事"', 
   assert.ok(create.includes(text), `BotCreate has ${text}`);
 }
 assert.ok(create.indexOf('placeholder="名前"') < create.indexOf('placeholder="担当する仕事"'));
-assert.ok(create.indexOf('placeholder="担当する仕事"') < create.indexOf('label="追加する"'));
-assert.ok(create.indexOf('label="追加する"') < create.indexOf('{!advanced ? detailsToggle'));
+const addLabel = create.indexOf("'追加する'");
+assert.ok(create.indexOf('placeholder="担当する仕事"') < addLabel);
+assert.ok(addLabel < create.indexOf('{!advanced ? detailsToggle'));
 assert.ok(create.includes('<CrewPicker label="スキルを引き継ぐ"'));
 assert.ok(create.includes('const [advanced, setAdvanced] = useState(false);'), '詳細設定 starts folded');
 const avatar = source('AvatarScreen.tsx');
