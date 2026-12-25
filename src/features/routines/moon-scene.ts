@@ -343,7 +343,8 @@ export class MoonScene implements WorldScene {
       const mine = this.byProfile.get(m.id);
       if (this.view !== 'ok' || !mine?.length) {
         // Profiles without a schedule (or no schedule today) drop out below the screen.
-        toward(m, exit.x, exit.y, exit.radius, dt);
+        // Navigation bars can make the measured route shorter than the shared window.
+        toward(m, exit.x, Math.max(exit.y, world.H + EXIT_DROP), exit.radius, dt);
         continue;
       }
       let q = mine[0];
@@ -373,11 +374,11 @@ export class MoonScene implements WorldScene {
   }
 
   /** WorldScene hook: called by AgentWorld.frame before contacts and Mate.update. */
-  tick(dt: number, world: AgentWorld): void {
+  tick(dt: number, world: AgentWorld, elapsed = dt): void {
     if (!(dt > 0) || !Number.isFinite(dt)) return;
     const still = world.reducedMotion;
     const events = this.events;
-    this.elapsed += dt;
+    this.elapsed += elapsed;
 
     if (!this.dragging) {
       if (this.goal === null) {

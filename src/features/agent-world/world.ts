@@ -9,7 +9,7 @@ import type { FaceAnchor, MateWorld, Pointer, Region, ViewState } from './types'
 
 /** A scene supplies per-frame logic, its active region and an optional covers flag. */
 export interface WorldScene {
-  tick?(dt: number, world: AgentWorld): void;
+  tick?(dt: number, world: AgentWorld, elapsed: number): void;
   region?: Region | (() => Region | null) | null;
   covers?: boolean;
   draft?: { id: string; look: MateAppearance };
@@ -164,7 +164,7 @@ export class AgentWorld implements MateWorld {
     const S = this.scene, still = this.reducedMotion;
     this.press.step(dt, still);
     this.dark.step(dt, still);
-    S?.tick?.(dt, this);
+    S?.tick?.(dt, this, elapsed);
     if (S?.covers) return;
     const r = S?.region;
     const region = typeof r === 'function' ? r.call(S) : r;

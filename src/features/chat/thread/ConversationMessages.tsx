@@ -1,8 +1,8 @@
 // Ink / paper message parts for the Agent conversation (#229 Phase 5a): the ink user bubble (tap and long-press
 // actions, failed-send retry), the Bot turn (folded progress with real transcript tools, Markdown answer, preview
 // cards, footer copy / regenerate / branch) and the standalone transcript steps row.
-import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Keyboard, Text, View, useWindowDimensions } from 'react-native';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Keyboard, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import type { Attachment } from '../logic/attachments';
 import type { ToolPart } from '../logic/thread';
@@ -26,6 +26,7 @@ import { useCopy } from './hooks';
 import { SendProblem } from './Messages';
 import { ToolRow } from './TurnParts';
 import { replyGazePoint } from '../logic/chat-motion';
+import { emptyGazeProbe, gazeLineCount, gazeProbeNeeded } from '../logic/stream-gaze';
 
 const previewTap = { open: openPreviewCard, show: (sessionId: string) => browserStore.show(sessionId) };
 const HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
@@ -243,16 +244,34 @@ export function ConversationBotTurn({ item, who, profile, sessionId, previewSess
   const showProgress = !!(progress || tools.length);
   const showFooter = !liveStatus && !!(answer || onRegenerate || regenerateReason || onBranch || branchReason);
   const answerRef = useRef<React.ComponentRef<typeof View>>(null);
-  useLayoutEffect(() => {
+  const probe = useRef(emptyGazeProbe());
+  const measureId = useRef(0);
+  const updateGaze = useCallback((event?: LayoutChangeEvent) => {
     if (!onStreamGaze) return;
     const node = answerRef.current;
-    if (!node || !answer) { onStreamGaze(null); return; }
-    let current = true;
+    if (!node || !answer) {
+      probe.current = emptyGazeProbe();
+      onStreamGaze(null);
+      return;
+    }
+    const prev = probe.current;
+    const height = event?.nativeEvent.layout.height ?? prev.height;
+    const lines = gazeLineCount(answer);
+    if (!gazeProbeNeeded(prev, { height, lines, now: Date.now() })) {
+      onStreamGaze(replyGazePoint(answer.length, prev.bottom, winW));
+      return;
+    }
+    const id = ++measureId.current;
     node.measureInWindow((_x, y, _w, h) => {
-      if (current && h > 0) onStreamGaze(replyGazePoint(answer.length, y + h, winW));
+      if (measureId.current !== id || !(h > 0)) return;
+      probe.current = { measured: true, height: h, lines, at: Date.now(), bottom: y + h };
+      onStreamGaze(replyGazePoint(answer.length, y + h, winW));
     });
-    return () => { current = false; };
   }, [answer, onStreamGaze, winW]);
+  useLayoutEffect(() => {
+    updateGaze();
+    return () => { measureId.current++; };
+  }, [updateGaze]);
   useLayoutEffect(() => () => onStreamGaze?.(null), [onStreamGaze]);
   return (
     <View style={{ gap: 6 }}>
@@ -282,7 +301,8 @@ export function ConversationBotTurn({ item, who, profile, sessionId, previewSess
         <TurnSteps progress={progress} steps={tools} profile={profile} sessionId={sessionId} onOpenTool={onOpenTool} />
       ) : null}
       {answer ? (
-        <View ref={onStreamGaze ? answerRef : undefined} collapsable={!onStreamGaze}>
+        <View ref={onStreamGaze ? answerRef : undefined} collapsable={!onStreamGaze}
+          onLayout={onStreamGaze ? updateGaze : undefined}>
           {answerHit ? <Fill radius={8} color={theme.blue_t} /> : null}
           <AssistantText text={answer} complete={!item.live} profile={profile} sessionId={sessionId} />
         </View>

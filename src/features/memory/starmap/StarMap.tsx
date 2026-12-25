@@ -6,8 +6,9 @@
 // real-age rings (newer outward), the Agent's actual face at the centre, shaded
 // skill spheres, white filled MEMORY.md / hollow USER.md diamonds and curved
 // accent-selected relations. RN / Skia adaptation:
-// - one recorded SkPicture per frame, disposed on replacement/unmount and only
-//   painted while focused, app-active and the map mode is shown;
+// - one recorded SkPicture per frame published to the shared useSharedPicture
+//   value (initial picture / delayed disposal / unmount release live there) and
+//   only painted while focused, app-active and the map mode is shown;
 // - orbit camera (yaw / clamped pitch / clamped pinch zoom) with perspective
 //   depth scale, far dimming and one-finger inertia + gentle auto-spin;
 // - gestures: tap select (tap selected memory opens it, double-tap empty
@@ -17,9 +18,9 @@
 // - first mount opens through a 720ms circular clip around the eyes and lets
 //   the memory group spring in after 380ms; reduced motion makes every effect
 //   immediate and stops inertia, auto-spin and blinking.
-import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Text, View } from 'react-native';
-import { Canvas, Picture, type SkPicture } from '@shopify/react-native-skia';
+import { Canvas, Picture } from '@shopify/react-native-skia';
 import { useFocusEffect } from '@react-navigation/native';
 import { useReducedMotion as useInitialMotion } from 'react-native-reanimated';
 import {
@@ -30,6 +31,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { faceOf } from '../../../components/face-colors';
 import { useReducedMotion } from '../../../components/motion';
+import { useSharedPicture } from '../../../components/useSharedPicture';
 import { agentColor, fontStyle, THEMES } from '../../../theme';
 import { agentFaceColor } from '../../bots/avatar-draft';
 import { buildAdjacency } from './graph';
@@ -41,9 +43,9 @@ import { createRevealSignal } from './reveal-signal';
 import { Timeline } from './Timeline';
 import {
   createTreeSpring, defaultTreeCamera, fitTreeMapProjection, isNodeVisibleAtReveal,
-  projectTreeNode, releaseYawVelocity, rotateTreeCamera, smoothTreeValue, stepTreeCameraMotion,
-  stepTreeGaze, stepTreeSpring, treeGazeTarget, treeGroupAppearTarget, treeIntroProgress,
-  layoutTreeMap, TREE_INTRO_MS, zoomTreeCamera,
+  projectTreeNode, releaseYawVelocity, rotateTreeCamera, shouldPaintTreeFrame, smoothTreeValue,
+  stepTreeCameraMotion, stepTreeGaze, stepTreeSpring, treeFrameWantsFullRate, treeGazeTarget,
+  treeGroupAppearTarget, treeIntroProgress, layoutTreeMap, TREE_INTRO_MS, zoomTreeCamera,
   type TreeCamera, type TreeGaze, type TreeMapLayout, type TreeMapNode, type TreeProjectionFrame, type TreeSpring,
 } from './treering';
 import type { NodeHit, Rgb, StarmapGraph } from './types';
@@ -53,31 +55,6 @@ const DOUBLE_TAP_MS = 300;
 const PLAYBACK_MS = 4200;
 const CENTER_RATE = 6;
 const SELECTED_LIFT = 0.07;
-const FRAME_MS = 1000 / 30;
-
-interface PictureHandle {
-  setPicture: (picture: SkPicture | null) => void;
-}
-
-const PictureView = React.forwardRef<PictureHandle, { width: number; height: number }>(function PictureView(
-  { width, height }, ref,
-) {
-  const [picture, setPicture] = useState<SkPicture | null>(null);
-  useImperativeHandle(ref, () => ({ setPicture }), []);
-  // Release the recorded native picture when a new frame replaces it or the
-  // view unmounts (only the current frame stays alive).
-  useEffect(() => {
-    if (!picture) return;
-    return () => {
-      if (typeof picture.dispose === 'function') picture.dispose();
-    };
-  }, [picture]);
-  return (
-    <Canvas style={{ width, height }}>
-      {picture ? <Picture picture={picture} /> : null}
-    </Canvas>
-  );
-});
 
 export interface StarMapNodeTarget {
   id: string;
@@ -156,7 +133,9 @@ export function StarMap({
     accent: resolveRgb(agentColor(agentFaceColor(face.color, face.face), true)),
   }), [face.face, face.color, face.outline]);
 
-  const pictureRef = useRef<PictureHandle | null>(null);
+  const { pictureSV, publish } = useSharedPicture();
+  const publishRef = useRef(publish);
+  publishRef.current = publish;
   const sizeRef = useRef({ w: width, h: height });
   sizeRef.current = { w: width, h: height };
   const pickRef = useRef<(x: number, y: number) => NodeHit | null>(() => null);
@@ -218,6 +197,8 @@ export function StarMap({
 
   // ── Paint / animation scheduler (rAF stops while hidden, blurred, backgrounded or unmounted) ──
   const invalidateRef = useRef<() => void>(() => {});
+  const forceFullRef = useRef(true);
+  const settlingRef = useRef(true);
   const focusedRef = useRef(false);
   const appActiveRef = useRef(AppState.currentState == null || AppState.currentState === 'active');
   const activeRef = useRef(active);
@@ -239,17 +220,30 @@ export function StarMap({
     const frame = (ts: number) => {
       raf = null;
       if (disposed || !visibleRef.current) return;
-      // Allow for sub-millisecond timestamp jitter on 60Hz screens.
-      if (lastPaint !== null && ts - lastPaint < FRAME_MS - 1) {
+      const reduce = reducedRef.current;
+      const selected = selectedIdRef.current;
+      // Drag, pinch, inertia, playback, intro/selection/appear animations follow
+      // the device rAF; only the gentle auto-spin / idle dust uses the ~30fps cap.
+      const fullRate = reduce || forceFullRef.current || treeFrameWantsFullRate({
+        held: heldRef.current,
+        pinch: pinchActiveRef.current,
+        playing: playingRef.current,
+        timeMs: clockRef.current,
+        settling: settlingRef.current,
+        born: bornIdRef.current !== null,
+        selected: !!selected,
+        yawVelocity: yawVelocityRef.current,
+      });
+      if (!shouldPaintTreeFrame(ts, lastPaint, fullRate)) {
         schedule();
         return;
       }
+      forceFullRef.current = false;
       const { w, h } = sizeRef.current;
       if (w <= 0 || h <= 0) return;
       const elapsedMs = lastPaint === null ? 0 : Math.max(0, ts - lastPaint);
       lastPaint = ts;
       const dt = Math.min(0.05, elapsedMs / 1000);
-      const reduce = reducedRef.current;
       // Only visible time counts. Reduced motion finishes the entry permanently.
       clockRef.current = reduce ? Math.max(clockRef.current, TREE_INTRO_MS) : clockRef.current + elapsedMs;
       const timeMs = clockRef.current;
@@ -257,7 +251,6 @@ export function StarMap({
 
       // Camera frame: fit to the visible bands, lift the map while a node/card is selected.
       const base = fitRef.current();
-      const selected = selectedIdRef.current;
       const selectedLift = selected ? Math.max(shiftRef.current, h * SELECTED_LIFT) : 0;
       const targetCenterY = base.centerY - selectedLift;
       const prevCenterY = centerYRef.current;
@@ -265,6 +258,7 @@ export function StarMap({
         ? targetCenterY
         : smoothTreeValue(prevCenterY, targetCenterY, CENTER_RATE, dt);
       centerYRef.current = centerY;
+      const centerSettled = Math.abs(centerY - targetCenterY) <= 0.05;
       const projectionFrame: TreeProjectionFrame = { fit: base.fit, centerX: base.centerX, centerY };
 
       // Orbit camera: drag rotation is applied in the gesture; inertia / auto-spin here.
@@ -287,11 +281,14 @@ export function StarMap({
       const reveal = revealRef.current;
       const nodeShows = nodeShowsRef.current;
       let born: TreeMapNode | null = null;
+      let springsMoving = false;
       for (const node of layoutRef.current.nodes) {
         const shown = groupReady && isNodeVisibleAtReveal(node.ageDays, reveal);
         const target = shown ? 1 : 0;
         const spring = nodeShows.get(node.id) ?? createTreeSpring();
-        nodeShows.set(node.id, reduce ? createTreeSpring(target) : stepTreeSpring(spring, target, dt));
+        const nextSpring = reduce ? createTreeSpring(target) : stepTreeSpring(spring, target, dt);
+        nodeShows.set(node.id, nextSpring);
+        if (nextSpring.value !== target || nextSpring.velocity !== 0) springsMoving = true;
         const previous = previousRevealRef.current;
         if (playingNow && shown && (previous === null || !isNodeVisibleAtReveal(node.ageDays, previous))
           && (!born || node.ageDays < born.ageDays)) born = node;
@@ -310,6 +307,9 @@ export function StarMap({
       const glance = target ? projectTreeNode(target, motion.camera, projectionFrame, reduce ? undefined : timeMs) : null;
       const targetGaze = treeGazeTarget(glance, { x: base.centerX, y: centerY });
       gazeRef.current = stepTreeGaze(gazeRef.current, targetGaze, dt, reduce);
+      const gazeSettled = Math.abs(gazeRef.current.x - targetGaze.x) <= 0.002
+        && Math.abs(gazeRef.current.y - targetGaze.y) <= 0.002;
+      settlingRef.current = !centerSettled || !gazeSettled || springsMoving;
 
       const result = renderTreeMapPicture({
         width: w,
@@ -330,14 +330,16 @@ export function StarMap({
       });
       const { hits, faceContains } = result;
       pickRef.current = (x, y) => pickNodeHitAt(hits, x, y, NODE_HIT_EXTRA, faceContains);
-      if (pictureRef.current) pictureRef.current.setPicture(result.picture);
-      else if (typeof result.picture.dispose === 'function') result.picture.dispose();
+      publishRef.current(result.picture);
 
       // Dust and blinking keep animating even when a selection stops rotation.
       if (!reduce) schedule();
     };
 
-    invalidateRef.current = schedule;
+    invalidateRef.current = () => {
+      forceFullRef.current = true;
+      schedule();
+    };
     schedule();
     return () => {
       disposed = true;
@@ -377,7 +379,7 @@ export function StarMap({
     syncPause();
   }, [active, syncPause]);
 
-  // Release cached native face paths on unmount (pictures are disposed by PictureView).
+  // Release cached native face paths on unmount (pictures are disposed by useSharedPicture).
   useEffect(() => () => {
     disposeTreeMapRenderResources();
   }, []);
@@ -633,7 +635,9 @@ export function StarMap({
           accessibilityHint={imported ? 'タップで選択、ドラッグで回転、ピンチで拡大縮小' : 'タップで選択、長押しで操作メニュー、ドラッグで回転、ピンチで拡大縮小'}
           style={{ width, height }}
         >
-          <PictureView ref={pictureRef} width={width} height={height} />
+          <Canvas style={{ width, height }}>
+            <Picture picture={pictureSV} />
+          </Canvas>
         </View>
       </GestureDetector>
 

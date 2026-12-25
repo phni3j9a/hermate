@@ -208,6 +208,17 @@ export function boardOwnerCards(
   return owners;
 }
 
+/** True when the active column's card data is unchanged (skip ownerCards/setCards work). */
+export function sameBoardCards(a: readonly BoardSceneCard[], b: readonly BoardSceneCard[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!, y = b[i]!;
+    if (x.id !== y.id || x.assignee !== y.assignee || x.stage !== y.stage || x.owner !== y.owner) return false;
+  }
+  return true;
+}
+
 export interface BoardSceneGeometry {
   windowWidth: number;
   windowHeight: number;
@@ -250,6 +261,16 @@ export class BoardScene implements WorldScene {
   drag: BoardSceneDrag | null = null;
   restDrop = 0;
   clip?: Region;
+  /** Owner cards are derived from card data + measured layouts only when either changes. */
+  private owners: Array<BoardSceneCard & BoardSceneCardLayout> = [];
+  private ownersDirty = true;
+  /** Cached window spots; scrolling only shifts rects by the offset delta. */
+  private spots = new Map<string, { rect: BoardSceneRect; stage: string }>();
+  private spotsValid = false;
+
+  activity() {
+    if (this.drag) return 'active' as const;
+  }
 
   /** Scrolling and cell layout both wake the host. Wait for the springs before hiding the last frame. */
   resting(world: AgentWorld): boolean {
@@ -260,21 +281,57 @@ export class BoardScene implements WorldScene {
   }
 
   setGeometry(patch: Partial<BoardSceneGeometry>): void {
-    Object.assign(this.geometry, patch);
+    const prev = this.geometry;
+    const next = { ...prev, ...patch };
+    const structuralChanged = next.windowWidth !== prev.windowWidth || next.windowHeight !== prev.windowHeight
+      || next.listLeft !== prev.listLeft || next.listTop !== prev.listTop
+      || next.columnIndex !== prev.columnIndex || next.columnWidth !== prev.columnWidth
+      || next.columnGap !== prev.columnGap;
+    const offsetChanged = next.scrollY !== prev.scrollY || next.horizontalOffset !== prev.horizontalOffset;
+    if (!structuralChanged && !offsetChanged) return;
+    this.geometry = next;
+    if (structuralChanged || !this.spotsValid || this.ownersDirty) {
+      if (structuralChanged) this.spotsValid = false;
+      return;
+    }
+    // Scroll only: translate the cached window rects by the offset delta (no column/card math).
+    if (!Number.isFinite(next.scrollY) || !Number.isFinite(next.horizontalOffset)) {
+      this.spotsValid = false;
+      return;
+    }
+    const prevScroll = Number.isFinite(prev.scrollY) ? prev.scrollY : 0;
+    const prevHorizontal = Number.isFinite(prev.horizontalOffset) ? prev.horizontalOffset : 0;
+    const dx = prevHorizontal - next.horizontalOffset;
+    const dy = prevScroll - next.scrollY;
+    if (dx !== 0 || dy !== 0) {
+      for (const spot of this.spots.values()) { spot.rect.x += dx; spot.rect.y += dy; }
+    }
   }
 
   setCards(cards: readonly BoardSceneCard[]): void {
+    const same = sameBoardCards(this.cards, cards);
     this.cards = cards;
+    if (same) return;
+    this.ownersDirty = true;
+    this.spotsValid = false;
   }
 
   setCardLayout(taskId: string, contentY: number, height: number): void {
     if (!Number.isFinite(contentY) || !Number.isFinite(height) || !(height > 0)) return;
+    const prev = this.layouts.get(taskId);
+    if (prev && prev.contentY === contentY && prev.height === height) return;
     this.layouts.set(taskId, { contentY, height });
+    this.ownersDirty = true;
+    this.spotsValid = false;
   }
 
   /** Drop measured layouts for cards no longer on the board (keeps off-screen mounted ones). */
   retainCardLayouts(taskIds: ReadonlySet<string>): void {
-    for (const id of [...this.layouts.keys()]) if (!taskIds.has(id)) this.layouts.delete(id);
+    let removed = false;
+    for (const id of [...this.layouts.keys()]) if (!taskIds.has(id)) { this.layouts.delete(id); removed = true; }
+    if (!removed) return;
+    this.ownersDirty = true;
+    this.spotsValid = false;
   }
 
   setDrag(drag: BoardSceneDrag | null): void {
@@ -285,18 +342,27 @@ export class BoardScene implements WorldScene {
     this.restDrop = Number.isFinite(drop) ? Math.max(0, drop) : 0;
   }
 
-  /** Window-space owner spots for the active column. */
+  /** Window-space owner spots for the active column (cached across frames and scroll offsets). */
   ownerSpots(): Map<string, { rect: BoardSceneRect; stage: string }> {
-    const g = this.geometry;
-    const left = boardColumnLeft(g.columnIndex, g.columnWidth, g.windowWidth, g.horizontalOffset, g.columnGap, g.listLeft);
-    const spots = new Map<string, { rect: BoardSceneRect; stage: string }>();
-    for (const card of boardOwnerCards(this.cards, this.layouts)) {
-      spots.set(card.assignee, {
-        rect: boardCardRect(left, g.columnWidth, g.listTop, g.scrollY, card),
-        stage: card.stage,
-      });
+    if (this.ownersDirty) {
+      this.owners = boardOwnerCards(this.cards, this.layouts);
+      this.ownersDirty = false;
+      this.spotsValid = false;
     }
-    return spots;
+    if (!this.spotsValid) {
+      const g = this.geometry;
+      const left = boardColumnLeft(g.columnIndex, g.columnWidth, g.windowWidth, g.horizontalOffset, g.columnGap, g.listLeft);
+      const spots = new Map<string, { rect: BoardSceneRect; stage: string }>();
+      for (const card of this.owners) {
+        spots.set(card.assignee, {
+          rect: boardCardRect(left, g.columnWidth, g.listTop, g.scrollY, card),
+          stage: card.stage,
+        });
+      }
+      this.spots = spots;
+      this.spotsValid = true;
+    }
+    return this.spots;
   }
 
   tick(dt: number, world: AgentWorld): void {

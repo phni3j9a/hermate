@@ -186,14 +186,17 @@ export function KanbanBoard({
   }, [columns, scene]);
   const clip = useMemo(() => boardListClip(listRect), [listRect]);
   useLayoutEffect(() => {
-    scene.clip = clip;
     scene.setCards(owners);
+    invalidate();
+  }, [owners, scene, invalidate]);
+  useLayoutEffect(() => {
+    scene.clip = clip;
     scene.setGeometry({
       windowWidth: window.width, windowHeight: window.height, listLeft: listRect.x, listTop: listRect.y,
       columnIndex: activeIndex, columnWidth: colWidth, scrollY: columnScroll.get(activeColumnId) ?? 0,
     });
     invalidate();
-  }, [owners, activeColumnId, listRect, clip, activeIndex, colWidth, window.width, window.height, columnScroll, scene, invalidate]);
+  }, [activeColumnId, listRect, clip, activeIndex, colWidth, window.width, window.height, columnScroll, scene, invalidate]);
 
   const worldActive = boardSceneActive({
     focused, hidden: worldHidden, hasCards: !!column?.count,

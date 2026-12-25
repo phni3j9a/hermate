@@ -2,6 +2,7 @@
 // 再生/一時停止, a 90日前 → 今日 track with ring ticks, and the 今日 / N日前 readout.
 import { memo, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 
 import { AppIcon, Tap } from '../../../components';
@@ -28,11 +29,24 @@ export const Timeline = memo(function Timeline({
   onTogglePlay,
   playing,
 }: TimelineProps) {
-  const [reveal, setReveal] = useState(() => revealSignal.get());
+  const progress = useSharedValue(() => clamp01(revealSignal.get()));
+  const [shown, setShown] = useState(() => clamp01(revealSignal.get()));
   const [trackW, setTrackW] = useState(0);
   const trackWRef = useRef(0);
 
-  useEffect(() => revealSignal.subscribe(setReveal), [revealSignal]);
+  // Keep the continuously moving track out of React; only the spoken day/percent changes.
+  useEffect(() => {
+    let last = NaN;
+    const update = (value: number) => {
+      progress.set(value);
+      if (Math.round(value * 100) !== Math.round(last * 100) || cutoffLabelForReveal(value) !== cutoffLabelForReveal(last)) {
+        last = value;
+        setShown(value);
+      }
+    };
+    update(revealSignal.get());
+    return revealSignal.subscribe(update);
+  }, [revealSignal, progress]);
 
   const scrubAt = (x: number | undefined) => {
     const w = trackWRef.current;
@@ -48,8 +62,10 @@ export const Timeline = memo(function Timeline({
     onTouchesMove: (e) => scrubAt(e.allTouches[0]?.x),
   });
 
-  const shown = clamp01(reveal);
-  const thumbLeft = Math.max(0, Math.min(Math.max(0, trackW - 20), shown * trackW - 10));
+  const fill = useAnimatedStyle(() => ({ transform: [{ scaleX: progress.value }] }));
+  const thumb = useAnimatedStyle(() => ({
+    transform: [{ translateX: Math.max(0, Math.min(trackW - 20, progress.value * trackW - 10)) }],
+  }));
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48 }}>
@@ -76,8 +92,9 @@ export const Timeline = memo(function Timeline({
           accessibilityActions={[{ name: 'increment', label: '新しい記憶を表示' }, { name: 'decrement', label: '古い記憶だけを表示' }]}
           onAccessibilityAction={(e) => {
             const name = e.nativeEvent.actionName;
-            if (name === 'increment') onScrub(clamp01(shown + 0.05));
-            else if (name === 'decrement') onScrub(clamp01(shown - 0.05));
+            const current = revealSignal.get();
+            if (name === 'increment') onScrub(clamp01(current + 0.05));
+            else if (name === 'decrement') onScrub(clamp01(current - 0.05));
           }}
           onLayout={(e) => {
             const next = e.nativeEvent.layout.width;
@@ -88,7 +105,7 @@ export const Timeline = memo(function Timeline({
         >
           <View pointerEvents="none" style={{ height: 44, justifyContent: 'center' }}>
             <View style={{ height: 8, borderRadius: 4, backgroundColor: TRACK, overflow: 'hidden' }}>
-              <View style={{ width: `${shown * 100}%`, height: 8, borderRadius: 4, backgroundColor: NIGHT_FG }} />
+              <Animated.View style={[{ height: 8, borderRadius: 4, backgroundColor: NIGHT_FG, transformOrigin: 'left' }, fill]} />
             </View>
             {TICKS.map((tick) => (
               <View key={tick} style={{
@@ -97,11 +114,11 @@ export const Timeline = memo(function Timeline({
               }} />
             ))}
             {trackW > 0 ? (
-              <View style={{
-                position: 'absolute', top: 12, left: thumbLeft, width: 20, height: 20, borderRadius: 10,
+              <Animated.View style={[{
+                position: 'absolute', top: 12, left: 0, width: 20, height: 20, borderRadius: 10,
                 backgroundColor: NIGHT_FG, borderWidth: 4, borderColor: '#1B1E24',
                 boxShadow: '0 1px 4px rgba(0, 0, 0, 0.45)',
-              }} />
+              }, thumb]} />
             ) : null}
           </View>
         </View>

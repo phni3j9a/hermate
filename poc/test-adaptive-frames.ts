@@ -80,7 +80,7 @@ assert.ok(!raf && !timer, 'a late timer after blur never restarts the loop');
 const today = new AgentWorld();
 const moon = new MoonScene({
   events: [], selectedIndex: -1, initialHour: 12,
-  geometry: moonGeometry(today.W, today.H, 300), theme: THEMES.light,
+  geometry: moonGeometry(today.W, today.H - 72, 300), theme: THEMES.light,
 });
 today.setScene(moon);
 const extra = today.addMate({ id: 'extra', x: 100, y: 100 });

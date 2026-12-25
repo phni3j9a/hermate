@@ -8,7 +8,7 @@
 // stars and lines. One recorded picture per frame while the map is visible.
 import {
   ClipOp, PaintStyle, Skia, StrokeCap, StrokeJoin, TileMode,
-  type SkCanvas, type SkColor, type SkPath, type SkPaint, type SkPicture,
+  type SkCanvas, type SkColor, type SkPath, type SkPathBuilder, type SkPaint, type SkPicture,
 } from '@shopify/react-native-skia';
 import { EYE_Y } from '../../../components/face-motion';
 import { FACES } from '../../../components/faces';
@@ -23,7 +23,7 @@ import {
   cutoffAgeDaysForReveal, isNodeVisibleAtReveal, layoutTreeLabels, projectTreePoint,
   projectTreeNode, shouldShowSkillLabel, skillSphereRadius, sortTreeDepthItems, treeBlinkAmount,
   treeDepthDim, treeIntroClipRadius, treeLabelPriority, treeRingRadius,
-  type ProjectedPoint, type TreeCamera, type TreeGaze, type TreeLabelSpec,
+  type PlacedTreeLabel, type ProjectedPoint, type TreeCamera, type TreeGaze, type TreeLabelSpec,
   type TreeMapLayout, type TreeMapNode, type TreeProjectionFrame, type TreeSpring,
 } from './treering';
 import type { NodeHit, Rect, Rgb } from './types';
@@ -32,6 +32,20 @@ const NIGHT: Rgb = { r: 27, g: 30, b: 36 };
 const WHITE: Rgb = { r: 255, g: 255, b: 255 };
 const LIGHT_FG: Rgb = { r: 220, g: 223, b: 228 };
 const TAU = Math.PI * 2;
+const LABEL_FONT = { size: 12, weight: '700' } as const;
+const RING_STEPS = 72;
+// Cos/sin of the ring samples are constant; only the radius changes per ring.
+const RING_UNIT_POINTS: readonly { x: number; y: number }[] = Array.from(
+  { length: RING_STEPS + 1 },
+  (_, i) => {
+    const a = (i / RING_STEPS) * TAU;
+    return { x: Math.cos(a), y: Math.sin(a) };
+  },
+);
+// Sub-pixel camera stillness tolerance: reuse ring paths / label placement only
+// while the camera drift is invisible (< ~0.1 screen px).
+const CAMERA_EPS = 2e-4;
+const CENTER_EPS = 0.1;
 const skColor = (c: Rgb, a = 1): SkColor => Float32Array.of(
   Math.max(0, Math.min(255, c.r)) / 255,
   Math.max(0, Math.min(255, c.g)) / 255,
@@ -104,6 +118,7 @@ interface FacePaths {
 }
 
 const faceCache = new Map<string, FacePaths>();
+const skillLabelCache = new WeakMap<TreeMapNode, { source: string; text: string; width: number }>();
 
 function safeDispose(obj: { dispose?: () => void } | null | undefined): void {
   if (typeof obj?.dispose === 'function') obj.dispose();
@@ -114,10 +129,99 @@ function disposeFacePaths(paths: FacePaths): void {
   for (const path of paths.eyes) safeDispose(path);
 }
 
-/** Release cached native face paths on StarMap unmount (pictures are disposed by the view). */
+// One paint / path builder and the last still-camera ring paths are reused across
+// frames; they are disposed with the face path cache on unmount.
+let sharedPaint: SkPaint | null = null;
+let sharedBuilder: SkPathBuilder | null = null;
+
+interface StillCamera {
+  yaw: number;
+  pitch: number;
+  zoom: number;
+}
+
+interface StillFrame {
+  fit: number;
+  centerX: number;
+  centerY: number;
+}
+
+interface RingCacheEntry {
+  ageDays: number;
+  path: SkPath;
+}
+
+interface RingCache {
+  camera: StillCamera;
+  frame: StillFrame;
+  rings: RingCacheEntry[];
+}
+
+let ringCache: RingCache | null = null;
+
+interface LabelCache {
+  layout: TreeMapLayout;
+  width: number;
+  height: number;
+  camera: StillCamera;
+  frame: StillFrame;
+  selectedId: string | null;
+  relatedIds: ReadonlySet<string>;
+  reveal: number;
+  reduceMotion: boolean;
+  shows: number[];
+  offscreen: boolean[];
+  placed: PlacedTreeLabel[];
+}
+
+let labelCache: LabelCache | null = null;
+
+function getSharedPaint(): SkPaint {
+  if (!sharedPaint) {
+    sharedPaint = Skia.Paint();
+    sharedPaint.setAntiAlias(true);
+  }
+  return sharedPaint;
+}
+
+function getSharedBuilder(): SkPathBuilder {
+  if (!sharedBuilder) sharedBuilder = Skia.PathBuilder.Make();
+  return sharedBuilder;
+}
+
+function disposeRingCache(): void {
+  if (!ringCache) return;
+  for (const ring of ringCache.rings) safeDispose(ring.path);
+  ringCache = null;
+}
+
+function sameStillCamera(camera: StillCamera, frame: StillFrame, nextCamera: TreeCamera, nextFrame: TreeProjectionFrame): boolean {
+  return Math.abs(camera.yaw - nextCamera.yaw) <= CAMERA_EPS
+    && Math.abs(camera.pitch - nextCamera.pitch) <= CAMERA_EPS
+    && Math.abs(camera.zoom - nextCamera.zoom) <= CAMERA_EPS
+    && Math.abs(frame.fit - nextFrame.fit) <= CAMERA_EPS
+    && Math.abs(frame.centerX - nextFrame.centerX) <= CENTER_EPS
+    && Math.abs(frame.centerY - nextFrame.centerY) <= CENTER_EPS;
+}
+
+function stillCamera(camera: TreeCamera): StillCamera {
+  return { yaw: camera.yaw, pitch: camera.pitch, zoom: camera.zoom };
+}
+
+function stillFrame(frame: TreeProjectionFrame): StillFrame {
+  return { fit: frame.fit, centerX: frame.centerX, centerY: frame.centerY };
+}
+
+/** Release cached native paths/paint/builder on StarMap unmount (pictures are owned by useSharedPicture). */
 export function disposeTreeMapRenderResources(): void {
   for (const paths of faceCache.values()) disposeFacePaths(paths);
   faceCache.clear();
+  disposeRingCache();
+  labelCache = null;
+  safeDispose(sharedPaint);
+  sharedPaint = null;
+  safeDispose(sharedBuilder);
+  sharedBuilder = null;
 }
 
 function facePaths(faceKey: string, outline?: readonly number[]): FacePaths {
@@ -194,31 +298,40 @@ function drawDust(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene): void {
   }
 }
 
+function ringEntries(scene: TreeMapScene): readonly RingCacheEntry[] {
+  const { camera, frame } = scene;
+  if (ringCache && sameStillCamera(ringCache.camera, ringCache.frame, camera, frame)) {
+    return ringCache.rings;
+  }
+  disposeRingCache();
+  const builder = getSharedBuilder();
+  const rings: RingCacheEntry[] = [];
+  for (const ring of TREE_RINGS) {
+    const radius = treeRingRadius(ring.ageDays);
+    for (let i = 0; i <= RING_STEPS; i++) {
+      const unit = RING_UNIT_POINTS[i]!;
+      const p = projectTreePoint(unit.x * radius, 0, unit.y * radius, camera, frame);
+      if (i === 0) builder.moveTo(p.x, p.y);
+      else builder.lineTo(p.x, p.y);
+    }
+    builder.close();
+    rings.push({ ageDays: ring.ageDays, path: builder.detach() });
+  }
+  ringCache = { camera: stillCamera(camera), frame: stillFrame(frame), rings };
+  return rings;
+}
+
 function drawRings(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent: Rgb): void {
-  const { camera, frame, reveal } = scene;
-  const cutoff = cutoffAgeDaysForReveal(reveal);
+  const cutoff = cutoffAgeDaysForReveal(scene.reveal);
   const ringInk = mixRgb(accent, WHITE, 0.5);
   resetPaint(paint);
   paint.setStyle(PaintStyle.Stroke);
   paint.setStrokeCap(StrokeCap.Round);
   paint.setStrokeJoin(StrokeJoin.Round);
-  for (const ring of TREE_RINGS) {
-    const radius = treeRingRadius(ring.ageDays);
-    const builder = Skia.PathBuilder.Make();
-    const steps = 72;
-    for (let i = 0; i <= steps; i++) {
-      const a = (i / steps) * TAU;
-      const p = projectTreePoint(Math.cos(a) * radius, 0, Math.sin(a) * radius, camera, frame);
-      if (i === 0) builder.moveTo(p.x, p.y);
-      else builder.lineTo(p.x, p.y);
-    }
-    builder.close();
+  for (const ring of ringEntries(scene)) {
     paint.setStrokeWidth(ring.ageDays === 0 ? 2 : 1.2);
     paint.setColor(skColor(ringInk, ring.ageDays + 1e-6 >= cutoff ? 0.5 : 0.14));
-    const path = builder.detach();
-    safeDispose(builder);
-    canvas.drawPath(path, paint);
-    safeDispose(path);
+    canvas.drawPath(ring.path, paint);
   }
 }
 
@@ -245,9 +358,6 @@ function drawLink(
   const cy = (y1 + y2) / 2 + (dx / len) * bend * sign;
   const depth = (source.p.depth + target.p.depth) / 2;
   const depthFade = clamp(0.7 + depth / 800, 0.55, 1);
-  const builder = Skia.PathBuilder.Make();
-  builder.moveTo(x1, y1);
-  builder.quadTo(cx, cy, x2, y2);
   resetPaint(paint);
   paint.setStyle(PaintStyle.Stroke);
   paint.setStrokeCap(StrokeCap.Round);
@@ -255,10 +365,15 @@ function drawLink(
   paint.setColor(lit
     ? skColor(accent, 0.95 * alpha)
     : skColor(LIGHT_FG, (scene.selectedId ? 0.08 : 0.18) * alpha * depthFade));
+  const builder = getSharedBuilder();
+  builder.moveTo(x1, y1);
+  builder.quadTo(cx, cy, x2, y2);
   const path = builder.detach();
-  safeDispose(builder);
-  canvas.drawPath(path, paint);
-  safeDispose(path);
+  try {
+    canvas.drawPath(path, paint);
+  } finally {
+    safeDispose(path);
+  }
 }
 
 function drawFace(
@@ -389,6 +504,17 @@ function drawNodeShape(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, it
   }
 }
 
+function skillLabel(node: TreeMapNode): { text: string; width: number } {
+  const source = node.label || node.id;
+  const cached = skillLabelCache.get(node);
+  if (cached && cached.source === source) return cached;
+  const text = ellipsize((t) => measureText(t, LABEL_FONT), source, 132);
+  const width = measureText(text, LABEL_FONT) + 10;
+  const next = { source, text, width };
+  skillLabelCache.set(node, next);
+  return next;
+}
+
 function drawLabels(
   canvas: SkCanvas,
   paint: SkPaint,
@@ -396,84 +522,117 @@ function drawLabels(
   projected: readonly ProjectedNode[],
   facePoint: ProjectedPoint,
 ): void {
-  const { width, height, frame, camera, reveal } = scene;
-  const font = { size: 12, weight: '700' } as const;
-  const occupied: Rect[] = [];
-  const dimmed: Rect[] = [];
-  const reserve = (x: number, y: number, r: number, target = occupied) => {
-    target.push({ x: x - r, y: y - r, w: 2 * r, h: 2 * r });
-  };
-  reserve(facePoint.x, facePoint.y, Math.max(8, TREE_FACE_RADIUS * facePoint.scale));
-  for (const item of projected) {
-    if (item.show < 0.5 || item.offscreen) continue;
-    const muted = scene.selectedId && !item.selected && !item.related;
-    reserve(item.p.x, item.p.y, item.bound + (item.selected ? 6 : 1), muted ? dimmed : occupied);
-  }
+  const { width, height, frame, camera, reveal, layout } = scene;
+  const reduceMotion = !!scene.reduceMotion;
+  const cached = labelCache;
+  const hit = !!cached
+    && cached.layout === layout
+    && cached.width === width
+    && cached.height === height
+    && cached.selectedId === scene.selectedId
+    && cached.relatedIds === scene.relatedIds
+    && cached.reveal === reveal
+    && cached.reduceMotion === reduceMotion
+    && sameStillCamera(cached.camera, cached.frame, camera, frame)
+    && projected.length === cached.shows.length
+    && projected.every((item, i) => item.show === cached.shows[i] && item.offscreen === cached.offscreen[i]);
 
-  const specs: TreeLabelSpec[] = [];
-  for (const ring of TREE_RINGS) {
-    const r = treeRingRadius(ring.ageDays);
-    const offsets = [0, 0.22, -0.22, 0.42, -0.42, 0.62, -0.62, 0.95, -0.95, 1.3, -1.3, Math.PI];
-    const points = offsets
-      .map((o) => projectTreePoint(
-        Math.sin(camera.yaw + o) * r, 0, Math.cos(camera.yaw + o) * r, camera, frame,
-      ))
-      .filter((p) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
-    specs.push({
-      id: `ring:${ring.key}`,
-      text: ring.label,
-      width: measureText(ring.label, font) + 10,
-      height: 20,
-      points,
-      priority: treeLabelPriority({ kind: 'ring' }),
-      alpha: isNodeVisibleAtReveal(ring.ageDays, reveal) ? 0.9 : 0.45,
-    });
-  }
+  let placed: PlacedTreeLabel[];
+  if (hit && cached) {
+    placed = cached.placed;
+  } else {
+    const occupied: Rect[] = [];
+    const dimmed: Rect[] = [];
+    const reserve = (x: number, y: number, r: number, target = occupied) => {
+      target.push({ x: x - r, y: y - r, w: 2 * r, h: 2 * r });
+    };
+    reserve(facePoint.x, facePoint.y, Math.max(8, TREE_FACE_RADIUS * facePoint.scale));
+    for (const item of projected) {
+      if (item.show < 0.5 || item.offscreen) continue;
+      const muted = scene.selectedId && !item.selected && !item.related;
+      reserve(item.p.x, item.p.y, item.bound + (item.selected ? 6 : 1), muted ? dimmed : occupied);
+    }
 
-  for (const item of projected) {
-    if (item.n.kind !== 'skill' || item.show < 0.5 || item.offscreen
-      || !shouldShowSkillLabel(item.n.useCount, item.related, item.selected)) continue;
-    const text = ellipsize((t) => measureText(t, font), item.n.label || item.n.id, 132);
-    const w = measureText(text, font) + 10;
-    const h = 20;
-    const offset = item.bound + 18;
-    const dx = item.bound + 10 + w / 2;
-    const sx = item.p.x;
-    const sy = item.p.y;
-    const points = [
-      [sx, sy + offset],
-      [sx, sy - offset],
-      [sx + dx, sy],
-      [sx - dx, sy],
-      [sx + dx * 0.8, sy + offset * 0.7],
-      [sx - dx * 0.8, sy + offset * 0.7],
-      [sx + dx * 0.8, sy - offset * 0.7],
-      [sx - dx * 0.8, sy - offset * 0.7],
-    ].map(([x, y]) => ({ x, y }));
-    specs.push({
-      id: `skill:${item.n.id}`,
-      selected: item.selected,
-      text,
-      width: w,
-      height: h,
-      points,
-      priority: treeLabelPriority({
+    const specs: TreeLabelSpec[] = [];
+    for (const ring of TREE_RINGS) {
+      const r = treeRingRadius(ring.ageDays);
+      const offsets = [0, 0.22, -0.22, 0.42, -0.42, 0.62, -0.62, 0.95, -0.95, 1.3, -1.3, Math.PI];
+      const points = offsets
+        .map((o) => projectTreePoint(
+          Math.sin(camera.yaw + o) * r, 0, Math.cos(camera.yaw + o) * r, camera, frame,
+        ))
+        .filter((p) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
+      specs.push({
+        id: `ring:${ring.key}`,
+        text: ring.label,
+        width: measureText(ring.label, LABEL_FONT) + 10,
+        height: 20,
+        points,
+        priority: treeLabelPriority({ kind: 'ring' }),
+        alpha: isNodeVisibleAtReveal(ring.ageDays, reveal) ? 0.9 : 0.45,
+      });
+    }
+
+    for (const item of projected) {
+      if (item.n.kind !== 'skill' || item.show < 0.5 || item.offscreen
+        || !shouldShowSkillLabel(item.n.useCount, item.related, item.selected)) continue;
+      const label = skillLabel(item.n);
+      const w = label.width;
+      const h = 20;
+      const offset = item.bound + 18;
+      const dx = item.bound + 10 + w / 2;
+      const sx = item.p.x;
+      const sy = item.p.y;
+      const points = [
+        [sx, sy + offset],
+        [sx, sy - offset],
+        [sx + dx, sy],
+        [sx - dx, sy],
+        [sx + dx * 0.8, sy + offset * 0.7],
+        [sx - dx * 0.8, sy + offset * 0.7],
+        [sx + dx * 0.8, sy - offset * 0.7],
+        [sx - dx * 0.8, sy - offset * 0.7],
+      ].map(([x, y]) => ({ x, y }));
+      specs.push({
+        id: `skill:${item.n.id}`,
         selected: item.selected,
-        related: item.related,
-        useCount: item.n.useCount,
-        depth: item.p.depth,
-      }),
-      alpha: item.selected || item.related ? 1 : clamp(item.alpha + 0.1, 0, 1),
-    });
+        text: label.text,
+        width: w,
+        height: h,
+        points,
+        priority: treeLabelPriority({
+          selected: item.selected,
+          related: item.related,
+          useCount: item.n.useCount,
+          depth: item.p.depth,
+        }),
+        alpha: item.selected || item.related ? 1 : clamp(item.alpha + 0.1, 0, 1),
+      });
+    }
+
+    placed = layoutTreeLabels(specs, occupied, { width, height }, dimmed);
+    labelCache = {
+      layout,
+      width,
+      height,
+      camera: stillCamera(camera),
+      frame: stillFrame(frame),
+      selectedId: scene.selectedId,
+      relatedIds: scene.relatedIds,
+      reveal,
+      reduceMotion,
+      shows: projected.map((item) => item.show),
+      offscreen: projected.map((item) => item.offscreen),
+      placed,
+    };
   }
 
-  const placed = layoutTreeLabels(specs, occupied, { width, height }, dimmed);
   for (const label of placed) {
     resetPaint(paint);
     paint.setColor(skColor(NIGHT, 0.92));
     canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(label.x, label.y, label.w, label.h), 10, 10), paint);
     drawText(canvas, label.text, label.x + label.w / 2, label.y + label.h / 2, {
-      ...font, color: skColor(LIGHT_FG, label.alpha), align: 'center', baseline: 'middle',
+      ...LABEL_FONT, color: skColor(LIGHT_FG, label.alpha), dynamicAlpha: true, align: 'center', baseline: 'middle',
     });
   }
 }
@@ -485,8 +644,7 @@ export function renderTreeMapPicture(scene: TreeMapScene): TreeMapRenderResult {
   const frame = scene.frame;
   const recorder = Skia.PictureRecorder();
   const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, width, height));
-  const paint = Skia.Paint();
-  paint.setAntiAlias(true);
+  const paint = getSharedPaint();
 
   // 1) Full night sky.
   resetPaint(paint);
@@ -577,7 +735,6 @@ export function renderTreeMapPicture(scene: TreeMapScene): TreeMapRenderResult {
 
   const picture = recorder.finishRecordingAsPicture();
   safeDispose(recorder);
-  safeDispose(paint);
   // Invert drawFace's transform on demand; custom outlines occlude touches
   // just like built-in faces, without testing every star against a path per frame.
   const scale = Math.max(8, TREE_FACE_RADIUS * facePoint.scale) / 50;

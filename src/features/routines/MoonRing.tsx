@@ -2,13 +2,13 @@
 // The shared agent world owns the single Canvas and frame loop; this component only supplies the scene, the full-
 // window underlay (sky, moon, ticks, flags, now badge) drawn right before the real Mates, and the horizontal pan.
 // MoonScene (pure TS) runs inertia, sky easing and rim placement; paper cards and clock stay in TodayScreen above.
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   StyleSheet, View, useWindowDimensions, type LayoutChangeEvent,
 } from 'react-native';
 import {
   ClipOp, PaintStyle, Skia, StrokeCap,
-  type SkCanvas, type SkColor, type SkPaint,
+  type SkCanvas, type SkColor, type SkPaint, type SkPathBuilder, type SkPicture,
 } from '@shopify/react-native-skia';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { faceColors, faceOf } from '../../components';
@@ -20,11 +20,15 @@ import { TAU } from '../agent-world';
 import { WorldSceneLayer, useAgentWorld } from '../agent-world/react';
 import { drawText } from '../memory/starmap/skia-text';
 import {
-  MoonScene, hexRgb, mixRgb, moonGeometry, profileOf, rgbHex, skyTarget, starNight,
+  MoonScene, hexRgb, moonGeometry, profileOf, rgbHex, skyTarget, starNight,
   type MoonRGB,
 } from './moon-scene';
+import {
+  MOON_CRATERS, StablePictureCache, moonGroundKey, moonOverlayKey, moonPalette, safeDispose,
+  type MoonPalette,
+} from './moon-cache';
 
-interface Look { head: string }
+interface Look { head: string; rgb: MoonRGB }
 
 export interface MoonRingProps {
   events: readonly TodayEvent[];
@@ -44,6 +48,7 @@ export interface MoonRingProps {
 const INK: MoonRGB = [56, 58, 66];
 const WHITE: MoonRGB = [255, 255, 255];
 const PAUSED = '#A9ADB8';
+const PAUSED_RGB = hexRgb(PAUSED);
 
 const STARS = Array.from({ length: 135 }, (_, i) => {
   const rnd = (k: number) => {
@@ -52,26 +57,30 @@ const STARS = Array.from({ length: 135 }, (_, i) => {
   };
   return { a: rnd(1) * TAU, r: 1.02 + rnd(2) * 1.6, size: 0.65 + rnd(3) * 1.05 };
 });
-const CRATERS = Array.from({ length: 26 }, (_, i) => ({
-  a: i * 2.4,
-  r: (96 + (i * 67) % 128) / 292,
-  size: (7 + (i * 13) % 22) / 292,
-}));
+const HOUR_LABELS = Array.from({ length: 8 }, (_, i) => String(i * 3));
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 function sk(rgb: MoonRGB, alpha = 1): SkColor {
   return Float32Array.of(clamp(rgb[0], 0, 255) / 255, clamp(rgb[1], 0, 255) / 255, clamp(rgb[2], 0, 255) / 255, clamp(alpha, 0, 1));
 }
-function skHex(hex: string, alpha = 1): SkColor {
-  return sk(hexRgb(hex), alpha);
+const INK_FULL = sk(INK, 1);
+const INK_86 = sk(INK, 0.86);
+const INK_78 = sk(INK, 0.78);
+const WHITE_FULL = sk(WHITE, 1);
+
+// Dynamic colours are written into one buffer and handed to Paint.setColor, which copies
+// synchronously; drawText/label callers use the immutable constants above.
+const COLOR = new Float32Array(4);
+function setPaintColor(paint: SkPaint, rgb: MoonRGB, alpha = 1): void {
+  COLOR[0] = clamp(rgb[0], 0, 255) / 255;
+  COLOR[1] = clamp(rgb[1], 0, 255) / 255;
+  COLOR[2] = clamp(rgb[2], 0, 255) / 255;
+  COLOR[3] = clamp(alpha, 0, 1);
+  paint.setColor(COLOR);
 }
 
 function label(canvas: SkCanvas, text: string, x: number, y: number, size: number, color: SkColor) {
   drawText(canvas, text, x, y, { size, weight: '700', color, align: 'center', baseline: 'middle' });
-}
-
-function safeDispose(obj: { dispose?: () => void } | null | undefined): void {
-  if (typeof obj?.dispose === 'function') obj.dispose();
 }
 
 let sharedPaint: SkPaint | null = null;
@@ -81,6 +90,148 @@ function paintOf(): SkPaint {
     sharedPaint.setAntiAlias(true);
   }
   return sharedPaint;
+}
+
+let sharedBuilder: SkPathBuilder | null = null;
+function builderOf(): SkPathBuilder {
+  if (!sharedBuilder) sharedBuilder = Skia.PathBuilder.Make();
+  return sharedBuilder;
+}
+
+interface MoonOverlay {
+  cx: number;
+  cy: number;
+  R: number;
+  clearBottom: number;
+  rot: number;
+  selectedIndex: number;
+  nowHour: number;
+  nowMs: number;
+  lineWhite: boolean;
+  events: readonly TodayEvent[];
+  looks: ReadonlyMap<string, Look>;
+  palette: MoonPalette;
+}
+
+/** Moon disc, craters, ticks/numbers, flags and the now badge, without the twinkling star field. */
+function drawMoonOverlay(canvas: SkCanvas, paint: SkPaint, o: MoonOverlay): void {
+  const { cx, cy, R, clearBottom, rot, selectedIndex, events: evs, looks: lks, palette } = o;
+  paint.setStyle(PaintStyle.Fill);
+  paint.setAlphaf(1);
+
+  // Moon disc (clipped) with limb highlight and rotating precomputed craters.
+  canvas.save();
+  const disc = Skia.Path.Circle(cx, cy, R);
+  setPaintColor(paint, palette.moon);
+  canvas.drawCircle(cx, cy, R, paint);
+  canvas.clipPath(disc, ClipOp.Intersect, true);
+  setPaintColor(paint, palette.moonLight);
+  canvas.drawCircle(cx - R * 0.055, cy - R * 0.01, R, paint);
+  const base = (-rot / 24) * TAU;
+  const cosBase = Math.cos(base), sinBase = Math.sin(base);
+  for (const c of MOON_CRATERS) {
+    const x = cx + (c.ox * cosBase - c.oy * sinBase) * R;
+    const y = cy + (c.ox * sinBase + c.oy * cosBase) * R;
+    const s = c.size * R;
+    setPaintColor(paint, palette.crater);
+    canvas.drawCircle(x, y, s, paint);
+    setPaintColor(paint, palette.craterLight);
+    canvas.drawCircle(x + s * 0.14, y + s * 0.18, s * 0.8, paint);
+  }
+  canvas.restore();
+  safeDispose(disc);
+
+  // 24 ticks and the 8 three-hour numbers, only on the visible arc around the top.
+  paint.setStyle(PaintStyle.Stroke);
+  paint.setStrokeCap(StrokeCap.Round);
+  paint.setColor(INK_78);
+  for (let hr = 0; hr < 24; hr++) {
+    const a = (hourGap(hr, rot) / 24) * TAU;
+    if (Math.abs(a) > 1.55 || cy - (R - 38) * Math.cos(a) + 12 > clearBottom) continue;
+    canvas.save();
+    canvas.translate(cx, cy);
+    canvas.rotate((a * 180) / Math.PI, 0, 0);
+    paint.setStrokeWidth(hr % 3 === 0 ? 3 : 2);
+    canvas.drawLine(0, -R + 9, 0, -R + (hr % 3 === 0 ? 19 : 14), paint);
+    if (hr % 3 === 0) label(canvas, HOUR_LABELS[hr / 3], 0, -R + 38, 13, INK_86);
+    canvas.restore();
+  }
+
+  // Flags: past (or paused) filled, future outlined in the agent's colour; the selected one a little larger.
+  // Minute schedules can put hundreds of flags in the same pixels. Always draw the selected flag last.
+  let previous = -Infinity;
+  for (let n = 0; n <= evs.length; n++) {
+    if (n === selectedIndex) continue;
+    const i = n === evs.length ? selectedIndex : n;
+    const ev = evs[i];
+    if (!ev) continue;
+    if (i !== selectedIndex && ev.hour - previous < 0.08) continue;
+    previous = ev.hour;
+    const a = (hourGap(ev.hour, rot) / 24) * TAU;
+    if (Math.abs(a) > 1.6) continue;
+    const job = ev.routine;
+    const paused = !job.enabled && job.state !== 'completed';
+    const hue = paused ? PAUSED_RGB : lks.get(profileOf(ev))?.rgb ?? PAUSED_RGB;
+    const past = ev.at <= o.nowMs;
+    const selected = i === selectedIndex;
+    canvas.save();
+    canvas.translate(cx, cy);
+    canvas.rotate((a * 180) / Math.PI + 0.7, 0, 0);
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setStrokeCap(StrokeCap.Round);
+    paint.setStrokeWidth(selected ? 3.2 : 2.6);
+    setPaintColor(paint, o.lineWhite ? WHITE : INK, 0.85);
+    canvas.drawLine(0, -R + 3, 0, -R - 24, paint);
+    const tip = selected ? 19 : 15;
+    const flag = builderOf()
+      .moveTo(1, -R - 24)
+      .lineTo(tip, -R - 19)
+      .lineTo(1, -R - 13)
+      .close()
+      .detach();
+    if (past || paused) {
+      paint.setStyle(PaintStyle.Fill);
+      paint.setAlphaf(1);
+      setPaintColor(paint, hue);
+      canvas.drawPath(flag, paint);
+    } else {
+      paint.setStyle(PaintStyle.Fill);
+      paint.setAlphaf(1);
+      setPaintColor(paint, WHITE);
+      canvas.drawPath(flag, paint);
+      paint.setStyle(PaintStyle.Stroke);
+      paint.setStrokeWidth(2);
+      setPaintColor(paint, hue);
+      canvas.drawPath(flag, paint);
+    }
+    safeDispose(flag);
+    canvas.restore();
+  }
+
+  // Current-time badge inside the rim.
+  const nowA = (hourGap(o.nowHour, rot) / 24) * TAU;
+  if (Math.abs(nowA) < 1.5 && cy - (R - 62) * Math.cos(nowA) + 26 <= clearBottom) {
+    canvas.save();
+    canvas.translate(cx, cy);
+    canvas.rotate((nowA * 180) / Math.PI, 0, 0);
+    const y = -R + 50;
+    paint.setStyle(PaintStyle.Fill);
+    paint.setAlphaf(1);
+    paint.setColor(INK_FULL);
+    const pointer = builderOf()
+      .moveTo(-6, y)
+      .lineTo(0, y - 9)
+      .lineTo(6, y)
+      .close()
+      .detach();
+    canvas.drawPath(pointer, paint);
+    safeDispose(pointer);
+    canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(-23, y - 1, 46, 25), 12.5, 12.5), paint);
+    label(canvas, '現在', 0, y + 12, 13, WHITE_FULL);
+    canvas.restore();
+  }
+  paint.setAlphaf(1);
+  paint.setStyle(PaintStyle.Fill);
 }
 
 export function MoonRing({
@@ -117,7 +268,8 @@ export function MoonRing({
       const row: ProfileRow = profiles.find((p) => p.name === profile) ?? { name: profile, path: '' };
       const meta = readBotMeta(row);
       const face = faceOf(faceKeyOf(row, meta));
-      map.set(profile, { head: faceColors(face, theme, meta.color).head });
+      const head = faceColors(face, theme, meta.color).head;
+      map.set(profile, { head, rgb: hexRgb(head) });
     }
     return map;
   }, [events, profiles, theme]);
@@ -135,6 +287,10 @@ export function MoonRing({
     });
   }
   const scene = sceneRef.current;
+
+  const overlayCacheRef = useRef<StablePictureCache<SkPicture> | null>(null);
+  const overlayCache = overlayCacheRef.current ?? (overlayCacheRef.current = new StablePictureCache<SkPicture>());
+  const paletteRef = useRef<{ key: string; palette: MoonPalette } | null>(null);
 
   useLayoutEffect(() => {
     scene.setEvents(events);
@@ -166,7 +322,14 @@ export function MoonRing({
 
   useLayoutEffect(() => {
     if (active) invalidate();
-  }, [active, scene, invalidate]);
+  }, [active, looks, nowHour, nowMs, bottomPad, invalidate]);
+
+  // The cached underlay Picture is owned entirely by this component's recorder; drop it on
+  // unmount and while inactive so no native recording outlives the layer.
+  useEffect(() => () => overlayCache.dispose(), [overlayCache]);
+  useEffect(() => {
+    if (!active) overlayCache.dispose();
+  }, [active, overlayCache]);
 
   // Full-window underlay drawn right before the shared renderer draws the Mates. Reads refs so the
   // callback never needs to be re-registered per frame; coordinates are window-space (scene.geometry).
@@ -177,6 +340,7 @@ export function MoonRing({
     const evs = eventsRef.current;
     const lks = looksRef.current;
     const dim = dimsRef.current;
+    if (!(dim.w > 0) || !(dim.h > 0)) return;
     const { cx, cy, R } = sc.geometry;
     const rot = sc.rot;
     const ground = sc.ground;
@@ -186,7 +350,7 @@ export function MoonRing({
     paint.setAlphaf(1);
 
     // Sky: eased/dark-harmonized ground fills the whole window behind the UI.
-    paint.setColor(sk(ground));
+    setPaintColor(paint, ground);
     canvas.drawRect(Skia.XYWHRect(0, 0, dim.w, dim.h), paint);
 
     // Night stars twinkle slowly; they rotate with the ring a little slower than the moon.
@@ -194,7 +358,7 @@ export function MoonRing({
     if (night > 0.01) {
       const base = (-rot / 24) * TAU;
       const time = worldRef.current.reducedMotion ? 0 : worldRef.current.t;
-      paint.setColor(sk(WHITE));
+      setPaintColor(paint, WHITE);
       for (const st of STARS) {
         const q = st.a + base * 0.6;
         const x = cx + Math.cos(q) * R * st.r;
@@ -206,118 +370,45 @@ export function MoonRing({
       paint.setAlphaf(1);
     }
 
-    // Moon disc (clipped) with limb highlight and rotating craters.
-    const moon = mixRgb([200, 203, 210], ground, 0.28);
-    const moonLight = mixRgb([246, 246, 248], ground, 0.1);
-    const crater = mixRgb([224, 226, 231], ground, 0.1);
-    const craterLight = mixRgb([233, 235, 239], ground, 0.1);
-    canvas.save();
-    const disc = Skia.Path.Circle(cx, cy, R);
-    paint.setColor(sk(moon));
-    canvas.drawCircle(cx, cy, R, paint);
-    canvas.clipPath(disc, ClipOp.Intersect, true);
-    paint.setColor(sk(moonLight));
-    canvas.drawCircle(cx - R * 0.055, cy - R * 0.01, R, paint);
-    const base = (-rot / 24) * TAU;
-    for (const c of CRATERS) {
-      const q = c.a + base;
-      const x = cx + Math.sin(q) * c.r * R;
-      const y = cy - Math.cos(q) * c.r * R;
-      const s = c.size * R;
-      paint.setColor(sk(crater));
-      canvas.drawCircle(x, y, s, paint);
-      paint.setColor(sk(craterLight));
-      canvas.drawCircle(x + s * 0.14, y + s * 0.18, s * 0.8, paint);
+    const groundKey = moonGroundKey(ground);
+    let cachedPalette = paletteRef.current;
+    if (!cachedPalette || cachedPalette.key !== groundKey) {
+      cachedPalette = { key: groundKey, palette: moonPalette(ground) };
+      paletteRef.current = cachedPalette;
     }
-    canvas.restore();
-    safeDispose(disc);
-
-    // 24 ticks and the 3-hour numbers, only on the visible arc around the top.
-    const ink = sk(INK, 0.78);
-    paint.setStyle(PaintStyle.Stroke);
-    paint.setStrokeCap(StrokeCap.Round);
-    paint.setColor(ink);
-    for (let hr = 0; hr < 24; hr++) {
-      const a = (hourGap(hr, rot) / 24) * TAU;
-      if (Math.abs(a) > 1.55 || cy - (R - 38) * Math.cos(a) + 12 > clearBottom) continue;
-      canvas.save();
-      canvas.translate(cx, cy);
-      canvas.rotate((a * 180) / Math.PI, 0, 0);
-      paint.setStrokeWidth(hr % 3 === 0 ? 3 : 2);
-      canvas.drawLine(0, -R + 9, 0, -R + (hr % 3 === 0 ? 19 : 14), paint);
-      if (hr % 3 === 0) label(canvas, String(hr), 0, -R + 38, 13, sk(INK, 0.86));
-      canvas.restore();
+    const lineWhite = !!(th.dark || night > 0.65);
+    const overlay: MoonOverlay = {
+      cx, cy, R, clearBottom, rot,
+      selectedIndex: sc.selectedIndex,
+      nowHour: nowHourRef.current,
+      nowMs: nowMsRef.current,
+      lineWhite, events: evs, looks: lks,
+      palette: cachedPalette.palette,
+    };
+    const key = moonOverlayKey({
+      width: dim.w, height: dim.h, cx, cy, R, clearBottom, rot, ground,
+      lineWhite, selectedIndex: overlay.selectedIndex, nowHour: overlay.nowHour, nowMs: overlay.nowMs,
+      events: evs, looks: lks,
+    });
+    const cached = overlayCache.lookup(key);
+    if (cached) {
+      canvas.drawPicture(cached);
+    } else if (overlayCache.isStable(key)) {
+      // Moon, ticks, flags and badge are unchanged since the previous frame: record them once.
+      const recorder = Skia.PictureRecorder();
+      const rc = recorder.beginRecording(Skia.XYWHRect(0, 0, dim.w, dim.h));
+      drawMoonOverlay(rc, paint, overlay);
+      const picture = recorder.finishRecordingAsPicture();
+      safeDispose(recorder);
+      overlayCache.store(key, picture);
+      canvas.drawPicture(picture);
+    } else {
+      drawMoonOverlay(canvas, paint, overlay);
     }
-
-    // Flags: past (or paused) filled, future outlined in the agent's colour; the selected one a little larger.
-    // Minute schedules can put hundreds of flags in the same pixels. Always draw the selected flag last.
-    let previous = -Infinity;
-    for (let n = 0; n <= evs.length; n++) {
-      if (n === sc.selectedIndex) continue;
-      const i = n === evs.length ? sc.selectedIndex : n;
-      const ev = evs[i];
-      if (!ev) continue;
-      if (i !== sc.selectedIndex && ev.hour - previous < 0.08) continue;
-      previous = ev.hour;
-      const a = (hourGap(ev.hour, rot) / 24) * TAU;
-      if (Math.abs(a) > 1.6) continue;
-      const job = ev.routine;
-      const paused = !job.enabled && job.state !== 'completed';
-      const hue = paused ? PAUSED : lks.get(profileOf(ev))?.head ?? PAUSED;
-      const past = ev.at <= nowMsRef.current;
-      const selected = i === sc.selectedIndex;
-      canvas.save();
-      canvas.translate(cx, cy);
-      canvas.rotate((a * 180) / Math.PI + 0.7, 0, 0);
-      paint.setStyle(PaintStyle.Stroke);
-      paint.setStrokeCap(StrokeCap.Round);
-      paint.setStrokeWidth(selected ? 3.2 : 2.6);
-      paint.setColor(sk(th.dark || night > 0.65 ? WHITE : INK, 0.85));
-      canvas.drawLine(0, -R + 3, 0, -R - 24, paint);
-      const tip = selected ? 19 : 15;
-      const builder = Skia.PathBuilder.Make().moveTo(1, -R - 24).lineTo(tip, -R - 19).lineTo(1, -R - 13).close();
-      const flag = builder.detach();
-      safeDispose(builder);
-      paint.setAlphaf(1);
-      if (past || paused) {
-        paint.setStyle(PaintStyle.Fill);
-        paint.setColor(skHex(hue));
-        canvas.drawPath(flag, paint);
-      } else {
-        paint.setStyle(PaintStyle.Fill);
-        paint.setColor(sk(WHITE));
-        canvas.drawPath(flag, paint);
-        paint.setStyle(PaintStyle.Stroke);
-        paint.setStrokeWidth(2);
-        paint.setColor(skHex(hue));
-        canvas.drawPath(flag, paint);
-      }
-      safeDispose(flag);
-      canvas.restore();
-    }
-
-    // Current-time badge inside the rim.
-    const nowA = (hourGap(nowHourRef.current, rot) / 24) * TAU;
-    if (Math.abs(nowA) < 1.5 && cy - (R - 62) * Math.cos(nowA) + 26 <= clearBottom) {
-      canvas.save();
-      canvas.translate(cx, cy);
-      canvas.rotate((nowA * 180) / Math.PI, 0, 0);
-      const y = -R + 50;
-      paint.setStyle(PaintStyle.Fill);
-      paint.setAlphaf(1);
-      paint.setColor(sk(INK));
-      const pBuilder = Skia.PathBuilder.Make().moveTo(-6, y).lineTo(0, y - 9).lineTo(6, y).close();
-      const pointer = pBuilder.detach();
-      safeDispose(pBuilder);
-      canvas.drawPath(pointer, paint);
-      safeDispose(pointer);
-      canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(-23, y - 1, 46, 25), 12.5, 12.5), paint);
-      label(canvas, '現在', 0, y + 12, 13, sk(WHITE));
-      canvas.restore();
-    }
+    overlayCache.observe(key);
     paint.setAlphaf(1);
     paint.setStyle(PaintStyle.Fill);
-  }, []);
+  }, [overlayCache]);
 
   const onLayout = useCallback((e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;

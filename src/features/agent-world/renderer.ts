@@ -4,7 +4,7 @@
 // labels stay as React Native views (see TeamView).
 import {
   ClipOp, PaintStyle, Skia, StrokeCap, StrokeJoin,
-  type SkCanvas, type SkColor, type SkImage, type SkPaint, type SkPath, type SkPicture,
+  type SkCanvas, type SkColor, type SkImage, type SkPaint, type SkPath, type SkPathBuilder, type SkPicture,
 } from '@shopify/react-native-skia';
 import { clamp, lerp, TAU } from './constants';
 import { COS, RING_POINTS, SIN } from './outline';
@@ -25,17 +25,40 @@ export type WorldPhotos = ReadonlyMap<string, SkImage>;
 const mix = (a: RGB, b: RGB, t: number): RGB => [
   lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t),
 ];
-const skColor = (c: RGB, a = 1): SkColor => Float32Array.of(
-  clamp(c[0], 0, 255) / 255, clamp(c[1], 0, 255) / 255, clamp(c[2], 0, 255) / 255, clamp(a, 0, 1),
-);
 
-/** The 96-point quadratic outline (mock Mate.path()). */
+// One PathBuilder and one dynamic colour buffer for the whole renderer. Both are only
+// handed to APIs that copy synchronously (detach() consumes the builder; Paint.setColor
+// copies the colour), so later reuse cannot change an already-recorded draw.
+let sharedBuilder: SkPathBuilder | null = null;
+function builderOf(): SkPathBuilder {
+  if (!sharedBuilder) sharedBuilder = Skia.PathBuilder.Make();
+  return sharedBuilder;
+}
+
+const COLOR = new Float32Array(4);
+function setColor(paint: SkPaint, c: RGB, a = 1): void {
+  COLOR[0] = clamp(c[0], 0, 255) / 255;
+  COLOR[1] = clamp(c[1], 0, 255) / 255;
+  COLOR[2] = clamp(c[2], 0, 255) / 255;
+  COLOR[3] = clamp(a, 0, 1);
+  paint.setColor(COLOR);
+}
+
+function safeDispose(obj: { dispose?: () => void } | null | undefined): void {
+  if (typeof obj?.dispose === 'function') obj.dispose();
+}
+
+/** The 96-point quadratic outline (mock Mate.path()); tiny Mates keep a smooth 48-point subset. */
 function outlinePath(m: Mate): SkPath {
   const X = m.px, Y = m.py;
-  const b = Skia.PathBuilder.Make();
-  b.moveTo((X[N - 1] + X[0]) / 2, (Y[N - 1] + Y[0]) / 2);
-  for (let i = 0; i < N; i++) {
-    const j = i + 1 === N ? 0 : i + 1;
+  const step = m.R.x < 42 && m.e.x < 0.01 ? 2 : 1;
+  const n = N / step;
+  const b = builderOf();
+  const last = (n - 1) * step;
+  b.moveTo((X[last] + X[0]) / 2, (Y[last] + Y[0]) / 2);
+  for (let k = 0; k < n; k++) {
+    const i = k * step;
+    const j = ((k + 1) % n) * step;
     b.quadTo(X[i], Y[i], (X[i] + X[j]) / 2, (Y[i] + Y[j]) / 2);
   }
   b.close();
@@ -64,6 +87,7 @@ function drawPhotoFace(canvas: SkCanvas, m: Mate, world: AgentWorld, image: SkIm
   paint.setStyle(PaintStyle.Fill);
   drawImageFit(canvas, image, x - q, y - q, q * 2, e, paint);
   canvas.restore();
+  safeDispose(clip);
 }
 
 /** Group body: real members' mini outlines + eyes inside (mock Mate.drawCrew()). */
@@ -88,7 +112,7 @@ function drawCrew(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
     const x = lerp(cx + Math.cos(a) * V * k, world.face.x + (i - (n - 1) / 2) * (n > 4 ? 38 : 50), e);
     const y = lerp(cy + Math.sin(a) * V * k + wob, world.face.y, e);
 
-    const b = Skia.PathBuilder.Make();
+    const b = builderOf();
     for (let j = 0; j < 32; j++) {
       const q = j * 3, p = member.goal[q] * r;
       const px = x + COS[q] * p, py = y + SIN[q] * p;
@@ -96,34 +120,40 @@ function drawCrew(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
     }
     b.close();
     const path = b.detach();
-    const fill = skColor(member.rgb);
     paint.setAlphaf(1);
     paint.setStrokeJoin(StrokeJoin.Round);
     paint.setStrokeCap(StrokeCap.Round);
     paint.setStyle(PaintStyle.Fill);
-    paint.setColor(fill);
+    setColor(paint, member.rgb);
     canvas.drawPath(path, paint);
     paint.setStyle(PaintStyle.Stroke);
     paint.setStrokeWidth(r * 0.1);
     canvas.drawPath(path, paint);
+    safeDispose(path);
 
     const shut = member.state === 'sleep' || m.dozing;
     const bl = !world.reducedMotion && t - member.blink < 0.14 ? 0.2 : 1;
     const gx = m.gx.x * r * 0.1, gy = m.gy.x * r * 0.08;
     paint.setStyle(PaintStyle.Stroke);
-    paint.setColor(skColor(mix(INK, INKN, world.dark.x)));
+    setColor(paint, mix(INK, INKN, world.dark.x));
     paint.setStrokeWidth(r * (shut ? 0.12 : 0.2));
     paint.setStrokeCap(StrokeCap.Round);
     for (const s of [-1, 1]) {
-      const eye = Skia.PathBuilder.Make();
+      const ex = x + s * r * 0.3;
       if (shut) {
-        eye.moveTo(x + s * r * 0.3 - r * 0.14, y);
-        eye.quadTo(x + s * r * 0.3, y + r * 0.14, x + s * r * 0.3 + r * 0.14, y);
+        const eye = builderOf()
+          .moveTo(ex - r * 0.14, y)
+          .quadTo(ex, y + r * 0.14, ex + r * 0.14, y)
+          .detach();
+        canvas.drawPath(eye, paint);
+        safeDispose(eye);
       } else {
-        eye.moveTo(x + s * r * 0.28 + gx, y - r * 0.15 * bl + gy);
-        eye.lineTo(x + s * r * 0.28 + gx, y + r * 0.15 * bl + gy);
+        canvas.drawLine(
+          x + s * r * 0.28 + gx, y - r * 0.15 * bl + gy,
+          x + s * r * 0.28 + gx, y + r * 0.15 * bl + gy,
+          paint,
+        );
       }
-      canvas.drawPath(eye.detach(), paint);
     }
   }
 }
@@ -144,15 +174,15 @@ function drawEyes(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
   const sl = clamp(m.sleep.x, 0, 1.1) * (1 - hp);
   const op = Math.max(0, 1 - hp - sl);
   const ink = mix(mix(INK, INKN, world.dark.x), mix(m.tint, WHITE, 0.12), e * world.dark.x);
-  const inkColor = skColor(ink);
 
   canvas.save();
   canvas.translate(cx + ox, cy + oy);
   canvas.rotate((m.rot.x * (1 - e) * 180) / Math.PI, 0, 0);
   paint.setStyle(PaintStyle.Stroke);
-  paint.setColor(inkColor);
+  setColor(paint, ink);
   paint.setStrokeCap(StrokeCap.Round);
   paint.setAlphaf(1);
+  const straight = hp + sl < 0.01;
   for (const s of [-1, 1]) {
     const near = 1 + m.gx.x * s * 0.07;
     const tall = (h - w) / 2, a = h * 0.36;
@@ -164,8 +194,16 @@ function drawEyes(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
     const p0x = -a * (hp + sl) * s, p0y = -tall * op + h * 0.12 * hp - h * 0.04 * sl;
     const p1x = 0, p1y = -h * 0.5 * hp + h * 0.3 * sl;
     const p2x = a * (hp + sl) * s, p2y = tall * op + h * 0.12 * hp - h * 0.04 * sl;
-    const path = Skia.PathBuilder.Make().moveTo(p0x, p0y).quadTo(p1x, p1y, p2x, p2y).detach();
-    canvas.drawPath(path, paint);
+    if (straight) {
+      canvas.drawLine(p0x, p0y, p2x, p2y, paint);
+    } else {
+      const path = builderOf()
+        .moveTo(p0x, p0y)
+        .quadTo(p1x, p1y, p2x, p2y)
+        .detach();
+      canvas.drawPath(path, paint);
+      safeDispose(path);
+    }
     canvas.restore();
   }
   canvas.restore();
@@ -176,7 +214,7 @@ function drawEyes(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
     const my = cy + lerp(R * 0.5, world.face.h * 1.5, e);
     const rx = mw * (0.35 + 0.65 * mo), ry = mw * 0.95 * mo;
     paint.setStyle(PaintStyle.Fill);
-    paint.setColor(inkColor);
+    setColor(paint, ink);
     paint.setAlphaf(1);
     canvas.drawOval(Skia.XYWHRect(cx - rx, my - ry, rx * 2, ry * 2), paint);
   }
@@ -194,12 +232,12 @@ function drawMate(canvas: SkCanvas, m: Mate, world: AgentWorld, photos: WorldPho
   canvas.save();
   paint.setAlphaf(1);
   paint.setStyle(PaintStyle.Fill);
-  paint.setColor(skColor(shade));
+  setColor(paint, shade);
   canvas.drawPath(outer, paint);
   if (e < 0.98) {
     canvas.clipPath(outer, ClipOp.Intersect, true);
     const o = R * 0.085 * (1 - e);
-    paint.setColor(skColor(body));
+    setColor(paint, body);
     canvas.save();
     canvas.translate(-o, -o * 1.25);
     canvas.drawPath(outer, paint);
@@ -211,6 +249,7 @@ function drawMate(canvas: SkCanvas, m: Mate, world: AgentWorld, photos: WorldPho
     }
   }
   canvas.restore();
+  safeDispose(outer);
 
   if (m.members) drawCrew(canvas, m, world, paint);
   else if (photo) drawPhotoFace(canvas, m, world, photo, paint);
@@ -252,6 +291,6 @@ export function renderWorldPicture(
   const viewport = clip ?? { x0: 0, y0: 0, x1: width, y1: height };
   for (const m of order) if (!m.outside(viewport)) drawMate(canvas, m, world, photos, paint);
   const picture = recorder.finishRecordingAsPicture();
-  if (typeof recorder?.dispose === 'function') recorder.dispose();
+  safeDispose(recorder);
   return picture;
 }

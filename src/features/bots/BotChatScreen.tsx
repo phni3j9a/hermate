@@ -9,7 +9,7 @@
 // submission (logic/submission.ts, shared with the normal chat). S-7: the reasoning as delivered folds under its
 // turn, and the header's context ring opens the normal chat's context sheet (breakdown, compaction).
 import { useFocusEffect } from '@react-navigation/native';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useReducedMotion as useInitialMotion, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -72,6 +72,7 @@ import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/t
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend, type QuickSend } from './quick-send';
+import { applyStreamFrames, DeltaBatcher, isStreamDelta, type StreamFrame } from './stream-batch';
 import { BotAvatar } from './BotAvatar';
 import { guardMessage } from './bot-actions';
 import { currentAccount } from '../../storage/account-data';
@@ -381,7 +382,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   if (checking) {
     return (
       <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <ChatBackdrop profile={profile} scene={pendingScene} bot={bot} look={shellLook} ground={agentSurface(shellLook.color, theme)} />
+        <ChatBackdrop profile={profile} scene={pendingScene} ground={agentSurface(shellLook.color, theme)} />
         <Spinner size={24} />
       </View>
     );
@@ -422,10 +423,12 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 }
 
 /** Also expand during the archived-session lookup, without mounting the writable conversation early. */
-function ChatBackdrop({ profile, scene, bot, look, ground, running = false }: {
-  profile: string; scene: ChatScene; bot: ReturnType<typeof useBot>; look: ReturnType<typeof agentLook>;
-  ground: string; running?: boolean;
+const ChatBackdrop = memo(function ChatBackdrop({ profile, scene, ground, running = false }: {
+  profile: string; scene: ChatScene; ground: string; running?: boolean;
 }) {
+  const bot = useBot(profile);
+  const look = useMemo(() => agentLook(bot.row ?? { name: profile, path: '' }, bot.meta), [bot.row, profile]);
+  const avatars = useMemo(() => [{ id: profile, row: bot.row, meta: bot.meta }], [profile, bot.row]);
   const worldActive = useAgentWorldFocus();
   const { world, scene: worldScene, invalidate } = useAgentWorld();
   const { faceY } = chatHeaderLayout(useSafeAreaInsets().top);
@@ -463,9 +466,8 @@ function ChatBackdrop({ profile, scene, bot, look, ground, running = false }: {
     };
   }, [worldActive, scene, world, worldScene, invalidate, profile, bot.name, bot.tag, look.face, look.color, look.darkColor, outlineKey, faceY]);
 
-  return <WorldSceneLayer active={worldActive} scene={scene} ground={ground}
-    avatars={[{ id: profile, row: bot.row, meta: bot.meta }]} />;
-}
+  return <WorldSceneLayer active={worldActive} scene={scene} ground={ground} avatars={avatars} />;
+});
 
 interface BotConversationProps {
   navigation: BotsStackScreenProps<'BotChat'>['navigation'];
@@ -534,6 +536,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const [cards, setCards] = useState<Prompt[]>([]);
   const reducedMotion = useReducedMotion(useInitialMotion());
   const [cardMotions, setCardMotions] = useState<CardMotionItem[]>([]);
+  useLayoutEffect(() => {
+    const scene = chatScene.current!;
+    scene.cardsMoving = cardMotions.length > 0;
+    invalidate();
+  }, [cardMotions.length, invalidate]);
   const motionSeq = useRef(0);
   const mouthOwner = useRef<number | null>(null);
   const answering = useRef(new WeakSet<Prompt>());
@@ -612,6 +619,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const openSeq = useRef(0), loadSeq = useRef(0), alive = useRef(true), snapped = useRef(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const approvalGazeRef = useRef(new Map<object, Point>());
+  // Streaming deltas coalesce into one tail update; immediate frames flush what is pending first.
+  const streamQueue = useRef<DeltaBatcher<StreamFrame> | null>(null);
+  if (!streamQueue.current) {
+    streamQueue.current = new DeltaBatcher<StreamFrame>((frames) => {
+      if (!alive.current) return;
+      setTail((t) => applyStreamFrames(t, frames));
+    });
+  }
 
 
   const setSceneCue = useCallback((cue: Parameters<ChatScene['setCue']>[0]) => {
@@ -870,6 +885,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
+        // A reconnect snapshot must settle pending text too, not resurrect it 40ms later.
+        streamQueue.current?.flush();
         setTail((t) => resumeTail(t, seen, idle, started, list, checked));
         const cur = ownRef.current;
         if (cur && cur.submission !== o?.submission) { /* sent during this open: its own answer settles it */ }
@@ -903,6 +920,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       const owner = storedId || id || null;
       if (sid.current !== id || storedSid.current !== owner) {
         // Keep the old transcript visible but inert until a page for the new session arrives.
+        streamQueue.current?.clear();
         sid.current = id;
         setRuntimeSessionId(writable ? id ?? null : null);
         storedSid.current = owner;
@@ -969,6 +987,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     if (!cardsRef.current.length) reportAttention(profile, false, '', false, attentionKey);
   }, [profile, attentionKey]);
 
+  // A same-session resubscribe must not drop the last delta.
+  useEffect(() => () => streamQueue.current?.clear(), []);
+
   useEffect(() => client.onEvent((e) => {
     if (e.profile && e.profile !== profile) return;
     const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
@@ -981,6 +1002,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       if (mark) marks.current.set(e.session_id, mark);
     }
     if (!sid.current || e.session_id !== sid.current) return;
+    const streaming = isStreamDelta(type);
+    if (!streaming) streamQueue.current?.flush();
     // Chat live panel auto-open: prefer tool.generating (names the upcoming tool) and tool.start, but only for
     // a fresh live frame of this session; replayed/resumed frames are rejected by the pure policy.
     if ((type === 'tool.start' || type === 'tool.generating') && liveRef.current) {
@@ -1016,8 +1039,13 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       else if (busyRef.current && typeof p.execution_generation === 'number') setBusy(true);
       if (Array.isArray(p.pending)) publishPending(sid.current, p.pending, e.seq !== undefined && p.running !== false);
     }
+    if (streaming) {
+      if (id && ended.current.has(id)) return;
+      if (id) streamQueue.current?.push({ id, type, payload: p, ts: Date.now() / 1000 });
+      return;
+    }
     switch (e.type) {
-      case 'message.start': case 'message.delta': case 'message.interim': case 'reasoning.delta': case 'thinking.delta':
+      case 'message.start': case 'message.interim':
       case 'tool.generating': case 'tool.start': case 'tool.progress': case 'tool.complete': case 'status.update':
       case 'subagent.spawn_requested': case 'subagent.start': case 'subagent.thinking':
       case 'subagent.tool': case 'subagent.progress': case 'subagent.complete': {
@@ -1937,7 +1965,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     <ArtifactHost><View style={{ flex: 1 }}
       onTouchStart={(e) => updatePointer(e.nativeEvent.pageX, e.nativeEvent.pageY)}
       onTouchMove={(e) => updatePointer(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
-      <ChatBackdrop profile={profile} scene={chatScene.current} bot={bot} look={look} ground={pageBg} running={running} />
+      <ChatBackdrop profile={profile} scene={chatScene.current} ground={pageBg} running={running} />
       <Animated.View style={[{ flex: 1, marginTop: headerBottom }, contentFade]}>
         {phase === 'ready' && data.length ? (
           <FlatList

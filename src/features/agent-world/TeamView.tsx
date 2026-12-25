@@ -16,7 +16,7 @@ import {
   LABEL_LINE_SIZE, LABEL_NAME_SIZE, LABEL_REPLY_TEXT, TeamScene, lineOf,
   type LabelLayout, type Mate, type Region, type RowTarget, type ViewState,
 } from './index';
-import { LABEL_LINE_HEIGHT } from './labels';
+import { LABEL_LINE_HEIGHT, nextLabelPosition, type LabelPosition } from './labels';
 import { pointInView } from './team-feed';
 import type { FeedLookSource } from './team-feed';
 
@@ -95,15 +95,20 @@ const SMALL_BOX: LabelBox = { tier: 'small', height: 23, lineCount: 0, showReply
 
 function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, onMenu }: TeamLabelProps) {
   const id = item.id;
-  const position = useSharedValue({ x: 0, y: 0, width: 0, opacity: 0 });
+  const position = useSharedValue<LabelPosition>({ x: 0, y: 0, width: 0, opacity: 0 });
+  const written = useRef<LabelPosition>({ x: 0, y: 0, width: 0, opacity: 0 });
   const boxRef = useRef<LabelBox>(SMALL_BOX);
   const [box, setBox] = useState<LabelBox>(SMALL_BOX);
 
   // Only width/position animate per frame; text metrics update React state only when
   // the tier or actual preview line count changes (no native text measurement loop).
+  // Width snaps to 2 dp steps and SharedValues are written only after a visible change.
   const sync = useCallback((layout: LabelLayout) => {
-    const { x, y, width, opacity } = layout;
-    position.value = { x, y, width, opacity };
+    const next = nextLabelPosition(written.current, layout);
+    if (next) {
+      written.current = next;
+      position.value = next;
+    }
     const { tier, height, lineCount, showReply } = layout;
     if (boxRef.current.tier !== tier || boxRef.current.height !== height) {
       boxRef.current = { tier, height, lineCount, showReply };
@@ -240,8 +245,12 @@ export function TeamView({
 
   useLayoutEffect(() => {
     scene.feedLook = feedLook;
-    return () => { if (scene.feedLook === feedLook) scene.feedLook = null; };
-  }, [feedLook, scene]);
+    invalidate();
+    return () => {
+      if (scene.feedLook === feedLook) scene.feedLook = null;
+      invalidate();
+    };
+  }, [feedLook, scene, invalidate]);
 
   const labelSyncsRef = useRef(new Map<string, (layout: LabelLayout) => void>());
 

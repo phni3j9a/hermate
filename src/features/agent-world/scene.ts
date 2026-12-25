@@ -2,10 +2,11 @@
 // Implements WorldScene so AgentWorld.frame(dt) drives it; drawing stays in the host.
 import { headline as headlineText } from './headline';
 import { labelLayout, type LabelLayout } from './labels';
+import { RING_POINTS } from './outline';
 import { hitTest, jostle, toward, type HeldMate } from './jostle';
 import type { AgentWorld } from './world';
 import type { Mate } from './mate';
-import type { Point, Region } from './types';
+import type { Point, Region, ViewState } from './types';
 import type { FeedLookSource } from './team-feed';
 
 export interface TeamSceneOptions {
@@ -17,6 +18,57 @@ export interface TeamSceneOptions {
 /** A list-row centre in the same coordinates as the Team view (mock home.rows). */
 export interface RowTarget { x: number; y: number; radius?: number; }
 export type RowTargets = ReadonlyMap<string, RowTarget>;
+
+/** Skip the 96-point label scan while a mate's label inputs stay within a sub-pixel band. */
+const LABEL_GEOM_EPS = 0.25;
+const LABEL_SAMPLE_STRIDE = 6;
+
+interface LabelOptionsSnapshot {
+  view: ViewState; asking: boolean; picked: Mate | null; many: boolean; flying: boolean;
+}
+
+interface LabelMemo {
+  layout: LabelLayout;
+  name: string; role: string; state: Mate['state']; doing: string | null | undefined; line: string;
+  members: boolean; away: boolean;
+  view: ViewState; asking: boolean; hasPicked: boolean; picked: boolean; many: boolean; flying: boolean;
+  x: number; y: number; ox: number; oy: number; vis: number; R: number;
+  e: boolean; mouth: boolean; small: boolean;
+  r18: number; r24: number; r30: number;
+  px: number[]; py: number[];
+}
+
+function labelMemoOf(m: Mate, layout: LabelLayout, opts: LabelOptionsSnapshot): LabelMemo {
+  const px: number[] = [], py: number[] = [];
+  for (let i = 0; i < RING_POINTS; i += LABEL_SAMPLE_STRIDE) { px.push(m.px[i]!); py.push(m.py[i]!); }
+  return {
+    layout, name: m.name, role: m.role, state: m.state, doing: m.doing, line: m.line,
+    members: !!m.members, away: m.away,
+    view: opts.view, asking: opts.asking, hasPicked: !!opts.picked, picked: opts.picked === m,
+    many: opts.many, flying: opts.flying,
+    x: m.x, y: m.y, ox: m.ox, oy: m.oy, vis: m.vis, R: m.R.x,
+    e: m.e.x > 0.06, mouth: m.mouth.x > 0.1, small: m.vis < 26,
+    r18: m.r[18]!, r24: m.r[24]!, r30: m.r[30]!, px, py,
+  };
+}
+
+function labelMemoChanged(memo: LabelMemo, m: Mate, opts: LabelOptionsSnapshot): boolean {
+  if (memo.name !== m.name || memo.role !== m.role || memo.state !== m.state
+    || memo.doing !== m.doing || memo.line !== m.line || memo.members !== !!m.members || memo.away !== m.away
+    || memo.view !== opts.view || memo.asking !== opts.asking || memo.hasPicked !== !!opts.picked
+    || memo.picked !== (opts.picked === m) || memo.many !== opts.many || memo.flying !== opts.flying
+    || memo.e !== (m.e.x > 0.06) || memo.mouth !== (m.mouth.x > 0.1) || memo.small !== (m.vis < 26)
+    || (memo.vis > 68) !== (m.vis > 68) || (memo.vis > 96) !== (m.vis > 96)) return true;
+  if (Math.abs(m.x - memo.x) >= LABEL_GEOM_EPS || Math.abs(m.y - memo.y) >= LABEL_GEOM_EPS
+    || Math.abs(m.ox - memo.ox) >= LABEL_GEOM_EPS || Math.abs(m.oy - memo.oy) >= LABEL_GEOM_EPS
+    || Math.abs(m.vis - memo.vis) >= LABEL_GEOM_EPS || Math.abs(m.R.x - memo.R) >= LABEL_GEOM_EPS
+    || Math.abs(m.r[18]! - memo.r18) >= LABEL_GEOM_EPS || Math.abs(m.r[24]! - memo.r24) >= LABEL_GEOM_EPS
+    || Math.abs(m.r[30]! - memo.r30) >= LABEL_GEOM_EPS) return true;
+  for (let i = 0, k = 0; i < RING_POINTS; i += LABEL_SAMPLE_STRIDE, k++) {
+    if (Math.abs(m.px[i]! - memo.px[k]!) >= LABEL_GEOM_EPS || Math.abs(m.py[i]! - memo.py[k]!) >= LABEL_GEOM_EPS) return true;
+  }
+  return false;
+}
 
 /**
  * Pure Team-screen scene helper.
@@ -41,7 +93,11 @@ export class TeamScene {
   private wasStill = false;
   private count = -1;
   private regionSig = '';
-  private layouts = new WeakMap<Mate, LabelLayout>();
+  private labelMemos = new WeakMap<Mate, LabelMemo>();
+
+  activity() {
+    if (this.drag || this.feedLook?.current || (this.rows && !this.rowsSettled)) return 'active' as const;
+  }
 
   constructor(options: TeamSceneOptions) {
     this.regionSource = options.region;
@@ -98,7 +154,7 @@ export class TeamScene {
   }
 
   labelFor(m: Mate): LabelLayout | undefined {
-    return this.layouts.get(m);
+    return this.labelMemos.get(m)?.layout;
   }
 
   headline(world: AgentWorld): string {
@@ -168,13 +224,20 @@ export class TeamScene {
 
     const many = shown.length > 9;
     for (const m of shown) {
-      const layout = labelLayout(m, { view, asking, picked, many });
-      if (flying?.id === m.id) layout.opacity = 0;
-      this.layouts.set(m, layout);
+      const opts: LabelOptionsSnapshot = { view, asking, picked, many, flying: flying?.id === m.id };
+      const memo = this.labelMemos.get(m);
+      let layout: LabelLayout;
+      if (memo && !labelMemoChanged(memo, m, opts)) {
+        layout = memo.layout;
+      } else {
+        layout = labelLayout(m, { view, asking, picked, many });
+        if (opts.flying) layout.opacity = 0;
+        this.labelMemos.set(m, labelMemoOf(m, layout, opts));
+      }
       m.eyeUp.t = layout.eyeUp;
       m.crewUp = layout.crewUp;
     }
-    for (const m of world.mates) if (m.away) this.layouts.delete(m);
+    for (const m of world.mates) if (m.away) this.labelMemos.delete(m);
     this.wasStill = still;
   }
 
