@@ -264,6 +264,7 @@ export class DemoBackend {
   private profileState = new Map<string, ProfileState>();
   private reasoning = new Map<string, string>();
   private approvalModes = new Map<string, DemoApprovalMode>();
+  private botDesktopAutoStart = new Map<string, boolean>();
   private serviceTiers = new Map<string, 'normal' | 'fast'>();
   private jobs: JobRecord[] = [];
   private jobRuns = new Map<string, string[]>();
@@ -952,7 +953,10 @@ export class DemoBackend {
     if (route.startsWith('/api/plugins/kanban/')) return this.kanban.http(route, method, params, init);
     if (method === 'PUT' && route === '/api/config') {
       const body = init?.body ? JSON.parse(String(init.body)) as {
-        config?: { agent?: { reasoning_effort?: unknown }; approvals?: { mode?: unknown } };
+        config?: {
+          agent?: { reasoning_effort?: unknown }; approvals?: { mode?: unknown };
+          bot_desktop?: { auto_start?: unknown };
+        };
       } : undefined;
       const raw = body?.config?.agent?.reasoning_effort;
       if (typeof raw === 'string' || typeof raw === 'boolean') this.reasoning.set(profile, String(raw));
@@ -961,6 +965,8 @@ export class DemoBackend {
         const mode = modeRaw.trim().toLowerCase();
         if (mode === 'manual' || mode === 'smart' || mode === 'off') this.approvalModes.set(profile, mode);
       }
+      const autoStart = body?.config?.bot_desktop?.auto_start;
+      if (typeof autoStart === 'boolean') this.botDesktopAutoStart.set(profile, autoStart);
       return json({ ok: true });
     }
     if (method !== 'GET' && /^\/api\/cron\/jobs\//.test(route)) return json(this.cronWrite(route, params, init));
@@ -1069,6 +1075,7 @@ export class DemoBackend {
       case '/api/config': return json({
         agent: { reasoning_effort: this.reasoning.get(profile) ?? 'medium' },
         approvals: { mode: this.approvalModes.get(profile) ?? 'smart' },
+        bot_desktop: { auto_start: this.botDesktopAutoStart.get(profile) ?? false },
         memory: {
           memory_enabled: true, user_profile_enabled: true,
           memory_char_limit: DEMO_MEMORY_LIMITS.memory, user_char_limit: DEMO_MEMORY_LIMITS.profile,

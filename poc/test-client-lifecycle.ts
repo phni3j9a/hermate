@@ -123,6 +123,7 @@ try {
   await assert.rejects(client.writeRpc('session.create', { profile: 'default' }), /Test authority/);
   await client.requestJson('/api/sessions?profile=hermate-test');
   assert.deepEqual(saves.at(-1), { ...auth, mode: 'cookie', cookies: { sid: 'b' } });
+  await assert.rejects(client.requestHttp('/api/not-found?profile=hermate-test'), (e: unknown) => (e as { status?: number }).status === 404 && /Gateway HTTP 404/.test(String(e)));
   const count = http.length;
   await assert.rejects(client.requestHttp('/api/write', { method: 'POST' }), /Test authority/);
   await assert.rejects(client.requestHttp('/api/profiles/default?profile=hermate-test', { method: 'PATCH' }), /Test authority/);
@@ -135,6 +136,8 @@ try {
   // config.yaml writes: the query names the target only while the body names none (Hermes prefers body.profile)
   const cfg = JSON.stringify({ config: { agent: { reasoning_effort: 'high' } } });
   assert.equal(isTestHttpWrite('/api/config?profile=hermate-test', 'PUT', cfg), true);
+  const autoCfg = JSON.stringify({ config: { bot_desktop: { auto_start: true } } });
+  assert.equal(isTestHttpWrite('/api/config?profile=hermate-test', 'PUT', autoCfg), true);
   for (const [path, method, body] of [
     ['/api/config?profile=hermate-test', 'PUT', JSON.stringify({ profile: 'default', config: {} })],
     ['/api/config?profile=hermate-test', 'PUT', JSON.stringify({ profile: 'hermate-test', config: {} })],
@@ -143,6 +146,7 @@ try {
     ['/api/config?profile=default', 'PUT', cfg], ['/api/config?profile=hermate-test&profile=default', 'PUT', cfg],
     ['/api/config/raw?profile=hermate-test', 'PUT', cfg],
   ] as const) assert.equal(isTestHttpWrite(path, method, body), false, `${method} ${path} ${body}`);
+  await assert.rejects(client.requestHttp('/api/config?profile=default', { method: 'PUT', body: autoCfg }), /Test authority/);
   await assert.rejects(client.requestHttp('/api/config?profile=default', { method: 'PUT', body: cfg }), /Test authority/);
   await assert.rejects(client.requestHttp('/api/config?profile=hermate-test', { method: 'PUT', body: JSON.stringify({ profile: 'default', config: {} }) }), /Test authority/);
   assert.equal(http.length, count);

@@ -212,6 +212,10 @@ assert.equal(await chat.getProfileReasoning(client, 'research-bot', modelId), 'x
 assert.equal(await chat.getProfileReasoning(client, 'research-bot'), 'low');
 assert.equal((await chat.readChatSnapshot(client, modelId, 'research-bot')).info?.reasoning_effort, 'xhigh');
 
+// bot_desktop.auto_start through the real client's demo transport (default off, per-profile writes).
+assert.equal(await chat.getBotDesktopAutoStart(client, 'research-bot'), false);
+await chat.setBotDesktopAutoStart(client, 'research-bot', true);
+assert.equal(await chat.getBotDesktopAutoStart(client, 'research-bot'), true); assert.equal(await chat.getBotDesktopAutoStart(client, 'default'), false);
 // --- side-chat creation: titled session.create and a draft that names itself from its first sent message.
 const titled = await chat.createChat(client, { profile: 'daily-helper', title: '夜の見回りメモ' });
 assert.equal(titled.info?.title, '夜の見回りメモ');
