@@ -29,17 +29,19 @@ scene('row', 39.7, 44.35, {
 
 /* ---------- 一日は、月の上。拍ごとに、つぎの予定へ進む ---------- */
 const DAYS = [[6.5, 44.75], [8, 45.25], [9.5, 45.75], [12, 46.25], [15, 46.75], [18, 47.25], [19.5, 47.75], [21, 48.25], [23.5, 48.75]];
+const STOPS = [3, 4, 5, 7, 8], DIVE = pick(49.15, 47.2), DAWN = pick(3.4, 9.45); // 30秒版で止まる予定、目に飛び込む時刻、はじまりの時刻
+if (SHORT) DAYS.splice(0, 9, ...STOPS.map((k, i) => [DAYS[k][0], 44.75 + i * .5]));
 scene('today', 43.3, 49.95, {
   init() {
     const s = this; s.R = new Rig(s, 'today', { w: 800, h: 450, max: 2.4, bezel: 0, seed: 31 }); s.R.n.style.zIndex = -1; const tint = () => s.ink || '#dcdfe4';
-    s.cp = new Cap(s, '1日の予定を、\n月の一周で。', { x: 130, y: 118, size: 88, a: 44.45, b: 48.95, tint }); const k = s.k = document.createElement('div'); k.className = 'cap'; k.style.cssText = 'font-size:176px;letter-spacing:-.04em;line-height:1;visibility:hidden;font-feature-settings:normal'; const l = s.l = document.createElement('div'); l.className = 'cap'; l.style.cssText = 'font-size:42px;font-weight:700;line-height:1;visibility:hidden'; $f('#type').append(k, l); for (const n of [k, l]) s.els.push({ n, drop: () => n.remove() });
-    DAYS.forEach(([h], i) => cue(DAYS[i][1], 'hour', { i, h })); cue(49.15, 'dive');
+    s.cp = new Cap(s, pick('1日の予定を、\n月の一周で。', '朝も、\n夜も。'), { x: 130, y: 118, size: pick(88, 132), a: pick(44.45, 44.3), b: DIVE - .2, tint }); const k = s.k = document.createElement('div'); k.className = 'cap'; k.style.cssText = 'font-size:176px;letter-spacing:-.04em;line-height:1;visibility:hidden;font-feature-settings:normal'; const l = s.l = document.createElement('div'); l.className = 'cap'; l.style.cssText = 'font-size:42px;font-weight:700;line-height:1;visibility:hidden'; $f('#type').append(k, l); for (const n of [k, l]) s.els.push({ n, drop: () => n.remove() });
+    DAYS.forEach(([h], i) => cue(DAYS[i][1], 'hour', { i, h })); cue(DIVE, 'dive'); if (SHORT) cue(44, 'rise');
   },
   async ready() {
     const R = this.R; R.put({ x: 960, y: 540, k: 2.4 }); R.lay(); boot(R);
     R.ev(`{ const st = document.createElement('style'); st.textContent = '#s-today .top, #tdCard, #tdBlank { opacity: 0 !important } #dock, #bar { display: none !important }'; document.head.append(st); EVENTS.at(-1).m = 'research'; window.__top = 520; today.geo = () => ({ cx: 400, cy: window.__top + td.R, top: window.__top }); td.held = true; td.goal = null; td.v = 0;
-      window.__h = 3.4; const D0 = Date, d0 = +new Date('2027-01-15T00:00:00'); window.Date = class extends D0 { constructor(...a) { if (a.length) super(...a); else super(d0 + window.__h * 36e5); } static now() { return d0 + window.__h * 36e5; } }; day.key = ''; layDay(); td.rot = posOf(3.4); }`);
-    this.pos = R.ev(`JSON.stringify([posOf(3.4), ...EVENTS.map((e) => e.p)])`); this.pos = JSON.parse(this.pos); for (let i = 1; i < this.pos.length; i++) while (this.pos[i] < this.pos[i - 1]) this.pos[i] += 24;
+      window.__h = ${DAWN}; const D0 = Date, d0 = +new Date('2027-01-15T00:00:00'); window.Date = class extends D0 { constructor(...a) { if (a.length) super(...a); else super(d0 + window.__h * 36e5); } static now() { return d0 + window.__h * 36e5; } }; day.key = ''; layDay(); td.rot = posOf(${DAWN}); ${SHORT ? `SKY.find((q) => q[0] === 9.5)[1] = ${JSON.stringify(spread(rgb(PALETTE[0])))};` : ''} }`); // 30秒版の朝は、直前の舞台と同じ色から
+    this.pos = R.ev(`JSON.stringify([posOf(${DAWN}), ...EVENTS.map((e) => e.p)${SHORT ? `.filter((_, i) => [${STOPS}].includes(i))` : ''}])`); this.pos = JSON.parse(this.pos); for (let i = 1; i < this.pos.length; i++) while (this.pos[i] < this.pos[i - 1]) this.pos[i] += 24;
     for (let i = 0; i < 60; i++) await R.tick();
   },
   async tick(t) {
@@ -47,15 +49,18 @@ scene('today', 43.3, 49.95, {
     const up = spring(t - 43.98, 1.5, .55); R.ev(`td.rot = ${p % 24}; window.__h = hourAt(${p % 24}); window.__top = ${lerp(560, 252, up)};`); await R.tick();
     // 目の位置を、つぎの場面へわたす
     const e = JSON.parse(R.ev(`(() => { const m = by('research'), [x, y] = m.eyeAt(), k = m.eyeK.x, r = m.R.x, a = m.rot.x, g = r * .27 * k, ox = m.gx.x * r * .13 + g, oy = m.gy.x * r * .13 * .8; return JSON.stringify({ x: x + ox * Math.cos(a) - oy * Math.sin(a), y: y + ox * Math.sin(a) + oy * Math.cos(a), h: r * .36 * k, w: r * .135 * k, a: a + .12 }); })()`));
-    if (t < 49.16) s.e = e; const z = E.in(span(t, 49.15, 49.95)), k = lerp(2.4, 7.5, z), q = E.io(span(t, 49.15, 49.75)), ex = 960 + (s.e.x - 400) * 2.4, ey = 540 + (s.e.y - 225) * 2.4, fx = lerp(ex, 960, q), fy = lerp(ey, 540, q); R.put({ x: fx - (s.e.x - 400) * k, y: fy - (s.e.y - 225) * k, k }); LINK.eye = { x: fx, y: fy, w: s.e.w * k, h: s.e.h * k, a: s.e.a };
+    if (t < DIVE + .01) s.e = e; const z = E.in(span(t, DIVE, DIVE + pick(.8, .55))), k = lerp(2.4, 7.5, z), q = E.io(span(t, DIVE, DIVE + pick(.6, .5))), ex = 960 + (s.e.x - 400) * 2.4, ey = 540 + (s.e.y - 225) * 2.4, fx = lerp(ex, 960, q), fy = lerp(ey, 540, q); R.put({ x: fx - (s.e.x - 400) * k, y: fy - (s.e.y - 225) * k, k }); LINK.eye = { x: fx, y: fy, w: s.e.w * k, h: s.e.h * k, a: s.e.a };
     const i = clamp(Math.floor((43.34 + .16 - t) * -1), 0, 1); s.ink = R.ev(`lum(world.ground) > .5`) ? '#383a42' : '#dcdfe4'; s.txt = R.ev(`$('#clock').textContent`); s.ttl = R.ev(`EVENTS[td.foc]?.t || ''`); R.on = t > 43.34;
     const w = E.io5(span(t, 43.34, 43.63)), X = W * (1 - w) * 1.14 - 70 * (1 - w) - w * 200, d = TILT * H / 2, L = (x) => (x - 960) / 2.4 + 400; R.n.style.clipPath = w < 1 ? `polygon(${L(X + d)}px 0,${L(W + 400)}px 0,${L(W + 400)}px 450px,${L(X - d)}px 450px)` : 'none';
   },
   draw(t) {
-    const s = this, a = spring(t - 44.55, 2.4, .55), out = E.in(span(t, 49, 49.25)); for (const n of [s.k, s.l]) { n.style.visibility = t > 44.55 && out < 1 ? 'visible' : 'hidden'; n.style.color = s.ink; n.style.opacity = clamp((t - 44.55) / .1, 0, 1) * (1 - out); }
+    const s = this, a = spring(t - 44.55, 2.4, .55), out = E.in(span(t, DIVE - .15, DIVE + .1)); for (const n of [s.k, s.l]) { n.style.visibility = t > 44.55 && out < 1 ? 'visible' : 'hidden'; n.style.color = s.ink; n.style.opacity = clamp((t - 44.55) / .1, 0, 1) * (1 - out); }
     if (s.k.textContent !== s.txt) s.k.textContent = s.txt; if (s.ttl !== s.was) { s.was = s.ttl; s.at = t; s.l.textContent = s.ttl; } const b = spring(t - (s.at || 0), 3, .5);
+    if (SHORT) { s.l.style.visibility = 'hidden'; s.ink2(t); }
     s.k.style.transform = `translate(${1790 - s.k.offsetWidth}px,${118 + (1 - a) * 90 - out * 60}px)`; s.l.style.transform = `translate(${1782 - s.l.offsetWidth + (1 - b) * 40}px,${310 + (1 - a) * 90 - out * 60}px)`;
   },
+  /** 30秒版：目の墨が、そのまま画面ぜんたいに広がる。つぎの場面で、一筆の線になる */
+  ink2(t) { const e = LINK.eye, g = E.in(span(t, DIVE + .06, DIVE + .53)); if (!e || g <= 0) return; const S = 1 + g * 60, w = e.w * S, h = e.h * S, c = g1; c.save(); c.translate(e.x, e.y); c.rotate(e.a * (1 - g)); c.fillStyle = css(INKC); c.beginPath(); c.roundRect(-w / 2, -h / 2, w, h, w / 2); c.fill(); c.restore(); }
 });
 
 /* ---------- 目の奥に、記憶の地図 ---------- */

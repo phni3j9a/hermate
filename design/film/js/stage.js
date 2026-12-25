@@ -1,6 +1,10 @@
 // 舞台：時間、動きの式、文字、端末、指。場面はこの上で演じる。
 const FPS = 60, DT = 1 / FPS, W = 1920, H = 1080, BEAT = .5; // 120 BPM。1拍 = 30フレーム
 const DSF = +(new URLSearchParams(location.search).get('dsf') || 1);
+/** 30秒版（?cut=30）。同じ場面を、短い台本と速さの表（short.js）で演じる */
+const SHORT = new URLSearchParams(location.search).get('cut') === '30', pick = (full, short) => SHORT ? short : full;
+/** いま演じている1コマ。速さが変わっても、合図を取りこぼさないように、前のコマとのあいだで見る */
+const STEP = { t: 0, prev: 0, ms: 1000 / FPS }, hit = (q) => { const r = Math.round(q * FPS) / FPS; return STEP.prev + 1e-6 < r && r <= STEP.t + 1e-6; };
 const $f = (q, r = document) => r.querySelector(q);
 const c0 = $f('#c0'), c1 = $f('#c1'), g0 = c0.getContext('2d'), g1 = c1.getContext('2d');
 for (const c of [c0, c1]) { c.width = W * DSF; c.height = H * DSF; }
@@ -62,7 +66,7 @@ class Rig {
     this.f.src = `/design/mock/index.html?at=${this.o.at}&dpr=${DSF * this.o.max}&seed=${this.o.seed || 7}#${hash}`;
   }
   ev(code) { return this.win.eval(code); }
-  async tick(ms = 1000 / FPS) { if (this.live) await this.win.__clock.tick(ms); }
+  async tick(ms = STEP.ms) { if (this.live) await this.win.__clock.tick(ms); }
   /** 中心 (x, y)、倍率 k、傾き rot（度） */
   put(o) { Object.assign(this, o); }
   lay() {

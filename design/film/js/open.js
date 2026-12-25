@@ -29,19 +29,19 @@ scene('night', 0, 8.3, {
   init() {
     const s = this; s.m = giant(PALETTE[0], 'sora'); s.m.e.set(1); s.m.sleep.set(1); s.m.eyeInk = MOONLIT; s.m.glance.t = 1e9;
     s.bod = giant(PALETTE[0], 'sora'); s.bod.R.set(10); s.bod.r.fill(10); s.bod.eyeUp.set(0); s.bod.eyeK.set(1);
-    new Cap(s, 'エージェントは、あなたの PC で働く。', { x: 960, y: 930, size: 64, al: 'c', color: '#DCDFE4', a: 2.5, b: 4.05 });
-    new Cap(s, 'でも、あなたは席を離れる。', { x: 960, y: 930, size: 64, al: 'c', color: '#DCDFE4', a: 4.5, b: 6.4 });
+    if (!SHORT) new Cap(s, 'エージェントは、あなたの PC で働く。', { x: 960, y: 930, size: 64, al: 'c', color: '#DCDFE4', a: 2.5, b: 4.05 });
+    if (!SHORT) new Cap(s, 'でも、あなたは席を離れる。', { x: 960, y: 930, size: 64, al: 'c', color: '#DCDFE4', a: 4.5, b: 6.4 });
     cue(.5, 'open'); cue(1, 'blink'); cue(1.25, 'look', { p: -1 }); cue(1.75, 'look', { p: 1 }); cue(2, 'pull'); LOGS.forEach((_, i) => cue(2.75 + i * .375, 'log', { i })); cue(4, 'switch'); cue(4.12, 'door'); cue(4.75, 'card'); cue(4.75, 'lapse'); KNOCK.forEach((t, i) => cue(t, 'knock', { i })); cue(7.93, 'burst');
   },
   h: (t) => keys(t, [[2, 18.2], [4, 18.7, (q) => q], [4.7, 19.1, (q) => q], [6.5, 25.2, E.io]]),
   tick(t, dt) {
     const s = this, m = s.m; world.face = s.F = { x: MON.x + MON.w / 2, y: MON.y + lerp(190, 150, E.io(span(t, 2.55, 2.9))), h: 58, gap: 43 };
-    m.dozing = t < .5; if (Math.abs(t - .5) < .009) m.wide.v = 14; for (const b of [1, 1.12, 3.2, 5.3]) if (Math.abs(t - b) < .009) m.blink = t;
+    m.dozing = t < .5; if (hit(.5)) m.wide.v = 14; for (const b of [1, 1.12, 3.2, 5.3]) if (hit(b)) m.blink = t;
     const g = (x, y) => ({ x: s.F.x + x, y: s.F.y + y }), work = t > 2.6 && t < 4;
     m.look = t < 1.25 ? g(0, 0) : t < 1.75 ? g(-600, 0) : t < 2.2 ? g(600, 0) : work ? g(Math.sin(t * 7.5) * 260, 190) : t < 4.55 && t >= 4 ? g(-900, 30) : t > 4.75 && t < 5.2 ? g(0, 260) : t < 6.4 && t >= 5.2 ? g(Math.sin(t * 1.4) * -700, -40) : g(0, 0);
     m.wide.t = t > 4 && t < 4.5 ? 1.3 : t > 6.5 ? 1 : 0; m.stuck = t > 5 && t < 6.45; m.eyeB = 1; m.update(dt, t);
     // 画面の中で体がふくらみ、ガラスを内側から押す
-    const b = s.bod; b.x = MON.x + MON.w / 2; b.y = MON.y + MON.h / 2 + 10; b.R.t = t < 6.75 ? 4 : t < 7.25 ? 190 : t < 7.5 ? 270 : t < 7.75 ? 350 : 460; const pr = world.press.x; world.press.x = 1; boxed(b, MON.x + 6, MON.y + 6, MON.x + MON.w - 6, MON.y + MON.h - 6); for (const k of KNOCK) if (Math.abs(t - k) < .009) { b.boing(500); b.wide.v = 16; } b.look = g(0, 60); b.update(dt, t); world.press.x = pr;
+    const b = s.bod; b.x = MON.x + MON.w / 2; b.y = MON.y + MON.h / 2 + 10; b.R.t = t < 6.75 ? 4 : t < 7.25 ? 190 : t < 7.5 ? 270 : t < 7.75 ? 350 : 460; const pr = world.press.x; world.press.x = 1; boxed(b, MON.x + 6, MON.y + 6, MON.x + MON.w - 6, MON.y + MON.h - 6); for (const k of KNOCK) if (hit(k)) { b.boing(500); b.wide.v = 16; } b.look = g(0, 60); b.update(dt, t); world.press.x = pr;
   },
   draw(t) {
     const c = g0, s = this, h = s.h(t), lamp = t < 4 ? 1 : clamp(1 - (t - 4) / .06, 0, 1), day = clamp((20.2 - h) / 1.8, 0, 1), lit = Math.max(lamp * .92, day * .32) * E.out(span(t, 1.7, 2.6)) + 0, warm = rgb('#6b5f63'), wall = mix(rgb('#1a1d24'), warm, lit), z = keys(t, [[1.9, 4.4], [3.1, 1, E.io5], [6.6, 1.05, E.soft], [7.9, 1.3, E.in], [8, 1.9, E.in]]);
@@ -106,12 +106,12 @@ function eyesH(c, col, { open = 1, gx = 0, gy = 0, happy = 0, k = 1 } = {}) {
 }
 const LW = { s: .3, x: (W - LOGO.w * .3) / 2, y: (H - 744 * .3) / 2 };
 
-scene('logo', 7.95, 12.35, {
+scene('logo', 7.95, pick(12.35, 8.96), {
   init() {
     const s = this; s.m = giant(PALETTE[0], 'sora'); s.m.e.set(1); s.m.R.set(120);
     cue(8, 'drop'); cue(8.5, 'slam', { v: 1 }); cue(9, 'pop', { v: 1.2 }); cue(9.25, 'dent', { i: 0 }); cue(9.5, 'dent', { i: 1 }); LOGO.letters.forEach((_, i) => cue(10 + i * .125, 'letter', { i })); cue(11, 'blink'); LOGO.letters.forEach((_, i) => cue(11.5 + i * .05, 'fall', { i })); cue(11.9, 'whoosh');
   },
-  tick(t, dt) { const m = this.m; world.face = this.F = { x: W / 2, y: 470 - 260 * spring(t - 8.5, 2, .5), h: 250, gap: 190 }; m.look = { x: W / 2, y: t < 8.22 ? 470 : 2000 }; m.wide.t = t < 8.5 ? 1.2 : 0; if (t > 8.52) m.happyUntil = t + 1; m.update(dt, t); },
+  tick(t, dt) { const m = this.m; world.face = this.F = { x: W / 2, y: 470 - 260 * spring(t - 8.5, 2, .5) - pick(0, E.in(span(t, 8.74, 8.93)) * 420), h: 250, gap: 190 }; m.look = { x: W / 2, y: t < 8.22 ? 470 : 2000 }; m.wide.t = t < 8.5 ? 1.2 : 0; if (t > 8.52) m.happyUntil = t + 1; m.update(dt, t); },
   draw(t) {
     const c = t < 11.95 ? g0 : g1, s = this;
     const cy = lerp(H + 260, H / 2, spring(t - 8.4, 2.3, .5)); if (t < 11.98) { halves(c, cy, BLUE, CORAL); if (t < 9.05) { world.face = s.F; c.save(); const d = TILT * W / 2; c.beginPath(); c.moveTo(0, -200); c.lineTo(W, -200); c.lineTo(W, cy - d); c.lineTo(0, cy + d); c.clip(); s.m.eyeInk = INKC; s.m.drawEyes(c, 1, 120); c.restore(); } }
