@@ -1,0 +1,14 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #14161a; overflow: hidden; }
+#film { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; transform-origin: 0 0; font-family: "LINE Seed JP", sans-serif; background: #14161a; contain: strict; }
+#film canvas, #typeB, #rigs, #type { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+#type, #typeB { pointer-events: none; } #rigs { isolation: isolate; }
+/* 端末：影も縁も、エージェントの体と同じ「三日月の面」で作る */
+.rig { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.rig .side, .rig .bez { position: absolute; }
+.rig .clip { position: absolute; left: 0; top: 0; overflow: hidden; }
+.rig iframe { position: absolute; left: 0; top: 0; border: 0; display: block; }
+/* 文字 */
+.cap { position: absolute; left: 0; top: 0; white-space: nowrap; font-weight: 800; letter-spacing: -.01em; line-height: 1.24; font-feature-settings: "palt"; transform-origin: 0 0; }
+.cap .ln { display: block; } .cap .ch { display: inline-block; white-space: pre; will-change: auto; transform-origin: 50% 90%; }
+.pill { position: absolute; left: 0; top: 0; background: #383a42; color: #fafafa; font-weight: 700; white-space: nowrap; transform-origin: 50% 50%; font-feature-settings: "palt"; }
