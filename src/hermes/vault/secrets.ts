@@ -85,6 +85,9 @@ function vaultErrorText(message: string): string | undefined {
   if (/\b(is required|are required|required field|items require)\b/i.test(message)) return '必須項目が不足しています';
   if (/timed out|timeout/i.test(message)) return '保管庫の操作がタイムアウトしました。もう一度お試しください';
   if (/was locked while unlocking/i.test(message)) return '解除中にロックされました。もう一度お試しください';
+  if (/\b(?:is|are|was|were|stays?|remains?) locked\b|\blocked again\b/i.test(message)) {
+    return 'パスワード管理アプリがロックされています。「外部パスワード管理」でロックを解除してください';
+  }
   if (/unknown vault source/i.test(message)) return '指定された保管庫が見つかりません';
 }
 
