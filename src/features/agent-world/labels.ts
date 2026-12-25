@@ -1,6 +1,4 @@
-// Label tiers, fixed one-line heights, spanAt and label box placement for the Team screen.
-// The RN host renders name (1 line) and preview (1 line, numberOfLines ellipsis) plus
-// the reply pill; long previews never change the measured height.
+// Team label placement: a one-line name, up to two preview lines, and the optional reply pill.
 import { clamp, lerp } from './constants';
 import { RING_POINTS } from './outline';
 import type { LabelTier, ViewState } from './types';
@@ -17,14 +15,25 @@ export function labelTiersFor(visRadius: number, isGroup = false): LabelTier[] {
   return ['small'];
 }
 
-/**
- * Fixed box height for 1-line name + 1-line preview: big 55.75, big wait reply
- * 106.75, mid 44.85, small 23. The 51px reply pill is only reserved for big wait.
- */
-export function labelHeight(tier: LabelTier, reply = false): number {
+export const LABEL_LINE_HEIGHT: Record<LabelTier, number> = { big: 21.75, mid: 18.85, small: 18.85 };
+
+/** Mock lens()/needH(): stop counting as soon as the first line is full. */
+export function labelLineCount(line: string, tier: LabelTier, width: number): number {
+  if (tier === 'small' || !line) return 0;
+  const size = LABEL_LINE_SIZE[tier];
+  let space = width - size;
+  for (const ch of line) {
+    space -= size * (ch.charCodeAt(0) < 256 ? 0.6 : 1);
+    if (space < 0 || ch === '\n') return 2;
+  }
+  return 1;
+}
+
+export function labelHeight(tier: LabelTier, reply = false, lines = 1): number {
   if (tier === 'small') return 23;
-  if (tier === 'big') return reply ? 106.75 : 55.75;
-  return 44.85;
+  const name = tier === 'big' ? 31 : 23;
+  const preview = lines ? 3 + lines * LABEL_LINE_HEIGHT[tier] : 0;
+  return name + preview + (tier === 'big' && reply ? 51 : 0);
 }
 
 /** Mock lineOf(): hidden offline/loading, '作業中' while working without live detail. */
@@ -37,12 +46,10 @@ export function lineOf(m: Pick<Mate, 'state' | 'doing'> & { line?: string }, vie
 const replyShown = (m: Pick<Mate, 'state'>, tier: LabelTier, view: ViewState, asking: boolean): boolean =>
   tier === 'big' && m.state === 'wait' && !asking && view === 'ok';
 
-function fits(m: Mate, tier: LabelTier, view: ViewState, asking: boolean): boolean {
-  if (tier === 'small') return true;
+function fits(m: Mate, height: number): boolean {
   const R = m.vis, eye = R * (m.members ? 0.52 : 0.36), top = eye + R * 0.11;
-  const H = labelHeight(tier, replyShown(m, tier, view, asking));
   const floor = Math.min(m.r[RING_POINTS / 4], m.r[RING_POINTS / 4 - 6], m.r[RING_POINTS / 4 + 6]) - m.oy;
-  return (top + H) / 2 <= floor * 0.93;
+  return (top + height) / 2 <= floor * 0.93;
 }
 
 /** First fitting tier; asking without pick forces others to small. */
@@ -51,7 +58,7 @@ export function selectLabelTier(
 ): LabelTier {
   if (asking && picked && m !== picked) return 'small';
   for (const tier of labelTiersFor(m.vis, !!m.members)) {
-    if (fits(m, tier, view, asking)) return tier;
+    if (tier === 'small' || fits(m, labelHeight(tier, replyShown(m, tier, view, asking)))) return tier;
   }
   return 'small';
 }
@@ -74,7 +81,7 @@ export interface LabelOptions { view?: ViewState; asking?: boolean; picked?: Mat
 export interface LabelLayout {
   tier: LabelTier; name: string; line: string;
   width: number;
-  /** Fixed height (includes the 51px reply pill only for big wait labels). */
+  lineCount: number;
   height: number;
   x: number; y: number;
   eyeUp: number; crewUp: number;
@@ -89,13 +96,22 @@ export function labelLayout(m: Mate, opts: LabelOptions = {}): LabelLayout {
   const view = opts.view ?? 'ok', asking = opts.asking ?? false, many = opts.many ?? false;
   const tier = selectLabelTier(m, view, asking, opts.picked ?? null);
   const showReply = replyShown(m, tier, view, asking);
-  const height = labelHeight(tier, showReply);
   const R = m.vis, X = m.x + m.ox, Y = m.y + m.oy;
   const eye = R * (m.members ? 0.52 : 0.36), top = eye + R * 0.11;
-  const y = Y - (top + height) / 2 + top;
   const line = asking ? (m.role ?? '') : lineOf(m, view);
-  const [l, r] = spanAt(m, y + height * 0.84);
-  const width = clamp(r - l - (many ? 8 : 20), many ? 40 : 60, 250);
+  let lineCount = tier !== 'small' && line ? 1 : 0;
+  let height = labelHeight(tier, showReply, lineCount);
+  let y = Y + (top - height) / 2;
+  let [l, r] = spanAt(m, y + height * 0.84);
+  const pad = many ? 8 : 20, min = many ? 40 : 60;
+  // A second line may reach a narrower part of the face. Keep one line if it would displace the reply pill.
+  if (lineCount && labelLineCount(line, tier, clamp(r - l - pad, min, 250)) === 2 && fits(m, labelHeight(tier, showReply, 2))) {
+    lineCount = 2;
+    height = labelHeight(tier, showReply, lineCount);
+    y = Y + (top - height) / 2;
+    [l, r] = spanAt(m, y + height * 0.84);
+  }
+  const width = clamp(r - l - pad, min, 250);
   const x = lerp(X, (l + r) / 2, 0.85) - width / 2;
   const opacity: 0 | 1 = m.e.x > 0.06 || m.mouth.x > 0.1 || R < 26 || m.away ? 0 : 1;
   const eyeUp = R > 0 ? clamp((top + height - eye) / 2 / (R * 0.34), 0.3, 1.8) : 0.3;
@@ -103,7 +119,7 @@ export function labelLayout(m: Mate, opts: LabelOptions = {}): LabelLayout {
   const status = m.state === 'wait' ? '返信待ち、' : m.state === 'news' ? '新着、' : '';
   return {
     tier, name: m.name, line, width, height, x, y, eyeUp, crewUp, opacity,
-    showLine: tier !== 'small', showReply,
+    lineCount, showLine: lineCount > 0, showReply,
     nameSize: LABEL_NAME_SIZE[tier], lineSize: LABEL_LINE_SIZE[tier],
     ariaLabel: `${m.name}、${status}${line}`,
   };

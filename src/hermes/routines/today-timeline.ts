@@ -1,8 +1,9 @@
 // The Today screen's pure logic: a routine's occurrences on the device's calendar day, the moon ring's sky
 // palette, and the words around a selected occurrence. Pure TS (Intl only, no React Native), so
 // `bun poc/test-today-timeline.ts` checks it without a simulator.
-import { readableInk } from '../../theme/tokens';
+import { mix, readableInk, type Theme } from '../../theme/tokens';
 import type { Routine } from './routines-api';
+import { draftFromSchedule, draftSummary } from './routine-format';
 
 export type TodayEventSource = 'cron' | 'interval' | 'once' | 'fallback';
 
@@ -303,6 +304,23 @@ export function expandToday(jobs: readonly Routine[], now: Date): TodayEvent[] {
   // Stable sort: occurrences at the same minute stay in job-list order
   events.sort((a, b) => a.at - b.at);
   return events;
+}
+
+/** A prompt is an instruction to the agent, not preview copy. Only describe recognised schedules. */
+export function todayCardBody(job: Routine, output: string | null): string {
+  const result = output?.trim();
+  if (result) return result;
+  const draft = draftFromSchedule(job.schedule);
+  if (!job.enabled || job.state === 'completed' || draft.freq === 'advanced') {
+    return '実行内容は「詳細」で確認できます。';
+  }
+  const summary = draftSummary(draft);
+  return job.timezone ? `${summary}（${job.timezone}）` : summary;
+}
+
+/** The ring retains more sky than the list. Stars still follow the unblended time of day. */
+export function todaySky(sky: string, theme: Theme, listed = false): string {
+  return theme.dark ? mix(sky, theme.bg, listed ? 0.16 : 0.30) : sky;
 }
 
 // ---------------------------------------------------------------- sky palette (design/mock/js/today.js)

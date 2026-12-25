@@ -1,13 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
-import { compactBarColors, richBarColors, stateText } from './colors';
-import { severity, type Pace } from './logic';
+import { compactBarColors, richBarColors } from './colors';
+import type { Pace } from './logic';
 
 type BarProps = { percent: number; pace?: Pace | null };
 const decorative = { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const;
 const marker = { position: 'absolute', marginLeft: -0.75, width: 1.5, borderRadius: 1 } as const;
 
+/** The compact meter inside conversation / model sheets. */
 export function CompactBar({ percent, pace }: BarProps) {
   const { theme } = useTheme();
   const colors = compactBarColors(theme, percent);
@@ -19,25 +20,33 @@ export function CompactBar({ percent, pace }: BarProps) {
   );
 }
 
-/** The thick meter of the Limits page (mock .tank): the provider fill, label and % / reset live below it. */
-export function RichRemainingBar({ percent, slug, name, label }: BarProps & {
-  resetsAtMs?: number | null; now?: number; slug?: string; name?: string; wide?: boolean; label?: string;
+/** Paint the exact same row inside and outside the rounded fill, clipping its contrasting ink with the fill. */
+export function RichRemainingBar({ percent, label, colorIndex, accessibilityLabel }: {
+  percent: number; label: string; colorIndex: number; accessibilityLabel?: string;
 }) {
   const { theme } = useTheme();
-  const colors = richBarColors(theme, percent, slug, name);
-  const clamped = Math.max(0, Math.min(100, percent));
-  const percentColor = stateText(theme, severity(clamped), colors.fill, colors.track);
+  const [width, setWidth] = useState(0);
+  const colors = richBarColors(theme, percent, colorIndex);
+  const row = (color: string) => (
+    <View {...decorative} style={{ height: 58, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center',
+      justifyContent: 'space-between', gap: 10 }}>
+      <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color }}>{label}</Text>
+      <Text numberOfLines={1} style={{ ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 21, lineHeight: 28, letterSpacing: -0.4, color }}>
+        {`${percent}%`}
+      </Text>
+    </View>
+  );
   return (
-    <View {...decorative} style={{ height: 58, borderRadius: 20, backgroundColor: colors.track, overflow: 'hidden' }}>
-      <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: `${clamped}%`, backgroundColor: colors.fill }} />
-      <View style={{ flex: 1, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        {label ? (
-          <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{label}</Text>
-        ) : null}
-        <Text style={{ marginLeft: 'auto', ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 21, lineHeight: 28, letterSpacing: -0.4, color: percentColor }}>
-          {clamped}%
-        </Text>
-      </View>
+    <View accessible={!!accessibilityLabel} accessibilityLabel={accessibilityLabel}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      style={{ borderRadius: 20, backgroundColor: colors.track, overflow: 'hidden' }}>
+      {row(theme.fg)}
+      {width > 0 && percent > 0 ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, bottom: 0,
+          width: `${percent}%`, borderRadius: 20, overflow: 'hidden', backgroundColor: colors.fill }}>
+          <View style={{ width }}>{row(colors.onFill)}</View>
+        </View>
+      ) : null}
     </View>
   );
 }

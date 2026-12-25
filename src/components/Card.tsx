@@ -7,9 +7,10 @@ import { PressableRow } from './Tap';
 
 export function Card({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   const { theme } = useTheme();
-  // paper card (mock .paper): 26 dp corners on a white/dark-paper surface; the inner view clips rows to the radius
+  // paper card (mock .paper): 26 dp corners on a white/dark-paper surface with no shadow or edge in light;
+  // dark keeps only the fine hairline (elevSoft) so the paper separates from the night ground. The inner view clips rows.
   return (
-    <View style={[{ borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.elevSoft }, style]}>
+    <View style={[{ borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.dark ? theme.elevSoft : undefined }, style]}>
       <View style={{ borderRadius: 26, overflow: 'hidden' }}>{children}</View>
     </View>
   );

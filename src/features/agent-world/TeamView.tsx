@@ -14,9 +14,10 @@ import { useBotAvatar } from '../bots/use-bot';
 import { AgentWorldHost } from './AgentWorldHost';
 import { useAgentWorld, useAgentWorldFocus, type AgentWorldMateInput } from './AgentWorldProvider';
 import {
-  LABEL_LINE_SIZE, LABEL_NAME_SIZE, LABEL_REPLY_TEXT, TeamScene, labelHeight, lineOf,
-  type LabelLayout, type LabelTier, type Mate, type Region, type RowTarget, type ViewState,
+  LABEL_LINE_SIZE, LABEL_NAME_SIZE, LABEL_REPLY_TEXT, TeamScene, lineOf,
+  type LabelLayout, type Mate, type Region, type RowTarget, type ViewState,
 } from './index';
+import { LABEL_LINE_HEIGHT } from './labels';
 import { useSkiaPhoto } from './photo';
 import type { WorldPhotos } from './renderer';
 
@@ -90,8 +91,6 @@ function AvatarBinding({ id, row, meta, uri, onPhoto }: {
 interface TeamLabelProps {
   item: TeamItem;
   line: string;
-  asking: boolean;
-  view: ViewState;
   labelInk: string;
   themeDark: boolean;
   hasPhoto: boolean;
@@ -100,18 +99,24 @@ interface TeamLabelProps {
   onMenu: (id: string) => void;
 }
 
-function TeamLabel({ item, line, asking, view, labelInk, themeDark, hasPhoto, syncs, onOpen, onMenu }: TeamLabelProps) {
+type LabelBox = Pick<LabelLayout, 'tier' | 'height' | 'lineCount' | 'showReply'>;
+const SMALL_BOX: LabelBox = { tier: 'small', height: 23, lineCount: 0, showReply: false };
+
+function TeamLabel({ item, line, labelInk, themeDark, hasPhoto, syncs, onOpen, onMenu }: TeamLabelProps) {
   const id = item.id;
   const position = useSharedValue({ x: 0, y: 0, width: 0, opacity: 0 });
-  const tierRef = useRef<LabelTier>('small');
-  const [tier, setTier] = useState<LabelTier>('small');
+  const boxRef = useRef<LabelBox>(SMALL_BOX);
+  const [box, setBox] = useState<LabelBox>(SMALL_BOX);
 
+  // Only width/position animate per frame; text metrics update React state only when
+  // the tier or actual preview line count changes (no native text measurement loop).
   const sync = useCallback((layout: LabelLayout) => {
     const { x, y, width, opacity } = layout;
     position.value = { x, y, width, opacity };
-    if (tierRef.current !== layout.tier) {
-      tierRef.current = layout.tier;
-      setTier(layout.tier);
+    const { tier, height, lineCount, showReply } = layout;
+    if (boxRef.current.tier !== tier || boxRef.current.height !== height) {
+      boxRef.current = { tier, height, lineCount, showReply };
+      setBox(boxRef.current);
     }
   }, [position]);
 
@@ -128,14 +133,13 @@ function TeamLabel({ item, line, asking, view, labelInk, themeDark, hasPhoto, sy
     transform: [{ translateX: position.value.x }, { translateY: position.value.y }],
   }));
 
-  const showReply = tier === 'big' && item.state === 'wait' && !asking && view === 'ok';
-  const showLine = tier !== 'small';
-  const height = labelHeight(tier, showReply);
+  const { tier, showReply, height, lineCount } = box;
   const nameSize = LABEL_NAME_SIZE[tier];
   const lineSize = LABEL_LINE_SIZE[tier];
-  // Fixed one-line boxes that sum inside labelHeight(): big 55.75/106.75, mid 44.85, small 23.
-  const nameLH = tier === 'big' ? 31 : tier === 'mid' ? 22 : 18;
-  const lineLH = tier === 'big' ? 21 : 19;
+  // Heights mirror labelHeight(): big name 31, mid/small name 23 (small uses 18px glyphs),
+  // preview lines 3 + lines × lineHeight, reply pill 40 + 11 margin.
+  const nameLH = tier === 'big' ? 31 : tier === 'mid' ? 23 : 18;
+  const lineLH = LABEL_LINE_HEIGHT[tier];
 
   const stateWord = item.state === 'wait' ? '返信待ち'
     : item.state === 'news' ? '新着'
@@ -183,13 +187,13 @@ function TeamLabel({ item, line, asking, view, labelInk, themeDark, hasPhoto, sy
       >
         {item.name}
       </Text>
-      {showLine ? (
+      {lineCount > 0 ? (
         <Text
           allowFontScaling={false}
-          numberOfLines={1}
+          numberOfLines={lineCount}
           ellipsizeMode="tail"
           style={[styles.line, fontStyle('700'), {
-            height: lineLH, lineHeight: lineLH, fontSize: lineSize,
+            height: lineLH * lineCount, lineHeight: lineLH, fontSize: lineSize,
             marginTop: 3, color: labelInk,
           }]}
         >
@@ -475,8 +479,6 @@ export function TeamView({
                     key={item.id}
                     item={item}
                     line={asking ? item.role ?? '' : lineOf(item, view)}
-                    asking={asking}
-                    view={view}
                     labelInk={labelInk}
                     themeDark={theme.dark}
                     hasPhoto={hasPhoto(item)}

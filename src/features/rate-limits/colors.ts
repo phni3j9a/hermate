@@ -1,5 +1,6 @@
-import { brandColours, brandKey, legible } from '../../theme/brand-icons';
-import { mix, type Theme } from '../../theme/tokens';
+import type { RateWindow } from './logic';
+import { legible } from '../../theme/brand-icons';
+import { AGENT_PALETTE, mix, type Theme } from '../../theme/tokens';
 
 export function compactBarColors(theme: Theme, remaining: number) {
   return {
@@ -9,15 +10,18 @@ export function compactBarColors(theme: Theme, remaining: number) {
   };
 }
 
-export function richBarColors(theme: Theme, remaining: number, slug = '', name = '') {
-  const brand = brandColours(brandKey(slug) ?? brandKey(name), theme, true);
-  const state = remaining < 20 ? theme.warn : null;
-  const alpha = remaining < 20 ? (theme.dark ? 0.20 : 0.26)
-    : brand.known ? (theme.dark ? 0.16 : 0.22) : 0.14;
-  return {
-    fill: mix(state ?? brand.fg, theme.fill2, alpha), edge: state ?? (brand.known ? brand.fg : theme.fg2),
-    track: theme.fill2, border: theme.line, pace: mix(theme.fg, theme.surface, 0.72),
-  };
+/** Key colours by provider and window, not by the current sort or filter. */
+export function meterColorIndex(slug: string, window: Pick<RateWindow, 'scope' | 'label'>): number {
+  const key = `${slug.trim()}:${window.scope}:${window.label.trim()}`.toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) hash = Math.imul(31, hash) + key.charCodeAt(i);
+  return (hash >>> 0) % AGENT_PALETTE.length;
+}
+
+export function richBarColors(theme: Theme, remaining: number, colorIndex: number) {
+  const fill = remaining < 20 ? theme.warn : AGENT_PALETTE[colorIndex][theme.scheme];
+  const onFill = remaining < 20 ? theme.invfg : theme.inv;
+  return { fill, onFill: theme.dark ? theme.bg : onFill, track: theme.fill2 };
 }
 
 export function stateText(theme: Theme, sev: 'normal' | 'warning' | 'danger', ...backgrounds: [string, ...string[]]) {
