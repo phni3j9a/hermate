@@ -40,6 +40,10 @@ world.setScene(home);
 assert.equal(needsNextFrame(world), false, 'empty');
 const mate = world.addMate({ id: 'a' });
 const other = world.addMate({ id: 'b' });
+mate.R.set(0); other.R.set(0);
+assert.equal(needsNextFrame(world), false, 'fully collapsed cast');
+mate.R.t = 24;
+assert.equal(needsNextFrame(world), true, 'growth target wakes the cast');
 const loop = frameLoop(dt => {
   world.frame(dt);
   return needsNextFrame(world);

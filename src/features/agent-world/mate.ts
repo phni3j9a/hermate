@@ -187,6 +187,9 @@ export class Mate {
     const still = reducedMotion;
     const R = this.R.step(dt, still);
     const e = this.e.step(dt, still);
+    // Match the renderer's visibility threshold. A chat may have dozens of
+    // collapsed bystanders; keep their size springs alive without rebuilding 96 points.
+    if (R < 3 && e < 0.01 && this.R.t === 0 && this.e.t === 0) return;
     const shapeM = still ? 1 : ease(9, dt);
     const target = this.rgb;
     for (let k = 0; k < 3; k++) this.tint[k] += (target[k] - this.tint[k]) * shapeM;

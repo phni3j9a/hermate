@@ -637,7 +637,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         navigation.navigate('BotChat', { profile, sessionId: undefined, draftId: undefined });
       }
     };
-    if (startFeed(recipient.id, text, origin, listing, finish)) setAskBusy(true);
+    if (startFeed(recipient.id, text, bodySizeRef.current.height > 0 ? origin : undefined, listing, finish)) setAskBusy(true);
     else finish();
   }, [asking, askBusy, askText, askRecipient, askSideActive, state, rooms, api, endAsk, toast, navigation, client, listing, startFeed, showAskError]);
 

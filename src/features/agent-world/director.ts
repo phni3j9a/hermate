@@ -22,7 +22,7 @@ export class SceneStack<T extends { lock?: boolean }> {
 export function needsNextFrame(world: AgentWorld): boolean {
   const scene = world.scene;
   return !!scene && !scene.covers && !world.reducedMotion && !scene.resting?.(world)
-    && world.mates.some(m => !m.away || m.R.x >= 3 || m.e.x > 0.01);
+    && world.mates.some(m => m.R.t >= 3 || m.R.x >= 3 || m.e.t >= 0.01 || m.e.x >= 0.01);
 }
 
 /** One pending frame at most, even if multiple gestures or data changes wake a still scene. */
