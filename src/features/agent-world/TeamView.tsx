@@ -140,10 +140,10 @@ const TeamLabel = React.memo(function TeamLabel({ id, name, state, line, labelIn
   const lineLH = LABEL_LINE_HEIGHT[tier];
 
   const stateWord = state === 'wait' ? '返信待ち'
-    : state === 'news' ? '新着'
+    : state === 'news' ? '新しい返信'
       : state === 'work' ? '作業中'
         : state === 'sleep' ? '休止中' : '待機中';
-  const spoken = [name, stateWord, line, showReply ? LABEL_REPLY_TEXT : ''].filter(Boolean).join('、');
+  const spoken = [name, stateWord, line !== stateWord && line, showReply && LABEL_REPLY_TEXT].filter(Boolean).join('、');
 
   return (
     <Animated.View
