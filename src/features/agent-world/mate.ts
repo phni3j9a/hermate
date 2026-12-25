@@ -42,6 +42,14 @@ function initialGoal(init: MateInit): { face: string; goal: Float32Array } {
   return { face, goal: shapeOf(SHAPES[face]) };
 }
 
+/** Resolve a draft without writing the shared roster or its lock-screen colours. */
+export function mateAppearance(init: MateInit) {
+  return {
+    ...initialGoal(init), day: rgbOf(init.color ?? '#7ABADC'), night: rgbOf(init.darkColor ?? init.color ?? '#7ABADC'),
+  };
+}
+export type MateAppearance = ReturnType<typeof mateAppearance>;
+
 export class Mate {
   id: string; name: string; role: string; face: string;
   day: RGB; night: RGB; tint: RGB;
@@ -63,12 +71,12 @@ export class Mate {
     this.id = init.id ?? '';
     this.name = init.name ?? '';
     this.role = init.role ?? '';
-    const shape = initialGoal(init);
+    const shape = mateAppearance(init);
     this.face = shape.face;
     this.goal = shape.goal;
     this.s = this.goal.slice();
-    this.day = rgbOf(init.color ?? '#7ABADC');
-    this.night = rgbOf(init.darkColor ?? init.color ?? '#7ABADC');
+    this.day = shape.day;
+    this.night = shape.night;
     this.tint = [...this.day] as RGB;
     this.state = init.state ?? 'idle';
     this.line = init.line ?? '';
@@ -127,11 +135,7 @@ export class Mate {
     this.awake = !!init.awake;
     this.stuck = !!init.stuck;
     this.members = init.members ? [...init.members] : undefined;
-    this.day = rgbOf(init.color ?? '#7ABADC');
-    this.night = rgbOf(init.darkColor ?? init.color ?? '#7ABADC');
-    const { face, goal } = initialGoal(init);
-    this.face = face;
-    this.goal = goal;
+    Object.assign(this, mateAppearance(init));
   }
 
   /** Bring a filtered-out / newly shown mate back near (x, y) (mock sift() reset). */
@@ -192,7 +196,7 @@ export class Mate {
   }
 
   /** Advance one body: springs, soft contact deformation, centroid, expansion, face/gaze. */
-  update(dt: number, t: number, world: MateWorld, reducedMotion = world.reducedMotion): void {
+  update(dt: number, t: number, world: MateWorld, reducedMotion = world.reducedMotion, look: MateAppearance = this): void {
     const still = reducedMotion;
     const R = this.R.step(dt, still);
     const e = this.e.step(dt, still);
@@ -200,14 +204,14 @@ export class Mate {
     // collapsed bystanders; keep their size springs alive without rebuilding 96 points.
     if (R < 3 && e < 0.01 && this.R.t === 0 && this.e.t === 0) return;
     const shapeM = still ? 1 : ease(9, dt);
-    const target = this.rgb;
+    const target = world.dark.t ? look.night : look.day;
     for (let k = 0; k < 3; k++) this.tint[k] += (target[k] - this.tint[k]) * shapeM;
 
     const pace = this.state === 'sleep' ? 1.1 : this.state === 'work' ? 2.6 : 1.7;
     const br = still ? 1 : 1 + 0.014 * Math.sin(t * pace + this.ph);
     const fill = lerp(1, 1.34, world.press.x);
     const turn = (this.rot.step(dt, still) / TAU) * N;
-    const s = this.s, goal = this.goal, tr = this.tr, r = this.r, rv = this.rv;
+    const s = this.s, goal = look.goal, tr = this.tr, r = this.r, rv = this.rv;
     for (let i = 0; i < N; i++) s[i] += (goal[i] - s[i]) * shapeM;
 
     for (let i = 0; i < N; i++) {

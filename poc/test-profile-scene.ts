@@ -1,7 +1,8 @@
 // bun poc/test-profile-scene.ts — pure profile scene for BotDetail (#249): target above the sheet,
 // others off screen left/right, thinking depth → eyeK, prompt gaze and tap/open reactions.
 import assert from 'node:assert/strict';
-import { AgentWorld } from '../src/features/agent-world';
+import { mateAppearance } from '../src/features/agent-world/mate';
+import { AgentWorld, LockGateScene } from '../src/features/agent-world';
 import {
   PROFILE_CREW_UP, PROFILE_EYE_K_MAX, PROFILE_EYE_K_MIN, PROFILE_EYE_UP, PROFILE_FACE_GAP, PROFILE_FACE_RADIUS,
   PROFILE_OTHER_OFFSET, PROFILE_OTHER_RADIUS, ProfileScene, profileEyeK, profilePromptLook, profileThinkDepth,
@@ -152,6 +153,27 @@ function makeWorld(reducedMotion: boolean) {
   scene.setLookPoint(null);
   world.frame(1 / 60);
   assert.equal(target.look, null);
+}
+
+// Even a lock in the middle of editing uses only the saved colour and contour, including frame one.
+for (const dark of [false, true]) {
+  const { world, scene, target } = makeWorld(false);
+  world.setDark(dark);
+  const saved = { day: target.day, night: target.night, goal: target.goal };
+  scene.draft = { id: target.id, look: mateAppearance({ color: '#ff0022', darkColor: '#001122', outline: Array(48).fill(1.4) }) };
+  for (let i = 0; i < 70; i++) world.frame(1 / 60);
+  assert.notDeepEqual(target.tint, target.rgb);
+  assert.notDeepEqual(target.s, saved.goal);
+  assert.deepEqual({ day: target.day, night: target.night, goal: target.goal }, saved);
+  const lock = new LockGateScene();
+  world.setScene(lock);
+  lock.enter(world);
+  assert.deepEqual(target.tint, dark ? saved.night : saved.day);
+  assert.deepEqual(target.s, saved.goal);
+  assert.ok(target.rv.every(v => v === 0));
+  world.frame(1 / 60);
+  assert.deepEqual(target.tint, target.rgb);
+  assert.deepEqual(target.s, saved.goal);
 }
 
 // Tap and open/return reactions: poke/smile; reduced motion leaves no time-limited expression on a sleeping clock.

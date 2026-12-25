@@ -307,8 +307,10 @@ export class LockGateScene implements WorldScene {
       }
     }
     if (lead) {
+      // Reset interpolated tint and contour too: an editor draft must never reach the lock window.
+      lead.snap();
       lead.away = false;
-      lead.x = world.W / 2; lead.y = y; lead.ox = 0; lead.oy = 0;
+      lead.x = world.W / 2; lead.y = y;
       lead.R.set(120); lead.r.fill(120); lead.R.t = 120;
       if (unlocked) {
         lead.dozing = false; lead.awake = true; lead.wide.t = 1; this.celebrate = true;

@@ -3,7 +3,7 @@
 // from mate.px/py, mate.tint and the label layouts.
 import { clamp } from './constants';
 import { Spring } from './spring';
-import { Mate, type MateInit } from './mate';
+import { Mate, type MateInit, type MateAppearance } from './mate';
 import { hitTest } from './jostle';
 import type { FaceAnchor, MateWorld, Pointer, Region, ViewState } from './types';
 
@@ -12,6 +12,7 @@ export interface WorldScene {
   tick?(dt: number, world: AgentWorld): void;
   region?: Region | (() => Region | null) | null;
   covers?: boolean;
+  draft?: { id: string; look: MateAppearance };
   /** Only the Team and Welcome heaps apply contact pressure. */
   heap?: boolean;
   /** Optional: true when the scene has settled and the host may stop its rAF. */
@@ -155,7 +156,9 @@ export class AgentWorld implements MateWorld {
     const region = typeof r === 'function' ? r.call(S) : r;
     this.contacts(region ?? null);
     for (const m of this.mates) {
-      if (!m.away || m.R.x >= 3 || m.e.x > 0.01) m.update(dt, this.t, this, still);
+      if (!m.away || m.R.x >= 3 || m.e.x > 0.01) {
+        m.update(dt, this.t, this, still, S?.draft?.id === m.id ? S.draft.look : undefined);
+      }
     }
   }
 

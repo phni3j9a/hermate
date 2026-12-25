@@ -45,6 +45,7 @@ export function profilePromptLook(sheetTop: number, textLength: number): Point {
 export class ProfileScene implements WorldScene {
   targetId: string;
   preview?: Region;
+  draft?: WorldScene['draft'];
   /** The paper sheet's top edge in window coordinates (its top - the face centre = 98). */
   sheetTop = 228;
   /** Mock think 0…4; drives eyeK in real time while the 思考の深さ slider moves. */

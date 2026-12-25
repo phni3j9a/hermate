@@ -2,6 +2,7 @@
 // preview supplies a pose and appearance to the same Mate as the profile sheet.
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { View, useWindowDimensions } from 'react-native';
+import { mateAppearance } from '../agent-world/mate';
 import type { Region } from '../agent-world';
 import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
 import type { ResolvedAvatarLook } from './avatar-draft';
@@ -26,10 +27,11 @@ export function ProfilePreview({ profile, look, image, ground, size, textLength,
   useLayoutEffect(() => { if (focused) measure(); }, [focused, measure, width, height]);
   useLayoutEffect(() => {
     if (!focused || !slot) return;
-    const mate = scene.target(world) ?? world.addMate({ id: profile, x: world.W / 2, y: slot.y1 });
-    mate.updateFrom(agentLook({ name: profile, path: '' }, {
+    if (!scene.target(world)) world.addMate({ id: profile, x: world.W / 2, y: slot.y1 });
+    const draft = agentLook({ name: profile, path: '' }, {
       custom: true, shape: look.face, color: look.color, outline: look.outline,
-    }));
+    });
+    scene.draft = { id: profile, look: mateAppearance(draft) };
     scene.preview = slot;
     scene.enter(world);
     invalidate();
