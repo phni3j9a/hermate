@@ -20,20 +20,20 @@ setInterval(() => {
   const h = live(m) && thread(m) === t;
   if (h) { addMsg(m, a); refoot(); dockTyping(askT.value.trim()); }
   m.state = h ? 'idle' : 'news'; m.line = m.after = '冷却点検が完了しました'; m.smile(2); m.boing(240);
-  if (!h && S.scr !== 'home') say('整備士の点検が完了しました');
+  if (!h && S.scr !== 'home') notify('整備士の点検が完了しました');
   refresh();
 }, 3400);
 by('research').busy = by('mech').busy = true;
 
 /* ---------- 画面の大きさと夜昼 ---------- */
-const SC = { home, today, board, tools, chat, page, live: liveSc, web: webSc, self: selfSc, new: fresh, gate: gateSc, mem: { covers: true, enter(prev) { if (prev === 'mem' && S.m) fillMem(S.m); }, tick(dt) { if (Mem.on) Mem.frame(dt, world.t); } } };
+const SC = { home, today, board, tools, chat, page, live: liveSc, web: webSc, self: selfSc, new: fresh, intro: introSc, gate: gateSc, mem: { covers: true, enter(prev) { if (prev === 'mem' && S.m) fillMem(S.m); }, tick(dt) { if (Mem.on) Mem.frame(dt, world.t); } } };
 let faceY = 88;
 for (const k in SC) {
   const t = SC[k].tick;
   SC[k].tick = (dt) => {
     runWindows(dt);
-    const y = S.scr === 'gate' && gate.k === 'lock' ? world.H * .42 : faceY;
-    world.face.y = Math.abs(world.face.y - y) < .5 ? y : lerp(world.face.y, y, ease(9, dt));
+    const F = world.face, [y, h = 42, gap = 31 / 42] = SC[k].face?.() || [faceY], near = (a, b) => Math.abs(a - b) < .5 ? b : lerp(a, b, ease(9, dt));
+    F.y = near(F.y, y); F.h = near(F.h, h); F.gap = near(F.gap, h * gap);
     t.call(SC[k], dt);
   };
 }
@@ -69,7 +69,7 @@ addEventListener('keydown', (e) => {
   if (dock.dataset.mode === 'find') { finding(false); return; }
   if (BD.sel) { BD.sel = null; drawBoard(); return; }
   if (S.scr === 'mem') { closeMem(); return; }
-  if (hist.length && S.scr !== 'gate') goBack();
+  if (hist.length && S.scr !== 'gate') goBack(); else if (S.scr === 'intro') inBack(); else if (S.scr === 'gate') gateBack();
 });
 // シートが開いている間は、Tab キーを中にとどめる
 sh.addEventListener('keydown', (e) => {
@@ -115,4 +115,4 @@ function start(saved) {
 // 入れ替わっても、見ていた場所と書きかけの文は残す
 window.claude?.hot?.snapshot?.(() => ({ hash: location.hash, text: ['chat', 'ask'].includes(dock.dataset.mode) ? askT.value : '', seen: [...visited] }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.hermate = { S, V, BD, world, mates, desk, shop, by, td, Mem, GROUPS, TOUR, MOVED, ALLE, STATES, visit, setView, setDark, themeOn, toRoot, goTo, goBack, openChat, setCrowd, setTest, setDemo, PAGES, SC, hist };
+window.hermate = { S, V, BD, world, mates, desk, shop, by, td, Mem, GROUPS, TOUR, FIRST, MOVED, ALLE, intro, gate, STATES, visit, setView, setDark, themeOn, toRoot, goTo, goBack, openChat, setCrowd, setTest, setDemo, PAGES, SC, hist };

@@ -51,6 +51,9 @@ function shapeFromStroke(pts) {
   return { shape: o, cx, cy, R: mean };
 }
 
+/** 会話に広がったときの、淡い色（ダークでは暗い色）。 */
+const spread = (tint) => mix(mix(tint, WHITE, .7), mix(tint, NIGHT, .9), world.dark.x);
+
 class Mate {
   constructor(d) {
     Object.assign(this, d);
@@ -65,7 +68,7 @@ class Mate {
     this.rot = new Spring(0, 120, 18);
     this.sleep = new Spring(d.state === 'sleep' ? 1 : 0, 120, 18); this.happy = new Spring(0, 260, 20);
     this.wide = new Spring(0, 220, 16); this.worry = new Spring(0, 140, 18); this.mouth = new Spring(0, 320, 24);
-    this.eyeUp = new Spring(0, 120, 18); this.eyeK = new Spring(1, 120, 18);
+    this.eyeUp = new Spring(0, 120, 18); this.eyeK = new Spring(1, 120, 18); this.eyeB = 1; this.eyeInk = null; // 太さの倍率と、決まった色で描くときの色
     this.ph = Math.random() * 9; this.nextBlink = 1 + Math.random() * 3; this.blink = 0; this.glance = { t: 0, x: 0, y: 0 };
     this.contacts = []; this.happyUntil = 0; this.z = 0; this.ox = this.oy = 0; this.vis = 10;
   }
@@ -164,7 +167,7 @@ class Mate {
   draw(c) {
     const e = clamp(this.e.x, 0, 1), R = this.R.x; if (R < 3 && e < .01) return;
     // 会話を開くと、体が画面いっぱいに広がりながら、読みやすい淡い色（ダークでは暗い色）に変わる
-    const body = mix(this.tint, mix(mix(this.tint, WHITE, .7), mix(this.tint, NIGHT, .9), world.dark.x), e);
+    const body = mix(this.tint, spread(this.tint), e);
     // 影の面は三日月の形。本体の輪郭で切り抜く
     const shade = mix(body, INK, .16 * (1 - e));
     c.save(); this.path(c); c.fillStyle = css(shade); c.fill();
@@ -190,12 +193,12 @@ class Mate {
   }
   drawEyes(c, e, R) {
     const [cx, cy] = this.eyeAt(), k = this.eyeK.x;
-    const h = lerp(R * .36 * k, world.face.h, e) * (1 + .16 * this.wide.x), w = lerp(R * .135 * k, world.face.h * .36, e) * (1 + .1 * this.wide.x);
+    const h = lerp(R * .36 * k, world.face.h, e) * (1 + .16 * this.wide.x), w = lerp(R * .135 * k, world.face.h * .36, e) * (1 + .1 * this.wide.x) * this.eyeB;
     const gap = lerp(R * .27 * k, world.face.gap, e), reach = lerp(R * .13, 13, e);
     const ox = this.gx.x * reach, oy = this.gy.x * reach * .8;
     const since = world.t - this.blink, bl = since < .16 ? Math.max(.1, Math.abs(since - .08) / .08) : 1;
     const hp = clamp(this.happy.x, 0, 1.1), sl = clamp(this.sleep.x, 0, 1.1) * (1 - hp), op = Math.max(0, 1 - hp - sl);
-    const ink = mix(mix(INK, INKN, world.dark.x), mix(this.tint, WHITE, .12), e * world.dark.x);
+    const ink = this.eyeInk || mix(mix(INK, INKN, world.dark.x), mix(this.tint, WHITE, .12), e * world.dark.x);
     c.lineCap = 'round'; c.strokeStyle = c.fillStyle = css(ink);
     c.save(); c.translate(cx + ox, cy + oy); c.rotate(this.rot.x * (1 - e));
     for (const s of [-1, 1]) {

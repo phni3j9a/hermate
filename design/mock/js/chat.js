@@ -113,12 +113,13 @@ const running = (m, t = thread(m)) => m.doingTh === t || m.th === 0 && m.busy;
 async function answer(m, text, reply, th = thread(m)) {
   const who1 = m.members ? by(m.lead) || by(m.members[0]) : m;
   const txt = reply || (REPLIES[who1.id] || [[/./, '承知しました。完了したら、ここでお知らせします。']]).find(([re]) => re.test(text || ' '))?.[1] || 'わかりました。';
+  if (intro.first && text) { intro.first = false; setTimeout(() => offerPush(m), calm.matches ? 60 : 1100); }
   const was = m.state === 'work' && m.busy; m.state = 'work'; m.awake = true; m.halt = false; m.doingTh = th; th.when = '今'; th.state = m.threads.indexOf(th) ? 'work' : undefined; if (live(m)) dockTyping(askT.value.trim());
   for (const w of [WORK_LINES[0], WORK_LINES[Math.random() < .5 ? 1 : 2]]) { m.doing = w; if (live(m) && thread(m) === th) { doing(m); toEnd(); } refresh(); await wait(1150); if (m.halt) break; }
   m.doing = null; doing(m); const msg = { a: txt, ts: hm(nowH()), ...(m.members ? { by: who1.id } : {}) };
   if (!m.halt && live(m) && thread(m) === th) await speak(m, msg); m.speakTo = null; if (m.halt) th.msgs.push({ tag: '応答を停止しました' }); else th.msgs.push(msg);
   m.awake = false; m.doingTh = null; th.state = undefined; const main = m.threads[0] === th, here1 = live(m) && thread(m) === th; if (!here1 && !main) th.unread = 1; m.state = was ? 'work' : here1 || !main ? 'idle' : 'news'; m.after = m.line = m.members ? `${who1.name}: ${txt.split(/[。\n]/)[0].replace(/\*\*/g, '')}` : txt.split(/[。\n]/)[0].replace(/\*\*/g, '').slice(0, 28);
-  if (here1) { if (m.halt) addMsg(m, th.msgs[th.msgs.length - 1]); refoot(); dockTyping(askT.value.trim()); nextQueue(m, th); } if (!m.halt) m.smile(1.4); if (!live(m)) { m.boing(260); if (S.scr !== 'home') say(`${m.name}から返信が届きました`); } refresh();
+  if (here1) { if (m.halt) addMsg(m, th.msgs[th.msgs.length - 1]); refoot(); dockTyping(askT.value.trim()); nextQueue(m, th); } if (!m.halt) m.smile(1.4); if (!live(m)) { m.boing(260); if (S.scr !== 'home') notify(`${m.name}から返信が届きました`); } refresh();
 }
 /** 話している間、目は自分のことばの先を追う。 */
 async function speak(m, msg) {
@@ -234,27 +235,31 @@ const renameSheet = (m, i) => sheet(() => `<h2>会話の名前を変える</h2>$
 
 /* ---------- 承認：渡された紙を、確認して食べさせる ---------- */
 const SCOPES = [['once', '今回だけ'], ['session', 'この会話中'], ['always', '常に']];
+/** 押し続けて許可するボタン。離すと戻る。キーボードと読み上げでは、1回押すだけで決まる。 */
+function pressHold(b, m, ok) {
+  const lab = $('span', b), h = { done: false, reset() { h.done = on = false; v = 0; b.style.setProperty('--v', 0); b.classList.remove('go'); word('長押しで許可'); } }, word = (t) => { lab.textContent = b.dataset.t = t; }; let raf, v = 0, on = false, t0;
+  const step = (now) => { const dt = Math.min(40, now - (t0 || now)); t0 = now; v = clamp(v + (on ? dt / 720 : -dt / 260), 0, 1); b.style.setProperty('--v', v); m.wide.x = lerp(m.wide.x, v * 1.4, .3); if (v >= 1 && !h.done) { h.done = true; buzz([12, 40, 20]); ok(); return; } if (on || v > 0) raf = requestAnimationFrame(step); };
+  b.addEventListener('pointerdown', (e) => { if (h.done) return; b.setPointerCapture(e.pointerId); on = true; t0 = 0; b.classList.add('go'); word('押し続けてください'); cancelAnimationFrame(raf); raf = requestAnimationFrame(step); });
+  const off = () => { if (!on || h.done) return; on = false; t0 = 0; b.classList.remove('go'); word('長押しで許可'); }; for (const k of ['pointerup', 'pointercancel']) b.addEventListener(k, off);
+  b.addEventListener('contextmenu', (e) => e.preventDefault()); b.addEventListener('click', (e) => { if (e.detail === 0 && !h.done) { h.done = true; ok(); } }); return h;
+}
 /** 出せるのは、説明とコマンドと、サーバーが許した選択肢だけ。 */
 function askCard(m, q) {
   const A = q.ask; q.scope ||= 'once'; const n = el(`<article class="paper askc" aria-label="承認の依頼"><small class="ey">許可を待っています</small><h3>${phrase(A.title)}</h3><pre class="term" tabindex="0" aria-label="実行されるコマンド"></pre>
     <div class="seg" role="radiogroup" aria-label="許可の範囲">${SCOPES.filter(([k]) => A.choices.includes(k)).map(([k, t]) => `<button type="button" role="radio" data-k="${k}" aria-checked="${k === q.scope}">${t}</button>`).join('')}</div>
     <div class="acts"><button type="button" class="obtn no">拒否</button><button type="button" class="hold" data-t="長押しで許可"><span>長押しで許可</span></button></div><button type="button" class="tapok">長押しせずに許可する</button></article>`);
   $('pre', n).textContent = A.cmd; const segs = $$('.seg button', n); segs.forEach((b) => { b.onclick = () => { q.scope = b.dataset.k; segs.forEach((x) => x.setAttribute('aria-checked', x === b)); m.stuck = q.scope === 'always'; setTimeout(() => { m.stuck = false; }, 1100); buzz(5); }; });
-  const hold = $('.hold', n), lab = $('span', hold); let raf, v = 0, on = false, done = false, t0; const reset = () => { done = false; v = 0; on = false; hold.style.setProperty('--v', 0); hold.classList.remove('go'); lab.textContent = hold.dataset.t = '長押しで許可'; };
-  const allow = () => { const fin = () => eat(m, n, () => settle(m, q, true)); if (q.scope === 'always' && V.bio) { reset(); verify('今後、このコマンドを確認なしで実行します。', () => { done = true; fin(); }); } else fin(); };
-  const step = (now) => { const dt = Math.min(40, now - (t0 || now)); t0 = now; v = clamp(v + (on ? dt / 720 : -dt / 260), 0, 1); hold.style.setProperty('--v', v); m.wide.x = lerp(m.wide.x, v * 1.4, .3); if (v >= 1 && !done) { done = true; buzz([12, 40, 20]); allow(); return; } if (on || v > 0) raf = requestAnimationFrame(step); };
-  hold.addEventListener('pointerdown', (e) => { if (done) return; hold.setPointerCapture(e.pointerId); on = true; t0 = 0; hold.classList.add('go'); lab.textContent = hold.dataset.t = '押し続けてください'; cancelAnimationFrame(raf); raf = requestAnimationFrame(step); });
-  const off = () => { if (!on || done) return; on = false; t0 = 0; hold.classList.remove('go'); lab.textContent = hold.dataset.t = '長押しで許可'; }; hold.addEventListener('pointerup', off); hold.addEventListener('pointercancel', off); hold.addEventListener('contextmenu', (e) => e.preventDefault()); hold.addEventListener('click', (e) => { if (e.detail === 0 && !done) { done = true; allow(); } });
-  $('.tapok', n).onclick = () => { if (!done) sure('この操作を許可しますか？', `<b>${esc(A.title)}</b><br>範囲: ${SCOPES.find((s) => s[0] === q.scope)[1]}`, '許可する', () => { done = true; allow(); }, { danger: false }); };
-  $('.no', n).onclick = async () => { if (done) return; done = true; await toss(n); settle(m, q, false); }; return n;
+  const allow = () => { const fin = () => eat(m, n, () => settle(m, q, true)); if (q.scope === 'always' && V.bio) { h.reset(); verify('今後、このコマンドを確認なしで実行します。', () => { h.done = true; fin(); }); } else fin(); }, h = pressHold($('.hold', n), m, allow);
+  $('.tapok', n).onclick = () => { if (!h.done) sure('この操作を許可しますか？', `<b>${esc(A.title)}</b><br>範囲: ${SCOPES.find((s) => s[0] === q.scope)[1]}`, '許可する', () => { h.done = true; allow(); }, { danger: false }); };
+  $('.no', n).onclick = async () => { if (h.done) return; h.done = true; await toss(n); settle(m, q, false); }; return n;
 }
 const toss = async (n) => { await n.animate([{ transform: 'none' }, { transform: 'translate(40px,-14px) rotate(4deg)', offset: .25 }, { transform: 'translate(-120%,60px) rotate(-24deg)', opacity: .2 }], { duration: calm.matches ? 1 : 520, easing: 'cubic-bezier(.5,0,.7,1)', fill: 'forwards' }).finished.catch(() => {}); n.remove(); };
-async function eat(m, n, done) {
+async function eat(m, n, done, box = $('#s-chat')) {
   const r = n.getBoundingClientRect(), a = app.getBoundingClientRect(), [mx, my] = m.mouthAt(), dx = mx - (r.left - a.left + r.width / 2), dy = my - (r.top - a.top + r.height / 2);
-  $('#s-chat').classList.add('gulp'); m.speakTo = { x: mx, y: r.top - a.top + 60 }; m.wide.t = 1; const k = n.cloneNode(true); k.style.cssText = `position:absolute;z-index:5;left:${r.left - a.left}px;top:${r.top - a.top}px;width:${r.width}px;margin:0;pointer-events:none;padding:19px 20px;box-shadow:0 14px 40px rgba(56,58,66,.24)`; $('#s-chat').append(k); n.style.visibility = 'hidden';
+  box.classList.add('gulp'); m.speakTo = { x: mx, y: r.top - a.top + 60 }; m.wide.t = 1; const k = n.cloneNode(true); k.style.cssText = `position:absolute;z-index:5;left:${r.left - a.left}px;top:${r.top - a.top}px;width:${r.width}px;margin:0;pointer-events:none;padding:19px 20px;box-shadow:0 14px 40px rgba(56,58,66,.24)`; box.append(k); n.style.visibility = 'hidden';
   if (!calm.matches && !m.members) setTimeout(() => { m.mouth.t = 1; }, 160);
   await k.animate([{ transform: 'none' }, { transform: 'translateY(16px) scale(.97)', offset: .22 }, { transform: `translate(${dx * .8}px,${dy * .72}px) scale(.42) rotate(-5deg)`, offset: .72 }, { transform: `translate(${dx}px,${dy}px) scale(.05) rotate(3deg)` }], { duration: calm.matches ? 1 : 760, easing: 'cubic-bezier(.55,0,.6,1)', fill: 'forwards' }).finished.catch(() => {});
-  k.remove(); m.mouth.t = 0; m.speakTo = null; m.smile(2.2); buzz(20); n.animate([{ height: n.offsetHeight + 'px', marginBottom: '0px' }, { height: '0px', marginBottom: '-16px' }], { duration: calm.matches ? 1 : 260, easing: 'ease-out' }).finished.catch(() => {}).then(() => { n.remove(); }); await wait(calm.matches ? 1 : 340); $('#s-chat').classList.remove('gulp'); done();
+  k.remove(); m.mouth.t = 0; m.speakTo = null; m.smile(2.2); buzz(20); n.animate([{ height: n.offsetHeight + 'px', marginBottom: '0px' }, { height: '0px', marginBottom: '-16px' }], { duration: calm.matches ? 1 : 260, easing: 'ease-out' }).finished.catch(() => {}).then(() => { n.remove(); }); await wait(calm.matches ? 1 : 340); box.classList.remove('gulp'); done();
 }
 const clearInbox = (m, k) => { INBOX.forEach((x) => { if (x.m === m.id && x.k === k && !x.room) x.gone = 1; }); };
 function settle(m, q, yes) {
