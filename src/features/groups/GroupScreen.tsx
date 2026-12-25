@@ -46,6 +46,8 @@ import { Fill } from '../chat/thread/Fill';
 import { FaceCluster, GroupIcon, LeadChip, MemberFace, RadioRow, useMemberTag } from './group-parts';
 import { actionCardCopy, groupSubtitle, mentionPrefix, recipientTargets, routingSummary, type RecipientTarget } from './group-view';
 import { useRoom } from './use-room';
+import { noteFirstRealSend } from '../notifications/first-push-offer';
+import { currentAccount } from '../../storage/account-data';
 
 export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>) {
   const { groupId, profile } = route.params,
@@ -179,6 +181,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
       }
     });
     async function post(room: NonNullable<typeof state>['room']) {
+      const owner = currentAccount();
       const words = mentionPrefix(activeHandle) + text.trim();
       const key = JSON.stringify([words, draft.items.map((a) => a.id)]);
       // An unchanged retry reuses the event and upload ids (idempotent); an edited one gets new ids, since an upload
@@ -192,6 +195,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
         manifest.push({ attachment_id, kind, name, mime, size });
       }
       await api.send(room, words, held.current.id, manifest);
+      if (owner === currentAccount()) noteFirstRealSend({ members: room.members ?? [] });
       held.current.key = '';
       draft.clear();
       draft.items.forEach((a) => discardFile(a.uri));

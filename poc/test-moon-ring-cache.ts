@@ -43,6 +43,7 @@ class MockCanvas {
   drawRect(..._args: any[]) { this.ops.push({ op: 'drawRect' }); }
   drawCircle(..._args: any[]) { this.ops.push({ op: 'drawCircle' }); }
   drawLine(..._args: any[]) { this.ops.push({ op: 'drawLine' }); }
+  drawArc(..._args: any[]) { this.ops.push({ op: 'drawArc' }); }
   drawPath(_path: MockPath, _paint: MockPaint) { this.ops.push({ op: 'drawPath' }); }
   drawRRect(..._args: any[]) { this.ops.push({ op: 'drawRRect' }); }
   drawPicture(picture: MockPicture) { this.ops.push({ op: 'drawPicture', picture }); }
@@ -86,6 +87,8 @@ mock.module('react-native', () => ({
 mock.module('react-native-gesture-handler', () => ({
   GestureDetector: 'GestureDetector',
   usePanGesture: () => ({}),
+  useTapGesture: () => ({}),
+  useCompetingGestures: () => ({}),
 }));
 mock.module('../src/components', () => ({
   faceColors: () => ({ head: '#7ABADC' }),
@@ -148,10 +151,11 @@ const event = {
   hour: 6, at: 1_000, profile: 'a', source: 'cron',
   routine: { id: 'r', name: '[bot:a] r', schedule: '0 6 * * *', bot: 'a', profile: 'a', enabled: true, state: 'idle' },
 } as any;
+const away: boolean[] = [];
 let props: any = {
   events: [event], initialHour: 12, nowHour: 12, nowMs: 5_000, selectedIndex: 0,
   moonTop: 360, bottomPad: 0, active: true, profiles: [], focusRequest: null,
-  onSelect: noop, onHourChange: noop,
+  onSelect: noop, onHourChange: noop, nearestNowIndex: 0, onAwayChange: (v: boolean) => away.push(v),
 };
 function render() {
   cursor = 0;
@@ -170,6 +174,12 @@ assert.ok(root);
 root.props.onLayout({ nativeEvent: { layout: { width: 390, height: 780 } } });
 tree = render();
 const under = layerUnder(tree);
+const single = findElement(tree, (el) => typeof el.props?.onFrame === 'function')[0].props;
+single.onFrame();
+single.scene.rot = single.scene.layout.p[0];
+single.onFrame(); single.onFrame();
+assert.deepEqual(away, [true, false], 'hide now at the only event even when it is hours away, without frame churn');
+single.scene.rot = 12;
 
 // Frame 1: no cached Picture yet -> direct draw of moon/ticks/flags/badge.
 const c1 = new MockCanvas();
@@ -216,9 +226,37 @@ assert.equal(recordedCanvases[1].ops.some((o) => o.op === 'clear'), false);
 assert.ok(c5.ops.some((o) => o.op === 'drawPicture'));
 assert.equal(pictures[1].disposed, 0);
 
+// Same-time group: one 5 dp arc and a centred "12:00" replace the regular 12 hour tick/label.
+const groupEvents = Array.from({ length: 4 }, (_, i) => ({
+  ...event,
+  hour: 12, at: 70_000 + i, profile: `p${i}`,
+  routine: { ...event.routine, id: `g${i}`, bot: `p${i}`, profile: `p${i}` },
+}));
+props = { ...props, events: groupEvents, selectedIndex: 0, nearestNowIndex: 3, initialHour: 12, nowHour: 12, nowMs: 12_000 };
+tree = render();
+const under3 = layerUnder(tree);
+const tied = findElement(tree, (el) => typeof el.props?.onFrame === 'function')[0].props;
+tied.scene.rot = tied.scene.layout.p[0]; tied.onFrame();
+tied.scene.rot = tied.scene.layout.p[3]; tied.onFrame();
+assert.deepEqual(away.slice(-2), [true, false], 'other positions at the same time are still away');
+texts.length = 0;
+const c6 = new MockCanvas();
+under3(c6);
+assert.equal(pictures[1].disposed, 1, 'schedule change disposes the previous overlay Picture');
+assert.ok(c6.ops.some((o) => o.op === 'drawArc'), 'same-time group draws its rim arc');
+assert.ok(texts.includes('12:00'), 'group time is drawn at the arc centre');
+assert.ok(!texts.includes('12'), 'regular hour label is skipped for a same-time group');
+const c7 = new MockCanvas();
+under3(c7);
+assert.equal(pictureRecorders, 3);
+assert.equal(recordedCanvases[2].ops.some((o) => o.op === 'clear'), false);
+assert.ok(c7.ops.some((o) => o.op === 'drawPicture'));
+assert.ok(recordedCanvases[2].ops.some((o) => o.op === 'drawArc'));
+
 // Unmount cleanup releases the cached Picture (and repeated cleanups are safe).
 for (const cleanup of cleanups) cleanup();
 assert.equal(pictures[1].disposed, 1);
+assert.equal(pictures[2].disposed, 1);
 assert.equal(paths.every((p) => p.disposed >= 1), true, 'every path created by the underlay was disposed');
 assert.ok(pathBuilderMakes >= 1);
 

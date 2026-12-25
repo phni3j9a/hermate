@@ -9,6 +9,25 @@ export function shouldShowOnboarding({ state, origin, onboardingSeen, prefsLoade
   return prefsLoaded && state === 'signed_out' && !origin && !onboardingSeen;
 }
 
+/** Revisit (onboarding already seen): Welcome leads, while an expired session keeps its direct sign-in. */
+export function shouldShowWelcomeRevisit({ state, origin, onboardingSeen, prefsLoaded }: {
+  state: ConnectionState;
+  origin: string | null;
+  onboardingSeen: boolean;
+  prefsLoaded: boolean;
+}): boolean {
+  return prefsLoaded && state === 'signed_out' && !origin && onboardingSeen;
+}
+
+export type Entry = 'intro' | 'welcome' | 'signin' | 'pending' | 'ready' | 'main';
+
+/** A verified first login may have to reconnect before its first profiles.list succeeds. */
+export function appEntry(previous: Entry | null, session: { state: ConnectionState; demo: boolean; devAttach: boolean }): Entry {
+  if (session.demo || session.devAttach) return 'main';
+  if (previous === 'intro' || previous === 'pending') return session.state === 'connected' ? 'ready' : 'pending';
+  return previous === 'ready' ? 'ready' : 'main';
+}
+
 export function classifyServerInput(text: string): 'empty' | 'ok' | 'http' | 'format' {
   const value = text.trim();
   if (!value) return 'empty';

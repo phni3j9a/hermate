@@ -20,14 +20,15 @@ mock.module('@react-navigation/native', () => ({
 const { InHub } = await import('../src/navigation/hub-mode');
 let inHub = false;
 mock.module('react', () => ({
-  ...react, useContext: (ctx: any) => ctx === InHub ? inHub : [false, noop], useState, useRef: (current: any) => useState({ current })[0], useEffect: noop,
+  ...react, useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
+  useContext: (ctx: any) => ctx === InHub ? inHub : [false, noop], useState, useRef: (current: any) => useState({ current })[0], useEffect: noop,
   useCallback: (fn: Function) => fn, useMemo: (fn: Function) => fn(),
 }));
 mock.module('react-native', () => ({
   AppState: { currentState: 'active' }, useWindowDimensions: () => ({ width: 393, fontScale: 1 }), Animated: {}, Easing: {}, StyleSheet: { absoluteFill: {} }, AccessibilityInfo: {},
   View: noop, ScrollView: noop, RefreshControl: noop, Text: noop, TextInput: noop, FlatList: noop, KeyboardAvoidingView: noop, Keyboard: { dismiss: noop }, BackHandler: { addEventListener: () => ({ remove: noop }) },
 }));
-mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 0 }) }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), TABULAR_NUMS: {}, fontStyle: noop }));
 mock.module('../src/components', () => ({
   AppIcon: noop, BottomSheet: noop, Card: noop, FieldNote: noop, SegmentedControl: noop, Separator: noop,
@@ -50,6 +51,8 @@ const client = {
 };
 mock.module('../src/hermes/client-context', () => ({ useAuthState: () => snap, useHermesClient: () => client, useProfiles: () => snap.profiles }));
 mock.module('../src/features/agent-world/react', () => ({ TeamView: noop, useAgentWorld: () => ({ world: { mates: [] }, invalidate: noop }) }));
+const confirmed = mock(() => {});
+mock.module('../src/features/notifications/first-push-offer', () => ({ noteFirstRealSend: confirmed }));
 const attempts: { text: string; id: string }[] = [];
 const feedback: string[] = [];
 mock.module('../src/features/groups/group-parts', () => ({
@@ -63,6 +66,8 @@ mock.module('../src/features/groups/group-parts', () => ({
     log: async () => ({ events: [], latest_seq: 0, has_more: false, cursor: 0 }),
   }),
 }));
+mock.module('../src/features/bots/FirstAskTip', () => ({ FirstAskTip: 'FirstAskTip' }));
+mock.module('../src/features/notifications/FirstPushOffer', () => ({ FirstPushOfferHost: 'FirstPushOfferHost' }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
 mock.module('../src/config/release', () => ({ pushEnabled: false }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
@@ -346,12 +351,14 @@ focused = true;
 askFocus!();
 assert.equal(isAskOpen(), true);
 assert.match(feedback.at(-1)!, /send failed/);
+assert.equal(confirmed.mock.calls.length, 0, 'failed group sends must not claim the push offer');
 assert.equal(askDock().value, 'チームに依頼');
 assert.equal(askDock().busy, false);
 askDock().onSubmit();
 askDock().onClose(); // back during the retry flight, then a successful RPC
 await Bun.sleep(0);
 assert.equal(attempts.length, 2);
+assert.equal(confirmed.mock.calls.length, 1, 'the successful group retry claims the offer');
 assert.deepEqual(attempts[1], attempts[0]);
 assert.equal(isAskOpen(), false);
 assert.deepEqual(teamRoutes.splice(0), [['Group', { groupId: 'r1' }]]);

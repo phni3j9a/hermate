@@ -21,7 +21,7 @@ export { ChatScene } from './chat-scene';
 export type { ChatComposerCue } from './chat-scene';
 export {
   GATE_CAST, GUIDE_FACE_ID, GUIDE_FACE_LIGHT, LEAD_FACE_ID, LEAD_FACE_LIGHT, gateLead, hexOf, sleepNow,
-  WelcomeScene, SignInScene, GuideScene, LockGateScene, OfflineScene,
+  WelcomeScene, ReadyScene, SignInScene, GuideScene, LockGateScene, OfflineScene,
 } from './gate-scenes';
 export type { SignInLookMode, SignInSceneCue, WelcomeSceneOptions } from './gate-scenes';
 export type { OfflinePhase } from './gate-scenes';

@@ -8,7 +8,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomActionBar, SegmentedControl, Tap } from '../../components';
 import type { RootScreenProps } from '../../navigation/types';
-import { updatePrefs } from '../../storage/prefs-store';
 import { agentSurface, fontStyle, useTheme } from '../../theme';
 import { GUIDE_FACE_LIGHT, GuideScene } from '../agent-world';
 import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
@@ -62,7 +61,6 @@ export function SetupGuideScreen({ navigation }: RootScreenProps<'SetupGuide'>) 
   };
 
   const goSignIn = () => {
-    void updatePrefs({ onboardingSeen: true }).catch(() => {});
     navigation.navigate('SignIn', undefined, { pop: true });
   };
   const share = () => {

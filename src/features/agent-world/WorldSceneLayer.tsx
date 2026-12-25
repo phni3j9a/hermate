@@ -10,11 +10,12 @@ import { useAgentWorld, useAgentWorldBridge } from './AgentWorldProvider';
 import { useSkiaPhoto } from './photo';
 import type { WorldPhotos } from './renderer';
 import type { Region } from './types';
-import type { WorldScene } from './world';
+import type { AgentWorld, WorldScene } from './world';
 
 interface Drawing {
   ground?: string;
   under?: (canvas: SkCanvas) => void;
+  over?: (canvas: SkCanvas) => void;
   clip?: Region;
   photos?: WorldPhotos;
   onFrame?: () => void;
@@ -24,6 +25,8 @@ interface Drawing {
 export interface SceneEntry {
   scene: WorldScene;
   lock?: boolean;
+  /** Dedicated world for an intro/onboarding scene; leaves the shared roster untouched. */
+  world?: AgentWorld;
   drawing: Drawing;
 }
 
@@ -36,6 +39,8 @@ interface LayerProps extends Omit<Drawing, 'photos'> {
   active: boolean;
   scene: WorldScene;
   lock?: boolean;
+  /** Register a scene on its own world instead of the shared roster (Intro). */
+  world?: AgentWorld;
   profiles?: readonly ProfileRow[];
   extraNames?: readonly string[];
 }
@@ -51,7 +56,7 @@ function AvatarBinding({ id, row, meta, uri, onPhoto }: AvatarSource & {
   return null;
 }
 
-export function WorldSceneLayer({ active, scene, lock, profiles, extraNames, avatars, ...drawing }: LayerProps) {
+export function WorldSceneLayer({ active, scene, lock, world: sceneWorld, profiles, extraNames, avatars, ...drawing }: LayerProps) {
   const { syncMates, invalidate } = useAgentWorld();
   const { layers } = useAgentWorldBridge();
   const photos = useRef(new Map<string, SkImage>());
@@ -61,8 +66,8 @@ export function WorldSceneLayer({ active, scene, lock, profiles, extraNames, ava
     else photos.current.delete(id);
     invalidate();
   }, [invalidate]);
-  const rows = useMemo(() => active && profiles ? sceneProfiles(profiles, extraNames) : null,
-    [active, profiles, extraNames]);
+  const rows = useMemo(() => active && !sceneWorld && profiles ? sceneProfiles(profiles, extraNames) : null,
+    [active, profiles, extraNames, sceneWorld]);
 
   useLayoutEffect(() => {
     if (rows) syncMates(rows.map(row => ({
@@ -70,13 +75,13 @@ export function WorldSceneLayer({ active, scene, lock, profiles, extraNames, ava
     })));
   }, [rows, syncMates]);
 
-  const entry = useMemo<SceneEntry>(() => ({ scene, lock, drawing: {} }), [scene, lock]);
-  const { ground, under, clip, onFrame, onRest } = drawing;
+  const entry = useMemo<SceneEntry>(() => ({ scene, lock, world: sceneWorld, drawing: {} }), [scene, lock, sceneWorld]);
+  const { ground, under, over, clip, onFrame, onRest } = drawing;
   useLayoutEffect(() => {
     if (!active) return;
-    entry.drawing = { ground, under, clip, onFrame, onRest, photos: photos.current };
+    entry.drawing = { ground, under, over, clip, onFrame, onRest, photos: photos.current };
     invalidate();
-  }, [active, entry, invalidate, ground, under, clip?.x0, clip?.y0, clip?.x1, clip?.y1, onFrame, onRest]);
+  }, [active, entry, invalidate, ground, under, over, clip?.x0, clip?.y0, clip?.x1, clip?.y1, onFrame, onRest]);
   useLayoutEffect(() => {
     if (!active) return;
     const remove = layers.register(entry);

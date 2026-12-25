@@ -189,6 +189,37 @@ export function usePush() {
   };
 }
 
+// ---- one-shot first-send offer: check without prompting, enable only after the explicit 許可 ----
+
+/** Read-only eligibility check: never ask for permission here. */
+export async function checkPushNow(client: HermesClient): Promise<PushStatus | null> {
+  if (!pushEnabled || currentAccount().demo) return null;
+  const owner = currentAccount();
+  try {
+    const status = await pushService().checkPush(pushDeps(client));
+    if (owner !== currentAccount()) return null;
+    refreshPushSummary();
+    return status;
+  } catch {
+    return null;
+  }
+}
+
+/** The existing real enable flow (OS permission → FCM token → pair → relay → storage), after an explicit press. */
+export async function enablePushNow(client: HermesClient): Promise<PushStatus | null> {
+  if (!pushEnabled || currentAccount().demo) return null;
+  const owner = currentAccount();
+  try {
+    const status = await pushService().enablePush(pushDeps(client));
+    if (owner !== currentAccount()) return null;
+    refreshPushSummary();
+    if (status.phase === 'ok') syncBotMutes(client);
+    return status;
+  } catch {
+    return null;
+  }
+}
+
 // ---- app-wide: hermate://push-open routing and relay re-sync ----
 
 type Nav = NavigationContainerRefWithCurrent<RootStackParamList>;

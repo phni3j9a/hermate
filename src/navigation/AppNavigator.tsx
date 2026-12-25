@@ -10,12 +10,14 @@ import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated'
 import { Text, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FloatingTabBar, TextButton, SPRING_PILL, TAB_ROW, useDockFoot, useKeyboardHeight } from '../components';
+import { IntroScreen } from '../features/auth/IntroScreen';
 import { OfflineScreen } from '../features/auth/OfflineScreen';
-import { shouldShowOnboarding } from '../features/auth/onboarding';
+import { appEntry, shouldShowOnboarding, shouldShowWelcomeRevisit, type Entry } from '../features/auth/onboarding';
+import { ReadyScreen } from '../features/auth/ReadyScreen';
 import { SetupGuideScreen } from '../features/auth/SetupGuideScreen';
 import { SignInScreen } from '../features/auth/SignInScreen';
 import { WelcomeScreen } from '../features/auth/WelcomeScreen';
-import { getPrefs, loadPrefs, updatePrefs, usePrefs } from '../storage/prefs-store';
+import { completeFirstRun, getPrefs, loadPrefs, markOnboardingSeen, usePrefs } from '../storage/prefs-store';
 import { useSignInPending } from '../features/auth/sign-in-pending';
 import { isAskOpen, subscribeAskOpen } from '../features/bots/ask-store';
 import { AvatarScreen } from '../features/bots/AvatarScreen';
@@ -222,24 +224,26 @@ export function AppNavigator() {
   useEffect(() => {
     void loadPrefs().then(() => setPrefs('ready'), () => setPrefs('failed'));
   }, []);
-  useEffect(() => {
-    if (gate === 'app' && !snap.demo && !getPrefs().onboardingSeen) {
-      void updatePrefs({ onboardingSeen: true }).catch(() => {});
-    }
-  }, [gate, snap.demo]);
-
-  // Keep the auth stack stable when a link marks onboarding seen. Decide again after leaving the gate.
-  const waiting = prefs === 'loading' || (snap.state === 'signed_out' && snap.booting);
-  const [welcome, setWelcome] = useState<boolean | null>(null);
-  if (gate === 'app' && welcome !== null) setWelcome(null);
-  if (gate === 'auth' && !waiting && welcome === null) {
-    setWelcome(shouldShowOnboarding({ state: snap.state, origin: snap.origin,
-      onboardingSeen: getPrefs().onboardingSeen, prefsLoaded: prefs === 'ready' }));
-  }
-
   // An expired account normally lands on Offline first. After a demo return directly to its prefilled form.
   const [fromDemo, setFromDemo] = useState(false);
   useEffect(() => { if (!expired) setFromDemo(snap.demo); }, [expired, snap.demo]);
+
+  // Auth stack start: first run Intro, revisit Welcome, while an expired session keeps its direct sign-in.
+  // Keep the auth stack stable while sign-in is in flight; decide again after leaving the gate.
+  const waiting = prefs === 'loading' || (snap.state === 'signed_out' && snap.booting);
+  const [entry, setEntry] = useState<Entry | null>(null);
+  if (gate === 'auth' && !waiting && (!entry || entry === 'ready' || entry === 'main' || entry === 'pending')) {
+    const initial = { state: snap.state, origin: snap.origin, onboardingSeen: getPrefs().onboardingSeen, prefsLoaded: prefs === 'ready' };
+    setEntry(shouldShowOnboarding(initial) ? 'intro' : shouldShowWelcomeRevisit(initial) ? 'welcome' : 'signin');
+  }
+  if (gate === 'app') {
+    const next = appEntry(entry, snap);
+    if (next !== entry) setEntry(next);
+  }
+  useEffect(() => {
+    if (prefs !== 'ready' || gate !== 'app' || snap.demo || snap.devAttach || entry === 'pending') return;
+    void (entry === 'ready' ? completeFirstRun() : markOnboardingSeen()).catch(() => {});
+  }, [gate, entry, snap.demo, snap.devAttach, prefs]);
 
   const navTheme = useMemo<NavTheme>(() => {
     const base = theme.dark ? DarkTheme : DefaultTheme;
@@ -253,18 +257,18 @@ export function AppNavigator() {
   // The connection gave up (offline) while in the app: show Offline once per outage; 'connected' ends the outage.
   const outage = useRef(false);
   useEffect(() => {
-    if (gate !== 'app' || snap.state === 'connected') {
+    if ((entry !== 'main' && entry !== 'pending') || snap.state === 'connected') {
       outage.current = false;
       return;
     }
     if (snap.state !== 'offline' || outage.current || !ready) return;
     outage.current = true;
     if (nav.getCurrentRoute()?.name !== 'Offline') nav.navigate('Offline', { reason: 'down' });
-  }, [gate, snap.state, ready, nav]);
+  }, [entry, snap.state, ready, nav]);
 
   // Listen even on a locked cold start, but don't mount the stack or drain pending taps yet.
   const hidden = useLockCovered();
-  usePushLinks(nav, ready && gate === 'app' && !hidden && !snap.demo);
+  usePushLinks(nav, ready && entry === 'main' && !hidden && !snap.demo);
   if (hidden && !ready) return null;
 
   // Still looking for a stored session: a plain page in the theme, not a flash of the sign-in screen.
@@ -282,14 +286,20 @@ export function AppNavigator() {
         {gate === 'auth' ? (
           <Stack.Group navigationKey="auth">
             {expired && !fromDemo ? <Stack.Screen name="Offline" options={worldScreen} component={OfflineScreen} initialParams={{ reason: 'auth' }} /> : null}
-            {welcome ? <Stack.Screen name="Welcome" options={worldScreen} component={WelcomeScreen} /> : null}
+            {entry === 'intro' && <Stack.Screen name="Intro" options={worldScreen} component={IntroScreen} />}
+            {(entry === 'intro' || entry === 'welcome') && <Stack.Screen name="Welcome" options={worldScreen} component={WelcomeScreen} />}
             <Stack.Screen name="SignIn" options={worldScreen} component={SignInScreen} />
             <Stack.Screen name="SetupGuide" options={worldScreen} component={SetupGuideScreen} />
             {expired ? <Stack.Screen name="Server" component={ServerScreen} /> : null}
           </Stack.Group>
+        ) : entry === 'ready' ? (
+          <Stack.Screen name="Ready" options={worldScreen}>
+            {() => <ReadyScreen onStart={() => setEntry('main')} />}
+          </Stack.Screen>
         ) : (
           <Stack.Group navigationKey={`app-${currentAccount().epoch}`}>
             <Stack.Screen name="Main" options={worldScreen} component={MainTabs} />
+            <Stack.Screen name="Intro" options={worldScreen} component={IntroScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="LockSettings" component={LockSettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />

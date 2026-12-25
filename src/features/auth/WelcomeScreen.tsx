@@ -1,46 +1,60 @@
-// D-Welcome (#240 Phase 7): the shared Skia cast drops and jostles in the top stage; tap/drag pokes and smiles.
-// Reduced motion lays the faces out once and keeps them still. Copy follows design/mock/js/gate.js.
-import React, { useRef, useState } from 'react';
+// D-Welcome (#240 Phase 7, #251 flow): the shared gate cast drops into the PC frame drawn under it.
+// First-time (from Intro) leads with PC setup; a revisit leads with sign-in. Copy matches design/mock/js/gate.js.
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import type { SkCanvas } from '@shopify/react-native-skia';
 import { buzz } from '../../components/motion';
 import { useHermesClient } from '../../hermes/client-context';
-import { DemoBackend } from '../../hermes/demo/backend';
 import type { RootScreenProps } from '../../navigation/types';
-import { updatePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { WelcomeScene, type Region } from '../agent-world';
 import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
-import { GateButton, GatePlainButton, useGateWorldScene } from './gate-parts';
-import { welcomeGround } from './gate-logic';
+import { startDemoFromGate } from './gate-demo';
+import { GateBackButton, GateButton, GatePlainButton, drawWelcomePcFrame, useGateWorldScene } from './gate-parts';
+import {
+  WELCOME_BODY, WELCOME_HEADING, welcomeActions, welcomeGround, welcomePcLayout,
+  type WelcomeActionKey, type WelcomePcBox,
+} from './gate-logic';
 
-function regionFor(width: number, height: number, insetTop: number): Region {
-  const y1 = Math.max(120, height - 14);
-  const y0 = Math.max(0, Math.min(Math.max(30, insetTop + 6), y1 - 100));
-  return { x0: 7, y0, x1: Math.max(40, width - 7), y1 };
-}
+const EMPTY_BOX: WelcomePcBox = { x: 0, y: 0, w: 0, h: 0 };
 
-export function WelcomeScreen({ navigation }: RootScreenProps<'Welcome'>) {
+export function WelcomeScreen({ navigation, route }: RootScreenProps<'Welcome'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   const client = useHermesClient();
   const active = useAgentWorldFocus();
   const { invalidate } = useAgentWorld();
   const [stage, setStage] = useState({ width: 0, height: 0 });
+  const fromIntro = route.params?.fromIntro === true;
   const regionRef = useRef<Region>({ x0: 7, y0: 30, x1: 377, y1: 400 });
+  const boxRef = useRef<WelcomePcBox>(EMPTY_BOX);
   const sceneRef = useRef<WelcomeScene | null>(null);
-  if (!sceneRef.current) sceneRef.current = new WelcomeScene({ region: () => regionRef.current });
+  if (!sceneRef.current) sceneRef.current = new WelcomeScene({ region: () => regionRef.current, poses: route.params?.poses });
   const scene = sceneRef.current;
   const world = useGateWorldScene(scene, active);
 
+  const layout = stage.width > 0 && stage.height > 0
+    ? welcomePcLayout({ width: stage.width, height: stage.height, insetTop: insets.top, fromIntro })
+    : null;
+  if (layout) {
+    boxRef.current = layout.box;
+    regionRef.current = layout.region;
+  }
+
   const onStageLayout = (e: LayoutChangeEvent) => {
-    const { width, height: h } = e.nativeEvent.layout;
-    regionRef.current = regionFor(width, h, insets.top);
-    setStage((prev) => (prev.width === width && prev.height === h ? prev : { width, height: h }));
+    const { width: w, height: h } = e.nativeEvent.layout;
+    if (w > 0 && h > 0) {
+      const next = welcomePcLayout({ width: w, height: h, insetTop: insets.top, fromIntro });
+      boxRef.current = next.box;
+      regionRef.current = next.region;
+    }
+    setStage((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
     invalidate();
   };
+  useEffect(() => { invalidate(); }, [insets.top, fromIntro, invalidate]);
 
   const pan = usePanGesture({
     runOnJS: true,
@@ -63,13 +77,26 @@ export function WelcomeScreen({ navigation }: RootScreenProps<'Welcome'>) {
     },
   });
 
-  const startSignIn = () => {
-    void updatePrefs({ onboardingSeen: true }).catch(() => {});
-    navigation.navigate('SignIn');
+  const under = useCallback((canvas: SkCanvas) => {
+    drawWelcomePcFrame(canvas, world, boxRef.current, scene.dropOffset(world, fromIntro));
+  }, [world, scene, fromIntro]);
+
+  const actions = welcomeActions(fromIntro);
+  const run = (key: WelcomeActionKey) => {
+    if (key === 'guide') navigation.navigate('SetupGuide');
+    else if (key === 'signin') navigation.navigate('SignIn');
+    else void startDemoFromGate(client);
   };
-  const startDemo = () => { void client.startDemo(new DemoBackend()).catch(() => {}); };
+  const goBack = () => {
+    if (navigation.canGoBack()) navigation.goBack();
+    else navigation.navigate('Intro');
+  };
+
   const ground = welcomeGround(theme.bg, theme.surface, theme.dark);
-  const headingSize = height < 700 ? 44 : 56;
+  const compact = height < 620;
+  const short = height < 700;
+  const headingSize = compact ? 21 : short ? 24 : 30;
+  const narrow = width <= 345;
 
   return (
     <View style={{ flex: 1 }}>
@@ -78,7 +105,7 @@ export function WelcomeScreen({ navigation }: RootScreenProps<'Welcome'>) {
           <GestureDetector gesture={pan}>
             <View style={StyleSheet.absoluteFill} collapsable={false}
               accessible={false} importantForAccessibility="no-hide-descendants">
-              <WorldSceneLayer active={active} scene={scene} ground={ground}
+              <WorldSceneLayer active={active} scene={scene} ground={ground} under={under}
                 clip={{ x0: 0, y0: 0, x1: stage.width, y1: stage.height }} />
             </View>
           </GestureDetector>
@@ -87,23 +114,30 @@ export function WelcomeScreen({ navigation }: RootScreenProps<'Welcome'>) {
 
       <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} showsVerticalScrollIndicator={false}
         bounces={false} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 4, paddingBottom: insets.bottom + 18 }}>
+        contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 0, paddingBottom: insets.bottom + (compact ? 14 : 18) }}>
         <Text accessibilityRole="header" style={{
-          ...fontStyle('700'), fontSize: headingSize, lineHeight: Math.round(headingSize * 1.1),
-          letterSpacing: -headingSize * 0.04, color: theme.fg,
-        }}>Hermate</Text>
-        <Text style={{ marginTop: 8, ...fontStyle('700'), fontSize: 19, lineHeight: 30, color: theme.fg }}>
-          自分の PC で動くエージェントに、どこからでも依頼できます。
-        </Text>
-        <Text style={{ marginTop: 8, ...fontStyle('400'), fontSize: 15, lineHeight: 26, color: theme.fg }}>
-          接続先は、自分の Hermes だけです。Hermate 開発元のサーバーは経由しません。
-        </Text>
-        <View style={{ marginTop: 20, gap: 8 }}>
-          <GateButton label="サインイン" onPress={startSignIn} />
-          <GateButton label="PC に Hermes を導入する" quiet onPress={() => navigation.navigate('SetupGuide')} />
-          <GatePlainButton label="接続せずにデモを試す" onPress={startDemo} />
+          ...fontStyle('700'), fontSize: headingSize, lineHeight: Math.round(headingSize * 1.32),
+          letterSpacing: headingSize * (narrow ? -0.04 : -0.02), color: theme.fg,
+        }}>{WELCOME_HEADING}</Text>
+        <Text style={{
+          marginTop: compact ? 6 : 8, ...fontStyle('400'),
+          fontSize: compact ? 14 : 15, lineHeight: compact ? 22 : 26, color: theme.fg,
+        }}>{WELCOME_BODY}</Text>
+        <View style={{ marginTop: short ? 14 : 20, gap: 8 }}>
+          {actions.map((action) => action.plain ? (
+            <GatePlainButton key={action.key} label={action.label} onPress={() => run(action.key)} />
+          ) : (
+            <GateButton key={action.key} label={action.label} quiet={!action.primary}
+              onPress={() => run(action.key)}
+              style={compact ? { minHeight: 50, paddingVertical: 10 } : undefined} />
+          ))}
         </View>
       </ScrollView>
+
+      {fromIntro ? (
+        <GateBackButton onPress={goBack}
+          style={{ position: 'absolute', zIndex: 5, left: 8, top: insets.top + 2 }} />
+      ) : null}
     </View>
   );
 }

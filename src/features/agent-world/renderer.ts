@@ -164,7 +164,7 @@ function drawEyes(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
   const [cx, cy] = m.eyeAt(world);
   const k = m.eyeK.x;
   const h = lerp(R * 0.36 * k, world.face.h, e) * (1 + 0.16 * m.wide.x);
-  const w = lerp(R * 0.135 * k, world.face.h * 0.36, e) * (1 + 0.1 * m.wide.x);
+  const w = lerp(R * 0.135 * k, world.face.h * 0.36, e) * (1 + 0.1 * m.wide.x) * m.eyeB;
   const gap = lerp(R * 0.27 * k, world.face.gap, e);
   const reach = lerp(R * 0.13, 13, e);
   const ox = m.gx.x * reach, oy = m.gy.x * reach * 0.8;
@@ -173,7 +173,7 @@ function drawEyes(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
   const hp = clamp(m.happy.x, 0, 1.1);
   const sl = clamp(m.sleep.x, 0, 1.1) * (1 - hp);
   const op = Math.max(0, 1 - hp - sl);
-  const ink = mix(mix(INK, INKN, world.dark.x), mix(m.tint, WHITE, 0.12), e * world.dark.x);
+  const ink = m.eyeInk ?? mix(mix(INK, INKN, world.dark.x), mix(m.tint, WHITE, 0.12), e * world.dark.x);
 
   canvas.save();
   canvas.translate(cx + ox, cy + oy);
@@ -266,6 +266,14 @@ function paintOf(): SkPaint {
   return sharedPaint;
 }
 
+/** Draw one body's eyes with an optional fixed ink (the intro cover paints its face with this). */
+export function drawMateEyes(canvas: SkCanvas, m: Mate, world: AgentWorld, ink: RGB | null = null): void {
+  const previous = m.eyeInk;
+  m.eyeInk = ink;
+  drawEyes(canvas, m, world, paintOf());
+  m.eyeInk = previous;
+}
+
 /** Record one transparent frame of every mate in z / expansion order. */
 export function renderWorldPicture(
   world: AgentWorld,
@@ -274,6 +282,7 @@ export function renderWorldPicture(
   height: number,
   under?: (canvas: SkCanvas) => void,
   clip?: Region,
+  over?: (canvas: SkCanvas) => void,
 ): SkPicture {
   const recorder = Skia.PictureRecorder();
   const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, width, height));
@@ -284,12 +293,15 @@ export function renderWorldPicture(
     canvas.restore();
   }
   if (clip) {
+    canvas.save();
     canvas.clipRect(Skia.XYWHRect(clip.x0, clip.y0, clip.x1 - clip.x0, clip.y1 - clip.y0), ClipOp.Intersect, false);
   }
   const paint = paintOf();
   const order = world.mates.slice().sort((a, b) => (a.z - b.z) || (a.e.x - b.e.x));
   const viewport = clip ?? { x0: 0, y0: 0, x1: width, y1: height };
   for (const m of order) if (!m.outside(viewport)) drawMate(canvas, m, world, photos, paint);
+  if (clip) canvas.restore();
+  if (over) over(canvas);
   const picture = recorder.finishRecordingAsPicture();
   safeDispose(recorder);
   return picture;

@@ -2,11 +2,13 @@
 // lock overlay security and gate colour contrast.
 import assert from 'node:assert/strict';
 import {
-  GATE_GOOD, SETUP_MODE_OPTIONS, SETUP_PROMPT_LABEL, SETUP_SHARE_BUTTON, SETUP_STEPS, SIGN_IN_AUTH_ERROR,
-  SIGN_IN_REQUIRED, URL_EXAMPLE, classifyGateUrl, externalPrimaryTarget, formatLastConnection, gateGood,
-  gateLockGround, inputLookPoint, isUrlErrorStage, offlineGround, offlinePhase, offlineView, probeSmiles,
-  selectedPasswordProvider, serverOptionsLine, setupGuideContent, setupPrompt, signInFaceCue,
-  signInFailureMessage, signInSlabTop, urlNotice, urlStageForInput, welcomeGround,
+  GATE_GOOD, READY_LOCK_LABEL, READY_LOCK_SUB, READY_START_LABEL, SETUP_MODE_OPTIONS, SETUP_PROMPT_LABEL,
+  SETUP_SHARE_BUTTON, SETUP_STEPS, SIGN_IN_AUTH_ERROR, SIGN_IN_REQUIRED, URL_EXAMPLE, WELCOME_BODY,
+  WELCOME_DEMO_LABEL, WELCOME_HEADING, classifyGateUrl, externalPrimaryTarget, formatLastConnection, gateGood,
+  gateLockGround, inputLookPoint, isUrlErrorStage, offlineGround, offlinePhase, offlineView, parseSignInPaste,
+  probeSmiles, readyHeading, readyNameLabel, readyStageRegion, selectedPasswordProvider, serverOptionsLine,
+  setupGuideContent, setupPrompt, signInFaceCue, signInFailureMessage, signInSlabTop, urlNotice,
+  urlStageForInput, welcomeActions, welcomeGround, welcomePcLayout,
 } from '../src/features/auth/gate-logic';
 import {
   lockPresentation, unlockCelebrationMs, type LockPresentationInput,
@@ -221,6 +223,160 @@ for (const [mode, th] of [['light', light], ['dark', dark]] as const) {
   const bg = offlineGround(th.bg, th.dark);
   assert.ok(contrast(th.fg, bg) >= 4.5, `${mode} offline fg`);
   assert.ok(contrast(th.fg2, bg) >= 4.5, `${mode} offline fg2`);
+}
+
+// Welcome: copy and first-time/revisit branching; the PC frame stays above the copy and holds the cast.
+assert.equal(WELCOME_HEADING, 'エージェントは、あなたの PC で動きます');
+assert.equal(WELCOME_BODY, '接続先は、自分の Hermes だけです。Hermate 開発元のサーバーは経由しません。');
+assert.deepEqual(welcomeActions(true).map((a) => [a.key, a.label]), [
+  ['guide', 'PC の準備を始める'], ['signin', '準備済みの PC にサインイン'], ['demo', WELCOME_DEMO_LABEL],
+]);
+assert.deepEqual(welcomeActions(false).map((a) => [a.key, a.label]), [
+  ['signin', 'サインイン'], ['guide', '別の PC を準備する'], ['demo', WELCOME_DEMO_LABEL],
+]);
+assert.equal(welcomeActions(true)[0].primary, true);
+assert.equal(welcomeActions(false)[0].primary, true);
+assert.equal(welcomeActions(true)[2].plain, true);
+for (const [width, height, insetTop, fromIntro] of [
+  [390, 500, 24, false], [390, 500, 24, true], [320, 420, 32, false], [320, 380, 32, true], [200, 160, 20, false],
+] as const) {
+  const layout = welcomePcLayout({ width, height, insetTop, fromIntro });
+  const { box, region } = layout;
+  assert.ok(box.w >= 0 && box.h >= 0, 'non-negative frame');
+  if (box.h > 30) {
+    assert.ok(box.x >= 0 && box.x + box.w <= width + 1e-6, `frame inside width ${width}`);
+    assert.ok(box.y >= 0 && box.y + box.h + 22 <= Math.max(0, height - 16) + 1e-6, `frame above copy ${width}x${height}`);
+    assert.ok(region.x0 >= box.x && region.x1 <= box.x + box.w && region.x0 < region.x1, 'region in frame x');
+    assert.ok(region.y0 >= box.y && region.y1 <= box.y + box.h && region.y0 < region.y1, 'region in frame y');
+  }
+  if (fromIntro && height > 300) {
+    const revisit = welcomePcLayout({ width, height, insetTop, fromIntro: false });
+    assert.ok(layout.box.y >= revisit.box.y, 'first-time leaves room for the back button');
+  }
+}
+// On a typical phone the PC screen is wide enough for the cast and the bottom copy never overlaps it.
+{
+  const { box, region } = welcomePcLayout({ width: 390, height: 500, insetTop: 24, fromIntro: true });
+  assert.ok(box.y + box.h + 22 <= 484);
+  assert.ok(region.x1 - region.x0 >= 200 && region.y1 - region.y0 >= 180);
+}
+
+// Ready: real count heading, heap region and ordered name reveal (reduced motion shows names immediately).
+assert.equal(readyHeading(3), '3人のエージェントに接続しました');
+assert.equal(readyHeading(0), '0人のエージェントに接続しました');
+assert.equal(READY_LOCK_LABEL, 'アプリをロックする');
+assert.equal(READY_LOCK_SUB, '開くときに、指紋か端末の PIN で確認します');
+assert.equal(READY_START_LABEL, 'はじめる');
+{
+  const r = readyStageRegion({ width: 390, height: 520, insetTop: 24 });
+  assert.equal(r.x0, 7); assert.equal(r.x1, 383); assert.equal(r.y1, 506);
+  assert.ok(r.y0 >= 28 && r.y0 < r.y1);
+  const compact = readyStageRegion({ width: 320, height: 160, insetTop: 40 });
+  assert.ok(compact.y0 >= 0 && compact.y0 < compact.y1 && compact.x1 > compact.x0);
+}
+{
+  const mate = { name: 'ルナ', away: false, members: undefined, x: 100, y: 200, ox: 2, oy: -1, vis: 80, R: { x: 80 } };
+  assert.equal(readyNameLabel(mate, 0, 0.89), null, 'name waits for the drop to settle');
+  const shown = readyNameLabel(mate, 0, 1.2)!;
+  assert.equal(shown.name, 'ルナ'); assert.equal(shown.x, 102); assert.equal(shown.y, 239);
+  assert.ok(Math.abs(shown.alpha - 0.9) < 1e-9); assert.equal(shown.size, 19); assert.equal(shown.maxWidth, 128);
+  assert.equal(readyNameLabel(mate, 0, 0, true)!.alpha, 1, 'reduced motion names immediate');
+  assert.equal(readyNameLabel({ ...mate, away: true }, 0, 2), null);
+  assert.equal(readyNameLabel({ ...mate, R: { x: 20 } }, 0, 2), null);
+  assert.equal(readyNameLabel({ ...mate, name: '  ' }, 0, 2), null);
+  const small = readyNameLabel({ ...mate, vis: 30, members: ['a'] }, 0, 2)!;
+  assert.equal(small.size, 13); assert.equal(small.y, 200 - 1 + 30 * 0.62);
+}
+
+// Paste parser: URL alone and PC AI output; strict origin-only boundary and no secret leakage.
+assert.deepEqual(parseSignInPaste('https://my-pc.tailnet.ts.net'), {
+  origin: 'https://my-pc.tailnet.ts.net', username: null, problem: null,
+});
+assert.deepEqual(parseSignInPaste('my-pc.tailnet.ts.net'), {
+  origin: 'https://my-pc.tailnet.ts.net', username: null, problem: null,
+});
+assert.deepEqual(parseSignInPaste('http://localhost:9120'), {
+  origin: 'http://localhost:9120', username: null, problem: null,
+});
+assert.deepEqual(parseSignInPaste('http://127.0.0.1:9120'), {
+  origin: 'http://127.0.0.1:9120', username: null, problem: null,
+});
+assert.deepEqual(parseSignInPaste('  `https://my-pc.tailnet.ts.net/`  '), {
+  origin: 'https://my-pc.tailnet.ts.net', username: null, problem: null,
+});
+for (const bad of [
+  'https://my-pc.tailnet.ts.net/path', 'https://my-pc.tailnet.ts.net/?q=1', 'https://my-pc.tailnet.ts.net/#x',
+  'https://user:pass@my-pc.tailnet.ts.net', 'https://@my-pc.tailnet.ts.net', 'ht!tp:/bad', 'ftp://my-pc.tailnet.ts.net',
+]) {
+  const r = parseSignInPaste(bad);
+  assert.equal(r.origin, null, bad); assert.equal(r.username, null, bad); assert.equal(r.problem, 'path', bad);
+}
+{
+  const http = parseSignInPaste('http://192.168.1.10:9120');
+  assert.deepEqual(http, { origin: null, username: null, problem: 'http' });
+  assert.deepEqual(parseSignInPaste('http://100.64.0.1:9120').problem, 'http');
+  assert.deepEqual(parseSignInPaste('moonbase'), { origin: null, username: null, problem: null });
+  assert.deepEqual(parseSignInPaste(''), { origin: null, username: null, problem: null });
+}
+{
+  const line = '1. サーバー URL: https://my-pc.tailnet.ts.net\n2. ログイン方法とユーザー名: パスワード認証 / moonbase\n3. スマホ側の準備: Tailscale アプリをインストールし、同じ tailnet にサインイン';
+  assert.deepEqual(parseSignInPaste(line), {
+    origin: 'https://my-pc.tailnet.ts.net', username: 'moonbase', problem: null,
+  });
+  assert.deepEqual(parseSignInPaste('サーバー URL: my-pc.tailnet.ts.net\nログイン方法: パスワード認証\nユーザー名: moonbase'), {
+    origin: 'https://my-pc.tailnet.ts.net', username: 'moonbase', problem: null,
+  });
+  assert.deepEqual(parseSignInPaste('https://my-pc.tailnet.ts.net\nユーザー名: 「moonbase」\nトークン: abc'), {
+    origin: 'https://my-pc.tailnet.ts.net', username: 'moonbase', problem: null,
+  });
+  assert.equal(parseSignInPaste('Server URL: https://my-pc.tailnet.ts.net\nUsername: moonbase').username, 'moonbase');
+  assert.equal(parseSignInPaste('https://my-pc.tailnet.ts.net\nuser: moonbase').username, 'moonbase');
+  assert.equal(parseSignInPaste('https://my-pc.tailnet.ts.net\nログイン方法とユーザー名\nパスワード認証 / moonbase').username, 'moonbase');
+  // A named server line with a bad URL never falls through to an unrelated docs link.
+  assert.deepEqual(parseSignInPaste('サーバー URL: https://my-pc.tailnet.ts.net/api\nhttps://tailscale.com/download'), {
+    origin: null, username: null, problem: 'path',
+  });
+  // Embedded version numbers/file names are not picked as a server.
+  assert.deepEqual(parseSignInPaste('Hermes Agent 0.23.6\nログイン方法: パスワード\nユーザー名: moonbase'), {
+    origin: null, username: null, problem: null,
+  });
+  // Usernames that are really method/password words are refused.
+  assert.equal(parseSignInPaste('https://my-pc.tailnet.ts.net\nユーザー名: パスワード').username, null);
+  assert.equal(parseSignInPaste('https://my-pc.tailnet.ts.net\nユーザー名: 未設定').username, null);
+  assert.equal(parseSignInPaste('https://my-pc.tailnet.ts.net\nログイン方法とユーザー名: パスワード認証').username, null);
+  // Passwords/tokens/URL userinfo never leak into the returned username.
+  const secrets = [
+    'サーバー URL: https://my-pc.tailnet.ts.net\nユーザー名: moonbase パスワード: hunter2',
+    'https://my-pc.tailnet.ts.net\nパスワード: hunter2\nユーザー名: moonbase',
+    'https://user:hunter2@my-pc.tailnet.ts.net\nユーザー名: moonbase',
+    'https://my-pc.tailnet.ts.net\nログイン方法とユーザー名: パスワード / hunter2',
+  ];
+  for (const text of secrets) {
+    const r = parseSignInPaste(text);
+    assert.ok(!JSON.stringify(r).includes('hunter2'), text);
+    if (r.origin) assert.equal(r.username, text.includes('moonbase') ? 'moonbase' : null, text);
+  }
+  // URL userinfo before a valid client URL is skipped; no username is leaked from it.
+  assert.deepEqual(parseSignInPaste('https://user:hunter2@bad.host\nhttps://my-pc.tailnet.ts.net\nユーザー名: moonbase'), {
+    origin: 'https://my-pc.tailnet.ts.net', username: 'moonbase', problem: null,
+  });
+  for (const value of ['host.net/path', 'host.net?q=1', 'ftp://host.net', 'alice@host.net', 'me:pw@host.net',
+    'https://me(pw)@host.net', 'https://host.net?', 'https://host.net/#', 'https://host.net/..']) {
+    assert.equal(parseSignInPaste(`サーバー URL: ${value}\n参考: https://example.com`).origin, null, value);
+  }
+  assert.equal(parseSignInPaste('Server: host.net/path 参考: https://example.com').origin, null);
+  assert.equal(parseSignInPaste('Server: alice:secret@host.net See https://example.com').origin, null);
+  assert.equal(parseSignInPaste('Server: host.net Docs: https://example.com').origin, 'https://host.net');
+  assert.equal(parseSignInPaste('サーバー URL（オリジンのみ）\nhttps://host.net').origin, 'https://host.net');
+  assert.equal(parseSignInPaste('Server:https://host.net').origin, 'https://host.net');
+  assert.deepEqual(parseSignInPaste('**サーバー URL:** `https://host.net`\n**ユーザー名:** `alice`'), {
+    origin: 'https://host.net', username: 'alice', problem: null,
+  });
+  assert.equal(parseSignInPaste('https://host.net\nログイン方法とユーザー名: basic認証 / alice').username, 'alice');
+  assert.equal(parseSignInPaste(' '.repeat(31984) + 'https://host.net/invalid').origin, null);
+  // Very long pasted text is bounded and still parses the URLs near the top.
+  const long = `サーバー URL: https://my-pc.tailnet.ts.net\nユーザー名: moonbase\n${'x'.repeat(40_000)}`;
+  assert.deepEqual(parseSignInPaste(long), { origin: 'https://my-pc.tailnet.ts.net', username: 'moonbase', problem: null });
 }
 
 console.log('gate logic: URL stages, face cue, setup guide, offline data, lock overlay and contrast passed');

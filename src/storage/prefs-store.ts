@@ -25,6 +25,9 @@ export interface Prefs {
   pinnedTabs: FeatureId[];
   hubCardOrder: HubSectionId[];
   onboardingSeen: boolean;
+  /** First-run team hint / first-ask push offer, each consumed once by the app screens. */
+  firstAskTipPending: boolean;
+  firstPushOfferPending: boolean;
   themeMode: ThemeMode;
   /** Hermes model id; null = the server's default. */
   defaultModel: string | null;
@@ -49,6 +52,8 @@ const defaultNavLayout = () => ({ pinnedTabs: [...DEFAULT_PINNED_TABS], hubCardO
 export const DEFAULT_PREFS: Prefs = {
   ...defaultNavLayout(),
   onboardingSeen: false,
+  firstAskTipPending: false,
+  firstPushOfferPending: false,
   themeMode: 'system',
   defaultModel: null,
   defaultReasoningEffort: 'medium',
@@ -97,6 +102,8 @@ export function loadPrefs(): Promise<Prefs> {
         pinnedTabs: normalizePinnedTabs(saved.pinnedTabs),
         hubCardOrder: normalizeHubCardOrder(saved.hubCardOrder),
         onboardingSeen: saved.onboardingSeen === true,
+        firstAskTipPending: saved.firstAskTipPending === true,
+        firstPushOfferPending: saved.firstPushOfferPending === true,
         liveAutoOpen: saved.liveAutoOpen !== false,
         notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
         favoriteModels: sanitizeRefs(saved.favoriteModels),
@@ -165,6 +172,31 @@ export function reasoningLevelOf(p: Pick<Prefs, 'defaultReasoningEffort' | 'defa
 
 export function setDefaultReasoning(level: ReasoningLevel): Promise<void> {
   return updatePrefs({ defaultReasoningLevel: level, defaultReasoningEffort: coarseEffort(level) });
+}
+
+/** Mark the intro as seen without touching the first-run offers (existing sessions and demo entry). */
+export async function markOnboardingSeen(): Promise<void> {
+  if (currentAccount().demo || getPrefs().onboardingSeen) return;
+  await updatePrefs({ onboardingSeen: true });
+}
+
+/**
+ * First-time experience completed on a real connection: enable both first-run offers exactly once.
+ * Existing users (onboardingSeen already true) never get them, and a demo or replay never calls this.
+ */
+export async function completeFirstRun(): Promise<void> {
+  if (currentAccount().demo) return;
+  const prefs = await loadPrefs();
+  if (currentAccount().demo || prefs.onboardingSeen) return;
+  await updatePrefs((p) => (p.onboardingSeen ? {} : {
+    onboardingSeen: true, firstAskTipPending: true, firstPushOfferPending: true,
+  }));
+}
+
+/** The first-time demo shows only the team hint, and only in its own demoPrefs copy. */
+export async function enableDemoFirstRunTip(): Promise<void> {
+  if (!currentAccount().demo) return;
+  await updatePrefs((p) => (p.firstAskTipPending ? {} : { firstAskTipPending: true }));
 }
 
 export const setPinnedTabs = (next: readonly FeatureId[]) => updatePrefs(() => ({ pinnedTabs: next }));

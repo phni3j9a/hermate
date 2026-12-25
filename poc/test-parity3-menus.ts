@@ -23,7 +23,8 @@ function useState(initial: any) {
   return [slots[i], (value: any) => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
 }
 mock.module('react', () => ({
-  ...react, useState, useRef: (current: any) => useState({ current })[0],
+  ...react, useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
+  useState, useRef: (current: any) => useState({ current })[0],
   useContext: (ctx: any) => ctx === InHub ? inHub : [false, noop],
   useEffect: noop, useCallback: (fn: Function) => fn, useMemo: (fn: Function) => fn(),
 }));
@@ -34,7 +35,7 @@ mock.module('react-native', () => ({
   KeyboardAvoidingView: noop, Keyboard: { dismiss: noop }, Modal: noop, Pressable: noop,
   BackHandler: { addEventListener: () => ({ remove: noop }) },
 }));
-mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0, top: 0 }) }));
+mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 0, top: 0 }) }));
 const theme = new Proxy({}, { get: (_t, key) => key === 'elev2' ? {} : key === 'badge' ? '#00f' : '#111' });
 const feedback: string[] = [];
 mock.module('../src/theme', () => ({
@@ -79,6 +80,8 @@ mock.module('../src/features/bots/bots-store', () => ({
   updateBotsLocal: async (fn?: (s: any) => any) => { if (fn) botsLocal = fn(botsLocal); return botsLocal; },
   useRosterStatus: () => ({}),
 }));
+mock.module('../src/features/bots/FirstAskTip', () => ({ FirstAskTip: 'FirstAskTip' }));
+mock.module('../src/features/notifications/FirstPushOffer', () => ({ FirstPushOfferHost: 'FirstPushOfferHost' }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
 mock.module('../src/config/release', () => ({ pushEnabled: false }));
