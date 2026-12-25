@@ -1,8 +1,9 @@
 // Paper cards of the grouped Kanban board (design/mock/js/board.js + pages.css):
 // stage label, blocked reason or description, progress beads, assignee + compact
-// meta, first-in-column peeking BotFace and later mini faces. Long-press starts
-// the drag (RNGH v3 pan with activateAfterLongPress so normal scrolling still
-// works); tap opens or toggles selection; the ellipsis is the tap-only move entry.
+// meta and later duplicate mini faces (the first-in-column seat is the live Mate
+// drawn behind the paper by the shared world, see board-scene.ts). Long-press
+// starts the drag (RNGH v3 pan with activateAfterLongPress so normal scrolling
+// still works); tap opens or toggles selection; the ellipsis is the tap-only move entry.
 import React, { memo, useCallback, useRef } from 'react';
 import { Text, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
@@ -11,9 +12,9 @@ import type { KanbanTask } from '../../hermes/kanban/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useBot } from '../bots/use-bot';
 import {
-  BOARD_PEEK_FACE_SIZE, BOARD_PEEK_TOP, type BoardCardModel,
+  BOARD_PEEK_TOP, type BoardCardModel,
 } from './kanban-board-logic';
-import { AssigneeFace, ProgressBeads, useAgentName } from './parts';
+import { ProgressBeads, useAgentName } from './parts';
 
 export interface CardDragStartInfo {
   x: number;
@@ -302,12 +303,8 @@ function BoardCardView({
   const menuOpen = canWrite && !selecting;
 
   return (
+    // Reserve the mock's first-card top gap so the live Mate peeks over the paper's top edge.
     <View style={{ position: 'relative', paddingTop: card.peeks ? BOARD_PEEK_TOP : 0 }}>
-      {card.peeks && assignee ? (
-        <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 28, zIndex: 0, width: BOARD_PEEK_FACE_SIZE, height: BOARD_PEEK_FACE_SIZE }}>
-          <AssigneeFace name={assignee} size={BOARD_PEEK_FACE_SIZE} />
-        </View>
-      ) : null}
       <View style={{ zIndex: 1 }}>
         <GestureDetector gesture={gesture}>
           <View

@@ -34,7 +34,6 @@ export const BOARD_DROP_PADDING = 6;
 export const BOARD_DROP_GAP = 4;
 export const BOARD_DROP_HEIGHT = 68;
 export const BOARD_PEEK_TOP = 40;
-export const BOARD_PEEK_FACE_SIZE = 60;
 
 export const BOARD_MOVE_INPUT_STAGES: readonly string[] = ['scheduled', 'blocked', 'done'];
 
@@ -82,9 +81,9 @@ export interface BoardCardModel {
   /** The grouped section's stage key (unknown keys stay as-is). */
   stage: string;
   stageLabel: string;
-  /** First assignment of this agent in its column: draw the peeking BotFace above the paper. */
+  /** First assignment of this agent in its column: its real Mate peeks behind the paper (board-scene.ts). */
   peeks: boolean;
-  /** Later assignments in the same column: draw the small face in the meta row. */
+  /** Later assignments in the same column: keep the small meta face instead of another Mate. */
   miniFace: boolean;
   /** Blocked reason (fallback copy when empty), null outside blocked. */
   blockedReason: string | null;
@@ -170,7 +169,7 @@ export interface BuildBoardColumnsOptions {
 /**
  * Group tasks into the four columns. Known stages use each column's display order;
  * unknown stages append to 未着手 in first-seen order. The first appearance of an
- * assigned agent in a column peeks over its card; later ones get the mini face.
+ * assigned agent in a column owns the live peeking Mate; later ones get the mini face.
  */
 export function buildBoardColumns(
   tasks: readonly KanbanTask[] | null | undefined,
