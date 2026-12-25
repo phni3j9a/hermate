@@ -387,6 +387,21 @@ assert.ok(fixedBeta, 'fixed profile is readable');
 assert.ok(ring(fixedBeta!), 'fixed row still shows the selected frame');
 assert.equal(ring(collect(fixed).find((e) => e.type === 'View' && e.props.accessibilityLabel === 'アルファ先生')!), undefined);
 
+// Multi-select uses W3C role="group" (Android ScrollView throws on legacy accessibilityRole="group").
+const crewMultiToggled: string[] = [];
+const crewMulti = (CrewPicker as any)({ profiles, values: ['alpha', 'gamma'], onToggle: (n: string) => crewMultiToggled.push(n), label: '保存先' });
+assert.equal(crewMulti.props.accessibilityRole, undefined, 'multi-select must not pass invalid Android accessibilityRole="group"');
+assert.equal(crewMulti.props.role, 'group');
+assert.equal(crewMulti.props.accessibilityLabel, '保存先');
+const crewMultiTaps = ofType(crewMulti, 'Tap');
+assert.deepEqual(crewMultiTaps.map((e) => [e.props.accessibilityRole, e.props.accessibilityState.checked]), [
+  ['checkbox', true],
+  ['checkbox', false],
+  ['checkbox', true],
+]);
+crewMultiTaps[1].props.onPress();
+assert.deepEqual(crewMultiToggled, ['beta']);
+
 // ---------------------------------------------------------------- SwitchRow: label, description, AppSwitch
 const switchCalls: boolean[] = [];
 const sw = (SwitchRow as any)({ value: true, onValueChange: (v: boolean) => switchCalls.push(v), label: '通知に内容を表示', description: 'ロック画面にも表示します' });
@@ -449,7 +464,10 @@ mock.module('../src/components', () => ({
 mock.module('../src/hermes/client-context', () => ({ useProfiles: () => agents }));
 mock.module('../src/hermes/transport/client', () => ({ TEST_PROFILE_ONLY: false, TEST_PROFILE: 'test' }));
 mock.module('../src/features/vault/use-vault', () => ({
-  useVault: () => ({ data: [], connected: true }), useVaultSources: () => ({ data: [] }),
+  useAllVaults: (names: string[]) => ({
+    states: names.map((profile) => ({ profile, data: [], fresh: true, error: null })), connected: true,
+  }),
+  useVaultSources: () => ({ data: [] }),
 }));
 mock.module('../src/features/vault/parts', () => ({ VaultIcon: 'VaultIcon' }));
 mock.module('../src/features/connectors/icons', () => ({ Icon: 'Icon' }));
@@ -466,6 +484,16 @@ const renderVault = () => VaultScreen({
     setParams: (p: { profile: string }) => { owner = p.profile; },
   },
 } as never);
+const all = renderVault();
+assert.equal(all.props.who, undefined);
+assert.equal(all.props.subtitle, 'すべての保管庫');
+const allPicker = collect(all).find(el => el.type === CrewPicker)!;
+const ownerOptions = ofType(allPicker, 'Tap');
+assert.deepEqual(ownerOptions.map(el => el.props.accessibilityLabel), ['すべて', 'アルファ先生', 'ベータ']);
+assert.deepEqual(ownerOptions.map(el => el.props.accessibilityState.checked), [true, false, false]);
+all.props.act.onPress();
+assert.deepEqual(added, ['VaultItem', { all: true, initialKind: 'login' }]);
+ownerOptions[1].props.onPress();
 const vault = renderVault();
 assert.equal(vault.props.who, defaultAgent);
 assert.equal(vault.props.subtitle, 'アルファ先生の保管庫');
@@ -475,7 +503,7 @@ const [defaultFace] = ofType(crewOnPaper, 'BotAvatar');
 assert.equal(defaultFace.props.row, defaultAgent);
 assert.equal(defaultFace.props.size, 44);
 assert.deepEqual(defaultFace.props.meta, readBotMeta(defaultAgent));
-assert.ok(ring(ofType(crewOnPaper, 'Tap')[0]));
+assert.ok(ring(ofType(crewOnPaper, 'Tap')[1]));
 for (const [kind, label] of [['login', 'ログインを追加'], ['payment', 'カードを追加'], ['address', '住所を追加']]) {
   ofType(vault, 'SegmentedControl')[0].props.onChange(kind);
   const page = renderVault();
@@ -483,7 +511,18 @@ for (const [kind, label] of [['login', 'ログインを追加'], ['payment', '�
   page.props.act.onPress();
   assert.deepEqual(added, ['VaultItem', { profile: 'default', initialKind: kind }]);
 }
-ofType(crewOnPaper, 'Tap')[1].props.onPress();
+ofType(crewOnPaper, 'Tap')[2].props.onPress();
 assert.equal(renderVault().props.who, beta);
+ofType(crewOnPaper, 'Tap')[0].props.onPress();
+assert.equal(renderVault().props.subtitle, 'すべての保管庫');
+
+const toggled: string[] = [];
+const multiple = CrewPicker({ profiles: agents, values: ['beta'], onToggle: (name) => toggled.push(name) });
+const choices = ofType(multiple, 'Tap');
+assert.deepEqual(choices.map(el => el.props.accessibilityRole), ['checkbox', 'checkbox']);
+assert.deepEqual(choices.map(el => el.props.accessibilityState.checked), [false, true]);
+assert.ok(ring(choices[1]) && textOf(choices[1], '✓'));
+choices[0].props.onPress();
+assert.deepEqual(toggled, ['default']);
 
 console.log('OK: MockPage / PageHead / PageSlab / PillRow / CrewPicker / SwitchRow behaviour and compatibility');
