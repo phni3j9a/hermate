@@ -33,12 +33,12 @@ const lastWords = (m) => { const q = [...m.threads[0].msgs].reverse().find((x) =
 function closeChat() { const m = S.m; leaveDraft(); if (m) { m.boing(200); m.e.t = 0; } goBack(); }
 const leaveDraft = () => { if (S.scr === 'chat' && chatOf && !S.edit) chatOf.draft = askT.value.trim() ? askT.value : ''; S.edit = null; S.chips = []; drawChips(); askT.value = ''; size(); finding(false); };
 for (const k of ['back', 'liveBack', 'memBack', 'selfBack', 'webBack']) $(`#b-${k}`).innerHTML = ico(I.back, 26); $('#b-newBack').innerHTML = ico(I.x, 26);
-$('#b-back').onclick = closeChat; $('#b-eye').onclick = () => S.m.members ? goTo('room', S.m.id) : openMem(S.m); $('#who').onclick = () => S.m.members ? goTo('room', S.m.id) : openSelf(S.m); $('#whoSub').onclick = () => hereSheet(S.m); $('#b-threads').onclick = () => S.m.members ? goTo('room', S.m.id) : openSide(S.m);
+$('#b-back').onclick = closeChat; $('#b-eye').onclick = () => { if (S.m.members) { goTo('room', S.m.id); return; } S.m.smile(.6); openSelf(S.m); }; $('#whoSub').onclick = () => hereSheet(S.m); $('#b-threads').onclick = () => S.m.members ? goTo('room', S.m.id) : openSide(S.m);
 const ring = (v, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 20 20" aria-hidden="true" class="ring ${v > 85 ? 'hot' : ''}"><circle cx="10" cy="10" r="7.500" fill="none" stroke="currentColor" stroke-width="3.200" opacity=".25"/><circle cx="10" cy="10" r="7.500" fill="none" stroke="currentColor" stroke-width="3.200" stroke-linecap="round" stroke-dasharray="${v * .471} 60" transform="rotate(-90 10 10)"/></svg>`;
 const modelIn = (m, t = thread(m)) => t.model || m.model || 'luna-mini', ctxIn = (m, t = thread(m)) => t.ctx ?? (m.th ? 8 + m.th * 5 : m.ctx ?? 10);
 function who(m) {
-  const g = !!m.members, t = titleOf(m); $('#who').textContent = m.name; $('#who').setAttribute('aria-label', `${m.name}の${g ? '詳細' : 'プロフィール'}を開く`);
-  $('#whoSub').innerHTML = `${ring(ctxIn(m))}<span>${esc(t)}</span>${g ? '' : `<span class="mdl">${esc(modelIn(m))}</span>`}`; $('#whoSub').setAttribute('aria-label', `${t}。使用率${ctxIn(m)}%。この会話の設定を開く`); $('#b-eye').setAttribute('aria-label', g ? 'グループの詳細を開く' : `顔に触れて${m.name}の記憶を見る`);
+  const g = !!m.members, t = titleOf(m); $('#who').textContent = m.name; $('#b-eye').setAttribute('aria-label', `${m.name}の${g ? '詳細' : 'プロフィール'}を開く`);
+  $('#whoSub').innerHTML = `${ring(ctxIn(m))}<span>${esc(t)}</span>${g ? '' : `<span class="mdl">${esc(modelIn(m))}</span>`}`; $('#whoSub').setAttribute('aria-label', `${t}。使用率${ctxIn(m)}%。この会話の設定を開く`);
   $('#b-threads').innerHTML = ico(g ? I.users : I.threads, 26); $('#b-threads').setAttribute('aria-label', g ? 'メンバー' : '会話の一覧'); $('#b-threads').classList.toggle('dot', !g && m.threads.some((q, i) => i !== m.th && !q.archived && (q.unread || q.state === 'work')));
 }
 function drawChat(m) {

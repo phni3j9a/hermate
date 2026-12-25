@@ -88,7 +88,7 @@ const GROUPS = [
 ].map(([t, L]) => ({ t, L: L.map(([a, now, go], i) => ({ id: `${t}/${i}`, t: a, now, go })) }));
 const ALLE = GROUPS.flatMap((g) => g.L);
 const TOUR = [
-  ['対応を待つ相手ほど、大きく表示', () => base(), 'home'], ['触れると、その色のまま会話へ', () => { askBack(); talk('luna'); }, 'luna'], ['作業画面を見て、途中で引き継ぐ', () => { deskBack(); base(); JUMP.live('research'); }, 'live'], ['目の奥に、記憶の地図', () => { talk('research'); then(650, () => openMem(by('research'))); }, 'mem'],
+  ['対応を待つ相手ほど、大きく表示', () => base(), 'home'], ['触れると、その色のまま会話へ', () => { askBack(); talk('luna'); }, 'luna'], ['作業画面を見て、途中で引き継ぐ', () => { deskBack(); base(); JUMP.live('research'); }, 'live'], ['目の奥に、記憶の地図', () => { base(); JUMP.self('research'); then(900, () => openMem(by('research'))); }, 'mem'],
   ['1日の予定を、月の一周で', () => base('today'), 'today'], ['予定が重なる日も、全員が見える', () => { base('today'); setPile(true); }, 'busy'], ['9段階のタスクを、4つの列に', () => base('board'), 'board'], ['スワイプで形を選び、エージェントを作成', () => { base(); openNew(); }, 'new'], ['パスワード入力中は、目を閉じる', () => { gateTo('signin', { url: HOSTV, st: 'ok', user: 'moonbase' })(); then(700, () => $('#f-pw')?.focus({ preventScroll: true })); }, 'signin'],
 ].map(([t, go, id]) => ({ t, go, id: `tour/${id}`, hash: id }));
 // はじめて使うときの流れ。場面ごとに途中から見られる
