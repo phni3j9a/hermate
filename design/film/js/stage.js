@@ -1,8 +1,11 @@
 // 舞台：時間、動きの式、文字、端末、指。場面はこの上で演じる。
-const FPS = 60, DT = 1 / FPS, W = 1920, H = 1080, BEAT = .5; // 120 BPM。1拍 = 30フレーム
-const DSF = +(new URLSearchParams(location.search).get('dsf') || 1);
+const Q = new URLSearchParams(location.search), DSF = +(Q.get('dsf') || 1);
 /** 30秒版（?cut=30）。同じ場面を、短い台本と速さの表（short.js）で演じる */
-const SHORT = new URLSearchParams(location.search).get('cut') === '30', pick = (full, short) => SHORT ? short : full;
+const SHORT = Q.get('cut') === '30', pick = (full, short) => SHORT ? short : full;
+/** 縦長（?cut=30&size=tall）。時間も音も30秒版と同じで、置き場所だけを変える。言葉は、投稿アプリの部品に隠れない高さ（288〜1248）に置く */
+const TALL = SHORT && Q.get('size') === 'tall', form = (wide, tall) => TALL ? tall : wide;
+const FPS = 60, DT = 1 / FPS, W = form(1920, 1080), H = form(1080, 1920), BEAT = .5; // 120 BPM。1拍 = 30フレーム
+if (TALL) { document.documentElement.style.setProperty('--w', W + 'px'); document.documentElement.style.setProperty('--h', H + 'px'); }
 /** いま演じている1コマ。速さが変わっても、合図を取りこぼさないように、前のコマとのあいだで見る */
 const STEP = { t: 0, prev: 0, ms: 1000 / FPS }, hit = (q) => { const r = Math.round(q * FPS) / FPS; return STEP.prev + 1e-6 < r && r <= STEP.t + 1e-6; };
 const $f = (q, r = document) => r.querySelector(q);
