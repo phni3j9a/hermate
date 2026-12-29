@@ -4,7 +4,7 @@
 import React, { useState } from 'react';
 import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SecondaryButton, Spinner, Tap, useKeyboardHeight, usePresence } from '../../components';
+import { CopyButton, SecondaryButton, Spinner, Tap, useKeyboardHeight, usePresence } from '../../components';
 import { useProfiles } from '../../hermes/client-context';
 import { addFolder, folderChoices } from '../../hermes/bots/local-state';
 import { fontStyle, useTheme } from '../../theme';
@@ -252,6 +252,57 @@ export function DeleteBotDialog({ visible, name, onCancel, onConfirm }: { visibl
   );
 }
 
+/** A delete that completed while the server's identity settlement is still pending: the profile is gone,
+ *  so never offer to retry the delete. The server's retry command is shown and can be copied, not run. */
+export function ProfileDeletePendingDialog({ visible, name, retryCommand, onClose }: {
+  visible: boolean; name: string; retryCommand?: string | null; onClose: () => void;
+}) {
+  const { theme } = useTheme();
+  const { mounted, progress } = usePresence(visible, 160);
+  const covered = useLockCovered();
+  if (!mounted || covered) return null;
+  return (
+    <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+      <Shade progress={progress} onPress={onClose} />
+      <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { justifyContent: 'center', paddingHorizontal: 28 }]}>
+        <Animated.View accessibilityRole="alert" accessibilityViewIsModal
+          style={{ paddingTop: 22, paddingHorizontal: 20, paddingBottom: 16, borderRadius: 28, backgroundColor: theme.surface,
+            boxShadow: theme.elev2, gap: 8, opacity: progress,
+            transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
+          <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
+            {`「${name}」を削除しました`}
+          </Text>
+          <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+            {'削除は完了しましたが、後処理待ちです（セッションやルーティングの整理）。\n削除をもう一度やり直す必要はありません。'}
+          </Text>
+          {retryCommand ? (
+            <View style={{ marginTop: 4, gap: 6 }}>
+              <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg }}>
+                後処理のコマンド（サーバーで実行）
+              </Text>
+              <Text selectable accessibilityLabel={`後処理のコマンド ${retryCommand}`}
+                style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg,
+                  padding: 10, borderRadius: 12, backgroundColor: theme.fill }}>
+                {retryCommand}
+              </Text>
+              <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
+                このアプリからは実行しません。コピーしてサーバーで実行してください。
+              </Text>
+              <View style={{ flexDirection: 'row', marginTop: 2 }}>
+                <CopyButton value={retryCommand} label="コマンドをコピー" copiedLabel="コピーしました"
+                  accessibilityLabel="後処理のコマンドをコピー" />
+              </View>
+            </View>
+          ) : null}
+          <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
+            <SecondaryButton label="閉じる" onPress={onClose} />
+          </View>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
 /** A bottom-sheet confirmation: title, body, cancel and a danger button (mock `sure`). */
 export function ConfirmActionSheet({ visible, onClose, title, body, confirmLabel, onConfirm, toast }: {
   visible: boolean; onClose: () => void; title: string; body: string; confirmLabel: string; onConfirm: () => void; toast?: React.ReactNode;
@@ -409,6 +460,7 @@ export function BotMenuSheet(props: BotMenuSheetProps) {
   const { busy, run } = runner;
   const [step, setStep] = useState<'main' | 'folders' | 'confirm'>('main');
   const [shown, setShown] = useState(visible);
+  const [deletePending, setDeletePending] = useState<{ name: string; retryCommand: string | null } | null>(null);
   if (shown !== visible) { // every opening starts at the menu
     setShown(visible);
     if (visible) setStep('main');
@@ -457,10 +509,22 @@ export function BotMenuSheet(props: BotMenuSheetProps) {
         )}
       </Sheet>
       <DeleteBotDialog visible={visible && step === 'confirm'} name={bot.name} onCancel={() => setStep('main')}
-        onConfirm={() => { setStep('main'); run('delete', () => deleteBot(profile), () => {
-          onClose();
-          (props.onNotify ?? toast.show)('削除しました');
-        }); }} />
+        onConfirm={() => {
+          const name = bot.name;
+          setStep('main');
+          run('delete', async () => {
+            const outcome = await deleteBot(profile);
+            if (outcome?.settlementPending) {
+              setDeletePending({ name, retryCommand: outcome.retryCommand });
+              onClose();
+              return;
+            }
+            onClose();
+            (props.onNotify ?? toast.show)('削除しました');
+          });
+        }} />
+      <ProfileDeletePendingDialog visible={deletePending != null} name={deletePending?.name ?? bot.name}
+        retryCommand={deletePending?.retryCommand ?? null} onClose={() => setDeletePending(null)} />
     </>
   );
 }

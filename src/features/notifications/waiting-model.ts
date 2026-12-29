@@ -4,6 +4,7 @@
 import type { Action } from '../../hermes/groups/group-format';
 import type { KanbanTask } from '../../hermes/kanban/types';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
+import { approvalHeading } from '../approvals/approval-card';
 import { approvalKey, type ApprovalCard } from './inbox-model';
 
 /** A question this client saw being asked (bots-store's attention notes). */
@@ -67,7 +68,11 @@ export function waitingEyebrow(item: WaitingItem, name: string): string {
 
 export function waitingTitle(item: WaitingItem): string {
   switch (item.kind) {
-    case 'approval': return item.card.description.trim() || item.card.command.trim() || '操作の確認';
+    case 'approval': {
+      const { card } = item, plain = (card.approval_kind ?? 'command') === 'command' && !card.jobs?.length;
+      // a closed card says more with the command itself than with a question about some command
+      return card.description.trim() || (plain && card.command.trim()) || approvalHeading(card);
+    }
     case 'question': return item.note.text.trim() || '確認したいことがあります';
     case 'room': return item.ask.action.description || item.ask.action.command || '操作の確認';
     case 'task': return item.blocked.task.title;

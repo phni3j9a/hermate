@@ -8,6 +8,7 @@ import type {
   ApprovalPendingResult, CanonicalSnapshot, InboxListResult, InboxReadResult, PromptResponseResult, SessionActiveItem, SessionActiveListResult,
 } from '../../hermes/vendor/gateway-contract.generated';
 import { currentAccount } from '../../storage/account-data';
+import { approvalRespondParams, normalizeCanonicalPrompt, pickApprovalDetails, sameApprovalJobs, type ApprovalDetails } from '../approvals/approval-card';
 import { mergeEntries, toEntries, type ApprovalCard, type InboxEntry } from './inbox-model';
 
 export type InboxClient = Pick<HermesClient, 'readRpc' | 'writeRpc'>;
@@ -70,6 +71,7 @@ export async function fetchWaiting(
       return (pending.approvals ?? []).flatMap((a): ApprovalCard[] => a.request_id ? [{
         ...context(profile, s, entries), kind: 'approval', sessionId: s.id, requestId: a.request_id,
         command: a.command ?? '', description: a.description ?? '', choices: a.choices ?? ['once', 'deny'], since: now,
+        ...pickApprovalDetails(a),
       }] : []);
     }));
     return [{ profile, waiting, approvals: cards.flatMap(c => c ?? []), failed: waiting.filter((_, i) => !cards[i]) }];
@@ -128,6 +130,50 @@ export type Located =
 const UNKNOWN: Located = { status: 'unknown' };
 const GONE: Located = { status: 'gone' };
 
+export type ApprovalDetailsStatus = 'found' | 'gone' | 'changed' | 'invalid' | 'unknown';
+export type ApprovalDetailsResult =
+  | { status: 'found'; generation: number; details: ApprovalDetails }
+  | { status: Exclude<ApprovalDetailsStatus, 'found'> };
+
+/** Only an identified approval card may resume its session to show the full prompt details. */
+export function canLoadApprovalDetails(
+  card: Pick<ApprovalCard, 'kind' | 'profile' | 'sessionId' | 'requestId' | 'jobs_invalid'>,
+): boolean {
+  return card.kind === 'approval' && !!card.profile && !!card.sessionId && !!card.requestId
+    && !card.requestId.startsWith('srq-') && !card.jobs_invalid;
+}
+
+/**
+ * Explicit "詳細を確認" only: `approval.pending` omits most details, so resume the one named session and read
+ * the matching approval prompt. Never called from polling or search; `withSession` releases the subscription
+ * unless an open Bot Chat already holds it.
+ */
+export async function fetchApprovalDetails(
+  client: InboxClient, card: ApprovalCard, held = NONE,
+): Promise<ApprovalDetailsResult> {
+  if (!canLoadApprovalDetails(card)) return { status: 'invalid' };
+  const { epoch } = currentAccount();
+  try {
+    return await withSession<ApprovalDetailsResult>(client, card.profile, card.sessionId, snap => {
+      if (epoch !== currentAccount().epoch) return { status: 'unknown' };
+      const raw = (snap.prompts ?? []).find(p => p.kind === 'approval' && p.prompt_id === card.requestId);
+      if (!raw) return { status: 'gone' };
+      const prompt = normalizeCanonicalPrompt(raw, { kind: 'approval' });
+      if (!prompt) return { status: 'invalid' };
+      if (card.generation !== undefined && card.generation !== prompt.execution_generation) return { status: 'changed' };
+      if ((card.command ?? '') !== (prompt.command ?? '') || (card.description ?? '') !== (prompt.description ?? '')) {
+        return { status: 'changed' };
+      }
+      const details = pickApprovalDetails(prompt);
+      if (details.jobs_invalid) return { status: 'invalid' };
+      if ((card.jobs?.length ?? 0) > 0 && !sameApprovalJobs(card.jobs, details.jobs)) return { status: 'changed' };
+      return { status: 'found', generation: prompt.execution_generation, details };
+    }, held);
+  } catch {
+    return { status: 'unknown' };
+  }
+}
+
 /**
  * The one prompt a notification points at. Approvals are matched in `approval.pending` (no subscription); a
  * question needs the session's `prompts`, so only the named session is resumed. Server requests (sudo, secret,
@@ -174,6 +220,7 @@ export async function locatePrompt(
         ...context(profile, row), kind: 'clarify', sessionId: snap.session_id, requestId: p.prompt_id,
         generation: p.execution_generation, command: p.command ?? '', description: p.description ?? '', choices: p.choices ?? [],
         question: p.question ?? '', multiSelect: !!p.multi_select, since: Date.now(),
+        ...pickApprovalDetails(p),
       } };
     }, held);
   } catch {
@@ -182,15 +229,17 @@ export async function locatePrompt(
 }
 
 export type InboxChoice = 'once' | 'session' | 'always' | 'deny';
-type AnswerCard = Pick<ApprovalCard, 'sessionId' | 'profile' | 'requestId' | 'generation'>;
+export type InboxAnswerStatus = PromptResponseResult['status'] | 'selection_required' | 'invalid_selection';
+type AnswerCard = Pick<ApprovalCard, 'sessionId' | 'profile' | 'requestId' | 'generation' | 'jobs' | 'jobs_invalid'>;
 
 function respond(
-  client: InboxClient, card: AnswerCard, response: { choice: InboxChoice } | { answer: string }, held = NONE,
-) {
+  client: InboxClient, card: AnswerCard,
+  response: { choice: InboxChoice; selection?: readonly number[] } | { answer: string }, held = NONE,
+): Promise<InboxAnswerStatus> {
   const { profile } = card;
   const kind = 'choice' in response ? 'approval' : 'clarify';
   const { epoch } = currentAccount();
-  return withSession<PromptResponseResult['status']>(client, profile, card.sessionId, async snap => {
+  return withSession<InboxAnswerStatus>(client, profile, card.sessionId, async snap => {
     const prompt = snap.prompts?.find(p => p.kind === kind && p.prompt_id === card.requestId);
     if (!prompt || (card.generation !== undefined && card.generation !== prompt.execution_generation)) return 'already_resolved';
     if (epoch !== currentAccount().epoch) return 'already_resolved';
@@ -199,15 +248,43 @@ function respond(
       && prompt.choices?.length && !prompt.choices.includes(response.choice)) {
       return 'already_resolved';
     }
-    const res = await client.writeRpc<PromptResponseResult>(`${kind}.respond`, {
-      session_id: snap.session_id, execution_generation: prompt.execution_generation, prompt_id: prompt.prompt_id, ...response, profile,
+    if ('choice' in response) {
+      // The resumed prompt is authoritative for its jobs. Allow only when the rows shown on the card are
+      // still the same rows; a changed, vanished or malformed job list fails closed (deny stays possible).
+      const promptDetails = pickApprovalDetails(prompt);
+      const cardDetails = pickApprovalDetails(card);
+      const promptJobs = promptDetails.jobs;
+      const cardJobs = cardDetails.jobs;
+      const jobsInvalid = !!promptDetails.jobs_invalid || !!cardDetails.jobs_invalid;
+      const jobs = promptJobs ?? cardJobs;
+      if (response.choice !== 'deny') {
+        if (jobsInvalid) return 'invalid_selection';
+        if (cardJobs?.length) {
+          if (!promptJobs || !sameApprovalJobs(cardJobs, promptJobs)) return 'invalid_selection';
+        } else if (promptJobs?.length) {
+          return 'invalid_selection';
+        }
+      }
+      const plan = approvalRespondParams({
+        sessionId: snap.session_id, profile, promptId: prompt.prompt_id, generation: prompt.execution_generation,
+        choice: response.choice, jobs, jobsInvalid, selection: response.selection,
+      });
+      if (!plan.ok) return plan.reason;
+      const res = await client.writeRpc<PromptResponseResult>('approval.respond', plan.params);
+      return res.status;
+    }
+    const res = await client.writeRpc<PromptResponseResult>('clarify.respond', {
+      session_id: snap.session_id, execution_generation: prompt.execution_generation, prompt_id: prompt.prompt_id,
+      answer: response.answer, profile,
     });
     return res.status;
   }, held);
 }
 
-export function answerApproval(client: InboxClient, card: AnswerCard, choice: InboxChoice, held = NONE) {
-  return respond(client, card, { choice }, held);
+export function answerApproval(
+  client: InboxClient, card: AnswerCard, choice: InboxChoice, held = NONE, selection?: readonly number[],
+) {
+  return respond(client, card, { choice, selection }, held);
 }
 
 export function answerClarify(client: InboxClient, card: AnswerCard, answer: string, held = NONE) {

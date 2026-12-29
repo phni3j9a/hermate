@@ -16,7 +16,7 @@ import { loadSoulDocument, saveSoulDocument } from '../../hermes/bots/soul-api';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
-import { getPrefs, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
+import { usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import {
@@ -31,7 +31,7 @@ import { BotIcon } from './bot-icons';
 import { AreaField, CardRow, EffortRow, NoticeBar, QuietAction } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
 import { canWriteProfile, TEST_MODE_NOTICE } from './guard-message';
-import { DeleteBotDialog } from './BotMenuSheet';
+import { DeleteBotDialog, ProfileDeletePendingDialog } from './BotMenuSheet';
 import { useToast } from './Toast';
 import { liveBotSession, useBot } from './use-bot';
 
@@ -166,6 +166,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
   const [asking, setAsking] = useState(false);
+  const [deletePending, setDeletePending] = useState<{ name: string; retryCommand: string | null } | null>(null);
   const [pin, setPin] = useState<Pick<ProfilesDescribeResult, 'name' | 'model'>>();
   const [modelPick, setModelPick] = useState<ModelPick | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
@@ -338,15 +339,24 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
     }
   }
 
+  const leaveDeleted = () => navigation.popTo('Main', homeLink({ screen: 'BotsHome', pop: true }));
   const remove = () => {
     setAsking(false);
     if (!canWrite) {
       toast.show(TEST_MODE_NOTICE);
       return;
     }
+    const name = bot.name;
     setBusy('delete');
     deleteBot(profile).then(
-      () => navigation.popTo('Main', homeLink({ screen: 'BotsHome', pop: true })),
+      (outcome) => {
+        if (outcome?.settlementPending) {
+          setBusy(null);
+          setDeletePending({ name, retryCommand: outcome.retryCommand });
+          return;
+        }
+        leaveDeleted();
+      },
       (e: unknown) => {
         toast.show(guardMessage(e));
         setBusy(null);
@@ -452,6 +462,9 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
         onConfirm={() => void save('confirm')}
       />
       <DeleteBotDialog visible={asking} name={bot.name} onCancel={() => setAsking(false)} onConfirm={remove} />
+      <ProfileDeletePendingDialog visible={deletePending != null} name={deletePending?.name ?? bot.name}
+        retryCommand={deletePending?.retryCommand ?? null}
+        onClose={() => { setDeletePending(null); leaveDeleted(); }} />
       {toast.node}
     </MockPage>
   );

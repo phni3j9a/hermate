@@ -34,7 +34,7 @@ const TABS = [
 type Tab = (typeof TABS)[number]['value'];
 
 export interface Item {
-  name: string; label: string; note?: string; on: boolean; openName?: string; expectedPath?: string; blocked?: string;
+  name: string; label: string; note?: string; on: boolean; openName?: string; path?: string; expectedPath?: string; blocked?: string;
   /** Real values from `/api/learning/graph` when that read succeeds: no invented counts or states. */
   useCount?: number; archived?: boolean;
 }
@@ -196,6 +196,7 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
       if (item.blocked) navigation.navigate('BotSkill', { profile, name: item.name, error: item.blocked });
       else navigation.navigate('BotSkill', {
         profile, name: item.openName ?? item.name,
+        ...(item.path ? { path: item.path } : {}),
         ...(item.expectedPath ? { expectedPath: item.expectedPath } : {}),
       });
     } else if (tab === 'mcp') {

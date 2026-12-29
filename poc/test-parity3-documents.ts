@@ -103,6 +103,8 @@ let describeResult: any = { name: 'default', skills: [], toolsets: [], mcp_serve
 let graphBehavior: () => Promise<any> = async () => ({ nodes: [], edges: [], cards: [], hasMemoryCards: true, clusters: [], stats: {} });
 let skillContent = '---\nname: demo-notes\ndescription: デモ\ndescription2: メモ\n---\n\n# 手順';
 let skillSaveBehavior: (text: string) => Promise<any> = async (text) => ({ exists: true, text });
+const skillLoads: { profile: string; name: string; options: any }[] = [];
+const skillSaves: { profile: string; name: string; text: string; path?: string }[] = [];
 
 const client = {
   getSnapshot: () => ({ devAttach: false }),
@@ -154,15 +156,20 @@ mock.module('../src/features/chat/thread/Markdown', () => ({ Markdown: 'Markdown
 mock.module('../src/hermes/client-context', () => ({ useHermesClient: () => client }));
 mock.module('../src/hermes/bots/memory-api', () => ({ fetchMemoryGraph: () => graphBehavior() }));
 mock.module('../src/hermes/bots/skill-content-api', () => ({
-  loadSkillDocument: async () => ({ exists: true, text: skillContent }),
-  saveSkillDocument: async (_client: unknown, _profile: string, _name: string, text: string) => {
+  loadSkillDocument: async (_client: unknown, _profile: string, _name: string, options?: any) => {
+    skillLoads.push({ profile: _profile, name: _name, options });
+    return { exists: true, text: skillContent };
+  },
+  saveSkillDocument: async (_client: unknown, _profile: string, _name: string, text: string, path?: string) => {
+    skillSaves.push({ profile: _profile, name: _name, text, ...(path ? { path } : {}) });
     const res = await skillSaveBehavior(text);
     return { exists: res.exists, text: res.text };
   },
 }));
 mock.module('../src/features/bots/skills-logic', () => ({
   loadSkillRows: async (_client: any, _profile: string, rows: any[]) => rows.map((row: any) => ({
-    name: row.name, label: row.name, on: row.enabled !== false, openName: row.name,
+    name: row.name, label: row.name, on: row.enabled !== false, openName: row.openName ?? row.name,
+    ...(row.path ? { path: row.path } : {}), ...(row.expectedPath ? { expectedPath: row.expectedPath } : {}),
   })),
   filterSkillItems: (items: any[], query: string, filter: string) => {
     const needle = query.trim().toLowerCase();
@@ -380,6 +387,40 @@ const docProps = {
   assert.ok(String(byType(tree, 'Markdown')[0].props.text).includes('# 手順'));
 }
 
+// A duplicate selection carries the catalog directory path into GET and PUT (not the content response's
+// SKILL.md file path).
+{
+  resetHooks();
+  graphBehavior = async () => graph([]);
+  skillContent = '---\nname: axolotl\ndescription: デモ\n---\n\n# 手順';
+  skillLoads.length = 0; skillSaves.length = 0;
+  const dir = '/home/u/.hermes/profiles/p/skills/mlops/axolotl';
+  const pathRoute = { params: { profile: 'p', name: 'mlops/axolotl', path: dir } };
+  let pathTree = renderComponent(BotSkillScreen, { navigation: { goBack: noop }, route: pathRoute } as any);
+  await settle();
+  pathTree = renderComponent(BotSkillScreen, { navigation: { goBack: noop }, route: pathRoute } as any);
+  assert.deepEqual(skillLoads.at(-1), {
+    profile: 'p', name: 'mlops/axolotl', options: { path: dir },
+  }, 'load forwards the catalog directory path');
+  byLabel(pathTree, 'SKILL.md を編集')!.props.onPress();
+  pathTree = renderComponent(BotSkillScreen, { navigation: { goBack: noop }, route: pathRoute } as any);
+  byType(pathTree, 'TextInput')[0].props.onChangeText('---\nname: axolotl\ndescription: 更新\n---\n\n# 更新');
+  pathTree = renderComponent(BotSkillScreen, { navigation: { goBack: noop }, route: pathRoute } as any);
+  byLabel(pathTree, '保存')!.props.onPress();
+  await settle();
+  assert.deepEqual(skillSaves.at(-1), {
+    profile: 'p', name: 'mlops/axolotl', text: '---\nname: axolotl\ndescription: 更新\n---\n\n# 更新', path: dir,
+  }, 'save forwards the same directory path in the PUT body');
+  // Without a catalog path the old pathless call shape stays (legacy compatibility).
+  resetHooks();
+  skillLoads.length = 0;
+  const oldRoute = { params: { profile: 'default', name: 'demo-notes' } };
+  renderComponent(BotSkillScreen, { navigation: { goBack: noop }, route: oldRoute } as any);
+  await settle();
+  renderComponent(BotSkillScreen, { navigation: { goBack: noop }, route: oldRoute } as any);
+  assert.equal(skillLoads.at(-1)?.options, undefined);
+}
+
 // ---------------------------------------------------------------- SkillsScreen: archived + use count from graph
 {
   const graphNodes = [
@@ -459,6 +500,44 @@ const docProps = {
   assert.deepEqual(rowsOffline.map((e) => e.props.label), ['demo-notes', 'library-guide', 'reading-aloud', 'closed-stack-map']);
   assert.ok(rowsOffline.every((e) => e.props.note === undefined), 'no invented use count or archive section');
   assert.doesNotMatch(texts(tree).join(' '), /アーカイブしたスキル/);
+}
+
+// Selecting one same-named row in SkillsScreen forwards its own directory path to BotSkill.
+{
+  const renderSkillsWithNav = (navs: any[]) => {
+    const tree = renderComponent(SkillsScreen, {
+      navigation: { navigate: (...args: any[]) => navs.push(args), goBack: noop },
+      route: { params: { profile: 'default' } },
+    } as any);
+    focusEffect?.();
+    return tree;
+  };
+  const dirA = '/home/u/.hermes/profiles/default/skills/mlops/axolotl';
+  const dirB = '/home/u/.hermes/profiles/default/skills/research/axolotl';
+  describeResult = {
+    name: 'default',
+    skills: [
+      { name: 'axolotl', openName: 'mlops/axolotl', path: dirA },
+      { name: 'axolotl', openName: 'research/axolotl', path: dirB },
+    ],
+    toolsets: [], mcp_servers: [],
+  };
+  const navigations: any[] = [];
+  resetHooks();
+  graphBehavior = async () => ({ nodes: [], edges: [], cards: [], hasMemoryCards: true, clusters: [], stats: {} });
+  renderSkillsWithNav(navigations);
+  await settle();
+  const navTree = renderSkillsWithNav(navigations);
+  const rows = byType(navTree, 'CardRow').filter((e) => e.props.label === 'axolotl');
+  assert.equal(rows.length, 2);
+  rows[1]!.props.onPress();
+  assert.deepEqual(navigations.at(-1), ['BotSkill', {
+    profile: 'default', name: 'research/axolotl', path: dirB,
+  }]);
+  rows[0]!.props.onPress();
+  assert.deepEqual(navigations.at(-1), ['BotSkill', {
+    profile: 'default', name: 'mlops/axolotl', path: dirA,
+  }]);
 }
 
 console.log('parity3 documents: edit shell, bottom save/cancel, guard, SKILL.md usage and SkillsScreen archive OK');

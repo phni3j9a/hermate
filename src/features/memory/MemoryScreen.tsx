@@ -667,7 +667,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       return;
     }
     if (actionsBlockedNow()) return;
-    navigation.navigate('BotSkill', { profile, name });
+    navigation.navigate('BotSkill', { profile, name, ...(check.path ? { path: check.path } : {}) });
   }, [actionsBlockedNow, client, navigation, profile]);
 
   const handleImport = useCallback((next: StarmapGraph) => {

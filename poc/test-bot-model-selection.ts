@@ -111,7 +111,7 @@ mock.module('../src/features/bots/bot-parts', () => ({
   PaperHeading: noop, NoticeBar: noop, randomFace: noop,
 }));
 mock.module('../src/features/bots/bot-actions', () => ({ guardMessage: noop, useBotActions: () => ({}) }));
-mock.module('../src/features/bots/BotMenuSheet', () => ({ DeleteBotDialog: noop, FolderSheet: noop, BotDetailMenu: noop }));
+mock.module('../src/features/bots/BotMenuSheet', () => ({ DeleteBotDialog: noop, ProfileDeletePendingDialog: noop, FolderSheet: noop, BotDetailMenu: noop }));
 mock.module('../src/features/bots/Toast', () => ({ useToast: () => ({}) }));
 mock.module('../src/features/bots/bots-store', () => ({
   updateBotsLocal: noop, useBotsLocal: () => ({ notify: {}, seen: {}, sessionSeen: {}, folders: [] }), useRosterStatus: () => ({}),

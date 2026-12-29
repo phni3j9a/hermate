@@ -1,5 +1,6 @@
 // bun poc/test-native-auth.ts — real HTTP redirects, loopback listener and WS; no external traffic.
 import assert from 'node:assert/strict';
+import { mock } from 'bun:test';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -111,14 +112,17 @@ let providers = [basic], enabled = true, unavailable = false;
 let now = 1_700_000_000_000, rotations = 0, refreshes = 0, refreshStatus = 200, rejected = 0;
 let challenge = '', rejectCurrent = false, logouts = 0, exchanges = 0, ws = 0;
 const fixed = 'operator-secret';
-const access = () => `access-secret-${rotations}`;
-const refresh = () => `refresh-secret-${rotations}`;
+let loginId: string | undefined;
+const access = () => `access-secret-${exchanges}-${rotations}`;
+const refresh = () => `refresh-secret-${exchanges}-${rotations}`;
 const tokens = () => Response.json({ access_token: access(), refresh_token: refresh(), expires_at: now / 1000 + 3600,
-  provider: 'nous', user_id: 'u1', token_type: 'Bearer' });
+  provider: 'nous', user_id: 'u1', token_type: 'Bearer' },
+  { headers: loginId === undefined ? {} : { 'x-hermes-login-id': loginId } });
 const urls: string[] = [], tickets: string[] = [];
 const pause = () => ({ started: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() });
 let delay: ReturnType<typeof pause> | undefined, delayedPath = '';
 let badRefresh: Response | undefined;
+let wsClosed: Promise<void>;
 const gateway = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(req, server) {
@@ -167,7 +171,9 @@ const gateway = Bun.serve({
     if (pathname === '/api/ws') {
       assert.equal(q.size, 0);
       assert.match(req.headers.get('sec-websocket-protocol')!, /^hermes-gateway-v1,\s*hermes-gateway-ticket\.short$/);
-      if (server.upgrade(req, { headers: { 'Sec-WebSocket-Protocol': 'hermes-gateway-v1' } })) { ws++; return; }
+      const closed = Promise.withResolvers<void>();
+      wsClosed = closed.promise;
+      if (server.upgrade(req, { data: closed, headers: { 'Sec-WebSocket-Protocol': 'hermes-gateway-v1' } })) { ws++; return; }
     }
     const auth = req.headers.get('authorization');
     assert.equal(req.headers.get('cookie'), null);
@@ -186,7 +192,7 @@ const gateway = Bun.serve({
     if (pathname === '/api/data') return Response.json('ok');
     return new Response(null, { status: 404 });
   },
-  websocket: { message(socket, frame) {
+  websocket: { close(socket) { socket.data.resolve(); }, message(socket, frame) {
     const { method, id } = JSON.parse(String(frame));
     const result = method === 'runtime.describe' ? { profile_id: 'default' } : { profiles: [] };
     socket.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
@@ -194,11 +200,23 @@ const gateway = Bun.serve({
 });
 const origin = `http://127.0.0.1:${gateway.port}`;
 let saved: StoredAuth | null = null;
-const storage = {
-  async save(record: StoredAuth) { saved = parseStoredAuth(JSON.stringify(record)); assert.deepEqual(saved, record); },
-  async load() { return saved; }, async clear() { saved = null; },
-};
-const client = new HermesClient({ storage, nativeAuth: platform, now: () => now });
+mock.module('expo-secure-store', () => ({
+  async setItemAsync(key: string, json: string) {
+    assert.equal(key, 'hermate.auth.v1');
+    saved = JSON.parse(json);
+    assert.deepEqual(parseStoredAuth(json), saved);
+  },
+  async getItemAsync() { return saved && JSON.stringify(saved); },
+  async deleteItemAsync() { saved = null; },
+}));
+const { authStore: storage } = await import('../src/storage/auth-store');
+const nativeLogouts: { url: string; init: RequestInit }[] = [];
+let logoutReply = async () => Response.json({ revoked: true });
+const client = new HermesClient({ storage, nativeAuth: platform, now: () => now, fetchImpl: (url, init) => {
+  if (!String(url).includes('/auth/native/logout')) return fetch(url, init);
+  nativeLogouts.push({ url: String(url), init: init! });
+  return logoutReply();
+} });
 const snap = () => client.getSnapshot();
 const read = () => client.requestJson('/api/data');
 try {
@@ -231,25 +249,61 @@ try {
     assert.equal(failed.getSnapshot().error, message);
   }
   assert.equal(closed, 3); assert.equal(exchanges, 0);
+  loginId = 'native:exchange';
   await client.signInWithProvider(origin, 'nous');
+  assert.equal(saved?.loginId, loginId);
   assert.equal(closed, 4); assert.equal(exchanges, 1);
   assert.equal(snap().state, 'connected'); assert.equal(snap().authMode, 'native-bearer');
   assert.equal(authMethod(snap()), 'nous の外部ログイン');
-  assert.match(signOutBody(snap()), /この端末からのみ.*IdP/);
+  assert.match(signOutBody(snap()), /対応する Gateway.*終了も試みます/);
   assert.equal(snap().username, 'Alice'); assert.equal(snap().subject, 'u1'); assert.equal(snap().issuer, 'provider:nous');
   assert.equal(tickets.at(-1), `Bearer ${access()}`); assert.equal(ws, 1);
   assert.equal(await read(), 'ok');
   assert(!JSON.stringify(snap()).includes('secret'));
+  assert(!JSON.stringify(snap()).includes(loginId));
+  loginId = 'native:rotated';
   rejectCurrent = true;
   assert.deepEqual(await Promise.all([read(), read(), read()]), ['ok', 'ok', 'ok']);
   assert.equal(rejected, 3); assert.equal(refreshes, 1);
   assert.equal(saved?.accessToken, access()); assert.equal(saved?.refreshToken, refresh());
+  assert.equal(saved?.loginId, loginId);
+  loginId = undefined;
   now += 3540_000;
   await Promise.all([read(), read(), read()]);
   assert.equal(refreshes, 2); assert.equal(rejected, 3);
+  assert.equal(saved?.loginId, 'native:rotated', 'missing refresh header preserves the login id');
   client.dispose();
   assert(await client.restoreSession()); assert.equal(snap().state, 'connected');
   assert.equal(tickets.at(-1), `Bearer ${access()}`);
+  assert.equal(nativeLogouts.length, 0, 'dispose is not a sign-out');
+
+  // Start another login immediately, while the old Gateway response is still outstanding.
+  const old = { login_id: 'native:rotated', token: refresh(), access_token: access() };
+  const pendingLogout = Promise.withResolvers<Response>();
+  logoutReply = () => pendingLogout.promise;
+  let signedOut = false;
+  const signingOut = client.signOut().then(() => { signedOut = true; });
+  assert.equal(snap().state, 'signed_out');
+  loginId = 'native:next';
+  await client.signInWithProvider(origin, 'nous');
+  assert(signedOut, 'local sign-out must not wait for revocation');
+  assert.equal(nativeLogouts.length, 1);
+  const { url, init } = nativeLogouts.pop()!;
+  assert.equal(url, origin + '/auth/native/logout');
+  assert.equal(init.method, 'POST');
+  assert.equal(init.credentials, 'omit');
+  assert.equal(init.redirect, 'error');
+  assert(init.signal, 'revocation retains the HTTP deadline');
+  assert.deepEqual(Object.fromEntries(new Headers(init.headers)), { 'content-type': 'application/json' });
+  assert.deepEqual(JSON.parse(String(init.body)), old);
+  pendingLogout.resolve(new Response(null, { status: 401 }));
+  await signingOut;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(snap().state, 'connected');
+  assert.equal(saved?.loginId, loginId);
+  assert.equal(saved?.refreshToken, refresh());
+  assert.equal(await read(), 'ok');
+  loginId = undefined;
   refreshStatus = 503; rejectCurrent = true;
   await assert.rejects(read(), { status: 503 });
   assert.equal(snap().state, 'connected'); assert.equal(saved?.refreshToken, refresh());
@@ -264,6 +318,35 @@ try {
   client.dispose();
   const previous = await storage.load();
   assert(previous?.mode === 'native-bearer');
+  assert(!('loginId' in previous));
+  assert(await client.restoreSession());
+  await client.signOut();
+  assert.equal(nativeLogouts.length, 0, 'v1.1.2 cannot revoke a legacy login without its id');
+  assert.equal(await storage.load(), null);
+  for (const invalid of ['', '  ', 1, null]) {
+    assert.equal(parseStoredAuth(JSON.stringify({ ...previous, loginId: invalid })), null);
+  }
+
+  // No refresh token: v1.1.2 accepts the access token, but still requires the token field.
+  for (const outcome of ['offline', 'timeout', false, true, 401, 404, 405, 500, 503]) {
+    await storage.save({ ...previous, loginId: 'native:stored', refreshToken: '' });
+    assert(await client.restoreSession());
+    assert.equal(snap().state, 'connected');
+    logoutReply = async () => {
+      if (outcome === 'offline') throw Error('offline');
+      if (outcome === 'timeout') throw new DOMException('Aborted', 'AbortError');
+      if (typeof outcome === 'number') return new Response(null, { status: outcome });
+      return Response.json({ revoked: outcome });
+    };
+    await client.signOut();
+    assert.equal(snap().state, 'signed_out');
+    assert.equal(await storage.load(), null);
+    await assert.rejects(read(), /No HTTP session/);
+    await Promise.race([wsClosed, Bun.sleep(1000).then(() => { throw Error('socket still open after sign-out'); })]);
+    assert.equal(nativeLogouts.length, 1);
+    assert.deepEqual(JSON.parse(String(nativeLogouts.pop()!.init.body)),
+      { login_id: 'native:stored', token: '', access_token: previous.accessToken });
+  }
   await storage.save({ ...previous, refreshToken: '' });
   await client.restoreSession();
   const count = refreshes;
@@ -271,6 +354,7 @@ try {
   await assert.rejects(read(), { status: 401 });
   assert.equal(refreshes, count); assert.equal(snap().state, 'auth_expired');
   rejectCurrent = false; refreshStatus = 200;
+  loginId = 'native:refresh-race';
   delayedPath = '/auth/native/refresh';
   for (const signOut of [false, true]) {
     await client.signInWithProvider(origin, 'nous');
@@ -278,7 +362,12 @@ try {
     delay = pause();
     const inFlight = assert.rejects(read());
     await delay.started.promise;
-    if (signOut) await client.signOut(); else client.dispose();
+    if (signOut) {
+      await client.signOut();
+      assert.equal(nativeLogouts.length, 1);
+      assert.deepEqual(JSON.parse(String(nativeLogouts.pop()!.init.body)),
+        { login_id: loginId, token: refresh(), access_token: access() });
+    } else client.dispose();
     delay.release.resolve();
     await inFlight;
     if (signOut) assert.equal(saved, null); else assert.equal(saved?.refreshToken, refresh());
@@ -296,6 +385,8 @@ try {
   await assert.rejects(connecting, { message: 'cancelled' });
   unsubscribe(); delay = undefined;
   assert(!states.includes('connected')); assert.equal(snap().state, 'signed_out'); assert.equal(saved, null);
+  assert.equal(nativeLogouts.length, 0, 'cancelled login is not an explicit sign-out');
+  loginId = undefined;
   for (badRefresh of [Response.json({ access_token: 'foreign', user_id: 'u2' }),
     Response.json({ access_token: 'foreign', provider: 'other' }), new Response('{'), Response.json({})]) {
     await client.signInWithProvider(origin, 'nous');
@@ -328,6 +419,7 @@ try {
   client.dispose();
   assert(await client.restoreSession()); assert.equal(snap().state, 'connected');
   await client.signOut(); assert.equal(saved, null); assert.equal(logouts, 0);
+  assert.equal(nativeLogouts.length, 0, 'manual session tokens must never reach native logout');
   await client.signInWithSessionToken(origin, fixed);
   const before = refreshes;
   rejectCurrent = true;
@@ -359,5 +451,7 @@ try {
   rejectCurrent = true;
   await assert.rejects(read(), { status: 401 });
   assert(await client.restoreSession()); assert.equal(snap().state, 'auth_expired'); assert.equal(scopeOf(snap()), directory);
+  assert.equal(nativeLogouts.length, 0);
+  assert(!urls.some(url => url.includes('/auth/native/logout')), 'no fallback through a different fetch');
 } finally { client.dispose(); gateway.stop(true); }
-console.log('native auth: PKCE, callback, discovery, rotation, expiry, storage, scope, REST and WS passed');
+console.log('native auth: PKCE, callback, discovery, rotation, expiry, storage, logout, scope, REST and WS passed');

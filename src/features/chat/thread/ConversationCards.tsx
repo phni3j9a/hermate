@@ -6,7 +6,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Pressable, Text, TextInput, View, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, type AnimatedStyle } from 'react-native-reanimated';
-import type { CanonicalPendingPrompt } from '../../../hermes/vendor/gateway-contract.generated';
+import { approvalHeading, approvalSelectionSummary, defaultApprovalSelection } from '../../approvals/approval-card';
+import type { ApprovalPrompt } from '../../approvals/approval-card';
+import { ApprovalDiffView, ApprovalFacts, ApprovalJobList, ApprovalNotices, useApprovalSelection } from '../../approvals/ApprovalParts';
 import { hapticSelection, PrimaryButton, SecondaryButton, Spinner, Tap } from '../../../components';
 import { buzz } from '../../../components/motion';
 import { AGENT_PALETTE, agentColor, fontStyle, mix, useTheme } from '../../../theme';
@@ -22,18 +24,19 @@ import { Fill } from './Fill';
 import { Icon } from './Icon';
 
 const HOLD_HEIGHT = 58;
+const noop = () => {};
 
 function paperFor(theme: ReturnType<typeof useTheme>['theme'], accentColor?: string) {
   return theme.dark && accentColor ? mix(accentColor, theme.surface, 0.08) : theme.surface;
 }
 
-const noop = () => {};
 const clamp01 = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
 
 /** Everything needed to draw a faithful, non-interactive copy of an approval card (eat / toss overlay). */
 export interface ApprovalCardVisual {
-  card: CanonicalPendingPrompt;
+  card: ApprovalPrompt;
   scope?: ApprovalScope;
+  selectedJobs?: readonly number[];
   accentColor?: string;
   rect?: Rect;
   /** Hold progress 0..1 at the moment the answer was sent. */
@@ -45,8 +48,12 @@ export interface ApprovalCardVisual {
 }
 
 interface ApprovalCardViewProps {
-  card: CanonicalPendingPrompt;
+  card: ApprovalPrompt;
   scope?: ApprovalScope;
+  selectedJobs?: readonly number[];
+  onToggleJob?: (index: number) => void;
+  onSelectAllJobs?: () => void;
+  onClearJobs?: () => void;
   accentColor?: string;
   holdProgress?: number;
   holdWidth?: number;
@@ -57,6 +64,8 @@ interface ApprovalCardViewProps {
   clone?: boolean;
   /** Only the command and the answers, inside a card that already says who asks for what (the inbox tray, a group). */
   bare?: boolean;
+  /** What the place adds under the request's facts. */
+  extra?: React.ReactNode;
   /** Adds 会話を開く beside 長押しせずに許可する. */
   onOpen?: () => void;
   fillStyle?: AnimatedStyle<ViewStyle>;
@@ -83,17 +92,20 @@ export function CardLink({ label, onPress, disabled }: { label: string; onPress:
 
 /** Shared visual for the live approval card and its eat / toss clone. */
 export function ApprovalCardView({
-  card, scope, accentColor, holdProgress = 0, holdWidth = 0, label = '長押しで許可', pressed, busy,
-  disabled, clone, bare, onOpen, fillStyle, cardRef, onRootLayout, onScope, onDeny,
+  card, scope, selectedJobs, onToggleJob, onSelectAllJobs, onClearJobs, accentColor, holdProgress = 0, holdWidth = 0,
+  label = '長押しで許可', pressed, busy, disabled, clone, bare, extra, onOpen, fillStyle, cardRef, onRootLayout, onScope, onDeny,
   onHoldIn, onHoldOut, onHoldLayout, onTapAllow,
 }: ApprovalCardViewProps) {
   const { theme } = useTheme();
   const scopes = approvalScopes(card.choices);
   const canDeny = approvalAllowsDeny(card.choices);
-  const canAllow = !!scope && approvalChoiceAllowed(card.choices, scope);
+  const hasJobs = (card.jobs?.length ?? 0) > 0;
+  const selected = selectedJobs ?? defaultApprovalSelection(card.jobs);
+  const jobsSummary = approvalSelectionSummary(card.jobs, selected, !!card.jobs_invalid);
+  const canAllow = !!scope && approvalChoiceAllowed(card.choices, scope) && jobsSummary.canAllow;
   const accent = accentColor ?? agentColor(AGENT_PALETTE[0].light, theme.dark);
   const onAccent = theme.dark ? theme.bg : theme.fg;
-  const title = card.description?.trim() || 'コマンドの実行を許可しますか？';
+  const title = approvalHeading(card);
   const filledWidth = clamp01(holdProgress) * holdWidth;
   return (
     <View ref={cardRef} collapsable={false} onLayout={onRootLayout} accessibilityLabel="承認の依頼"
@@ -108,13 +120,25 @@ export function ApprovalCardView({
           {title}
         </Text>
       </>}
-      {card.command?.trim() ? (
+      <ApprovalNotices card={card} kind={card.kind} style={{ marginTop: 8 }} />
+      {card.file_diff ? (
+        <ApprovalDiffView fileDiff={card.file_diff} command={card.command} />
+      ) : card.command?.trim() ? (
         <Text selectable accessibilityLabel={`実行されるコマンド ${card.command}`}
           style={{ marginTop: 10, paddingVertical: 11, paddingHorizontal: 14, borderRadius: 14, backgroundColor: theme.codebg,
             ...fontStyle('400', true), fontSize: 13, lineHeight: 22, color: theme.fg }}>
           {card.command}
         </Text>
       ) : null}
+      {hasJobs ? (
+        <View style={{ marginTop: 12 }}>
+          <ApprovalJobList jobs={card.jobs ?? []} selected={selected} onToggle={onToggleJob}
+            onSelectAll={onSelectAllJobs ?? (clone ? noop : undefined)} onClear={onClearJobs ?? (clone ? noop : undefined)}
+            disabled={!!disabled || !!clone} />
+        </View>
+      ) : null}
+      <ApprovalFacts card={card} style={{ marginTop: 10 }} />
+      {extra}
       {scopes.length === 1 ? (
         <Text style={{ marginTop: 14, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
           {`許可の範囲：${APPROVAL_SCOPE_LABELS[scopes[0]]}`}
@@ -179,7 +203,7 @@ export function ApprovalCardView({
         </View>
       ) : (
         <Text style={{ marginTop: 12, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-          この依頼に選べる操作はありません
+          {jobsSummary.hint ?? 'この依頼に選べる操作はありません'}
         </Text>
       )}
       {canAllow || onOpen ? (
@@ -198,14 +222,15 @@ export function ApprovalCardView({
  *  (720 ms, rAF-driven, linked live to the Mate's wide.t) and the non-hold confirmation dialog. Both allow paths
  *  call the same `onAnswer` (parent revalidates the card and runs useStepUp for 常に); eat / toss only play once
  *  the answer is confirmed so an immediately removed card still animates through its parent-owned clone. */
-export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, onOpen, onAnswer, onHoldProgress = noop, onApprovalGaze = noop }: {
-  card: CanonicalPendingPrompt;
+export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, extra, onOpen, onAnswer, onHoldProgress = noop, onApprovalGaze = noop }: {
+  card: ApprovalPrompt;
   accentColor?: string;
   active: boolean;
   reduced: boolean;
   bare?: boolean;
+  extra?: React.ReactNode;
   onOpen?: () => void;
-  onAnswer: (choice: string, visual: ApprovalCardVisual) => Promise<boolean>;
+  onAnswer: (choice: string, visual: ApprovalCardVisual, include?: number[]) => Promise<boolean>;
   onHoldProgress?: (progress: number) => void;
   onApprovalGaze?: (token: object, point: Point | null) => void;
 }) {
@@ -224,7 +249,11 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, o
   const cardRef = useRef<React.ComponentRef<typeof View>>(null);
   const rectRef = useRef<Rect | undefined>(undefined);
   const confirmActive = useRef(false);
-  const current = useRef<CanonicalPendingPrompt | null>(null);
+  const current = useRef<ApprovalPrompt | null>(null);
+  const selection = useApprovalSelection(`${card.prompt_id}:${card.execution_generation}`, card.jobs);
+  const hasJobs = (card.jobs?.length ?? 0) > 0;
+  const selectionSummary = approvalSelectionSummary(card.jobs, selection.selected, !!card.jobs_invalid);
+  const allowBlocked = !selectionSummary.canAllow;
 
   const stopClock = useCallback(() => {
     if (raf.current !== null) cancelAnimationFrame(raf.current);
@@ -287,17 +316,20 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, o
   const canAct = () => current.current === card && active && AppState.currentState === 'active' && !gate.isLocked;
   const beginAnswer = (choice: string) => {
     if (!canAct() || !approvalChoiceAllowed(card.choices, choice)) return;
+    // Never send an allow for a batched card without an explicit, non-empty selection; deny stays available.
+    if (choice !== 'deny' && allowBlocked) return;
     const token = gate.begin();
     if (token === null) return;
+    const include = choice === 'deny' || !hasJobs ? undefined : selection.selected;
     const visual: ApprovalCardVisual = {
-      card, scope, accentColor, rect: rectRef.current, hold: machine.value, holdWidth, pressed: machine.done,
-      label: machine.done ? '押し続けてください' : '長押しで許可',
+      card, scope, selectedJobs: selection.selected, accentColor, rect: rectRef.current, hold: machine.value, holdWidth,
+      pressed: machine.done, label: machine.done ? '押し続けてください' : '長押しで許可',
     };
     if (machine.done) buzz('double', reduced);
     else resetHold();
     setBusy(true);
     if (!reduced) measure(visual);
-    void onAnswer(choice, visual).catch(() => false).then((sent) => {
+    void onAnswer(choice, visual, include).catch(() => false).then((sent) => {
       if (gate.settle(token, sent) !== 'unlocked') return;
       setBusy(false);
       resetHold();
@@ -322,7 +354,7 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, o
     }
   };
   const startHold = () => {
-    if (!canAct() || machine.pressed || machine.done || confirmActive.current || !scope || !approvalChoiceAllowed(card.choices, scope)) return;
+    if (!canAct() || machine.pressed || machine.done || confirmActive.current || !scope || !approvalChoiceAllowed(card.choices, scope) || allowBlocked) return;
     const now = performance.now();
     if (lastTs.current !== null) machine.step(now - lastTs.current); // decay since the last release frame
     machine.press();
@@ -338,13 +370,13 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, o
     setPressing(false);
   };
   const openConfirm = () => {
-    if (!canAct() || machine.pressed || !scope || !approvalChoiceAllowed(card.choices, scope)) return;
+    if (!canAct() || machine.pressed || !scope || !approvalChoiceAllowed(card.choices, scope) || allowBlocked) return;
     resetHold();
     confirmActive.current = true;
     setConfirmScope(scope);
   };
   const confirmAllow = () => {
-    if (!confirmActive.current || !confirmScope || confirmScope !== scope || machine.pressed) return;
+    if (!confirmActive.current || !confirmScope || confirmScope !== scope || machine.pressed || allowBlocked) return;
     closeConfirm();
     beginAnswer(confirmScope);
   };
@@ -355,14 +387,15 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, o
     width: Math.max(0, Math.min(1, fill.value)) * holdWidth,
   }));
 
-  const title = card.description?.trim() || 'コマンドの実行を許可しますか？';
+  const title = approvalHeading(card);
 
   return (
     <View>
       <ApprovalCardView
-        card={card} scope={scope} accentColor={accentColor} label={label} pressed={pressing} busy={busy}
-        disabled={disabled} bare={bare} onOpen={onOpen} fillStyle={fillStyle}
+        card={card} scope={scope} selectedJobs={selection.selected} accentColor={accentColor} label={label} pressed={pressing} busy={busy}
+        disabled={disabled} bare={bare} extra={extra} onOpen={onOpen} fillStyle={fillStyle}
         holdWidth={holdWidth} cardRef={cardRef} onRootLayout={() => measure()}
+        onToggleJob={selection.toggle} onSelectAllJobs={selection.selectAll} onClearJobs={selection.clearAll}
         onScope={(option) => {
           if (gate.isLocked || machine.pressed || busy) return;
           // Changing the scope cancels any residual release decay so a later press starts clean for the new scope.
@@ -381,10 +414,24 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, o
       />
       <ChatDialog visible={!!confirmScope} onClose={closeConfirm} title="この操作を許可しますか？" alert>
         <Text style={{ ...fontStyle(), fontSize: 15, lineHeight: 24, color: theme.fg }}>{title}</Text>
-        {card.command?.trim() ? (
+        {card.file_diff ? (
+          <Text numberOfLines={3} style={{ marginTop: 4, paddingVertical: 9, paddingHorizontal: 12, borderRadius: 12,
+            backgroundColor: theme.codebg, ...fontStyle('400', true), fontSize: 13, lineHeight: 21, color: theme.fg }}>
+            {card.file_diff.path}
+          </Text>
+        ) : card.command?.trim() ? (
           <Text numberOfLines={3} style={{ marginTop: 4, paddingVertical: 9, paddingHorizontal: 12, borderRadius: 12,
             backgroundColor: theme.codebg, ...fontStyle('400', true), fontSize: 13, lineHeight: 21, color: theme.fg }}>
             {card.command}
+          </Text>
+        ) : null}
+        {card.jobs_invalid ? (
+          <Text style={{ marginTop: 4, ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.warn }}>
+            {selectionSummary.hint}
+          </Text>
+        ) : hasJobs ? (
+          <Text style={{ marginTop: 4, ...fontStyle('500'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+            {`対象のジョブ: ${selectionSummary.text}`}
           </Text>
         ) : null}
         <Text style={{ marginTop: 4, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
@@ -392,7 +439,7 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, o
         </Text>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
           <SecondaryButton label="キャンセル" onPress={closeConfirm} style={{ flex: 1 }} />
-          <PrimaryButton label="許可する" disabled={!confirmScope || !approvalChoiceAllowed(card.choices, confirmScope)}
+          <PrimaryButton label="許可する" disabled={!confirmScope || allowBlocked || !approvalChoiceAllowed(card.choices, confirmScope)}
             onPress={confirmAllow} style={{ flex: 1, height: 48, borderRadius: 24 }} />
         </View>
       </ChatDialog>
@@ -402,7 +449,7 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, o
 
 /** Paper 質問カード: single/multi choices, その他, スキップ, keeping Bot Chat's clarify.respond wire format. */
 export function ClarifyPromptCard({ card, whoName, accentColor, bare, onOpen, onAnswer }: {
-  card: CanonicalPendingPrompt;
+  card: ApprovalPrompt;
   whoName?: string;
   accentColor?: string;
   bare?: boolean;
@@ -460,6 +507,7 @@ export function ClarifyPromptCard({ card, whoName, accentColor, bare, onOpen, on
           {card.question || '確認したいことがあります'}
         </Text>
       </>}
+      <ApprovalNotices card={card} kind="clarify" style={{ marginTop: 6 }} />
       {choices.length ? (
         <Text style={{ marginTop: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
           {multi ? '当てはまるものをすべて選べます' : '1 つ選んでください'}

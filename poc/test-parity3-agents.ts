@@ -64,7 +64,7 @@ mock.module('../src/features/bots/bot-parts', () => ({
 }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: 'BotAvatar' }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: 'BotIcon' }));
-mock.module('../src/features/bots/BotMenuSheet', () => ({ DeleteBotDialog: 'DeleteBotDialog', FolderSheet: noop, BotDetailMenu: noop }));
+mock.module('../src/features/bots/BotMenuSheet', () => ({ DeleteBotDialog: 'DeleteBotDialog', ProfileDeletePendingDialog: 'ProfileDeletePendingDialog', FolderSheet: noop, BotDetailMenu: noop }));
 mock.module('../src/features/bots/look-carousel', () => ({ LookCarousel: 'LookCarousel', LookGlyph: 'LookGlyph' }));
 mock.module('../src/features/bots/stroke-canvas', () => ({ StrokeCanvas: 'StrokeCanvas' }));
 mock.module('../src/features/bots/agent-color-picker', () => ({ AgentColorPicker: 'AgentColorPicker' }));
@@ -83,6 +83,7 @@ const row = { name: profile, path: profile, display_name: 'ビー', description:
 let profiles: any[] = [row];
 let modelWrites: any[] = [];
 const actionCalls = { createBot: [] as any[], configure: [] as any[], saveMeta: [] as any[], deleteBot: [] as string[] };
+let deleteOutcome: any;
 const soulSaves: string[] = [];
 const feedback: string[] = [];
 let autoConfig: any = {}, autoConfigError: unknown = null, autoConfigGetGate: Promise<void> | null = null;
@@ -142,7 +143,7 @@ mock.module('../src/features/bots/bot-actions', () => ({
     createBot: async (args: any) => { actionCalls.createBot.push(args); return 'new-bot'; },
     configure: async (_profile: string, params: any) => { actionCalls.configure.push(params); },
     saveMeta: async (_profile: string, patch: any) => { actionCalls.saveMeta.push(patch); if (saveMetaGate) await saveMetaGate; return patch; },
-    deleteBot: async (name: string) => { actionCalls.deleteBot.push(name); },
+    deleteBot: async (name: string) => { actionCalls.deleteBot.push(name); return deleteOutcome; },
   }),
 }));
 mock.module('../src/features/bots/Toast', () => ({
@@ -307,8 +308,12 @@ prefs.hiddenModels = [];
 
 // ---------------------------------------------------------------- #272 画面を自動起動 (bot_desktop.auto_start)
 const navMock = () => {
-  const calls: string[][] = [];
-  return { calls, goBack: () => calls.push(['goBack']) };
+  const calls: any[][] = [];
+  return {
+    calls,
+    goBack: () => calls.push(['goBack']),
+    popTo: (...args: any[]) => calls.push(['popTo', ...args]),
+  };
 };
 const mountEditScreen = (nav: ReturnType<typeof navMock>) => makeMount(() => {
   const screen = BotEditScreen({ navigation: nav, route: { params: { profile } } } as any);
@@ -526,6 +531,37 @@ for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true
   assert.equal(modelWrites.length, 2); assert.equal(modelWrites[1].confirm_expensive_model, true);
   assert.equal(autoConfigPuts.length, 1, 'auto_start is not re-sent on model confirmation'); assert.deepEqual(nav.calls, [['goBack']]);
 }
+// Edit: a pending identity settlement shows the completed-delete notice before leaving, never a delete retry.
+{
+  const { nav, mount, t } = await editReady({});
+  deleteOutcome = { settlementPending: true, retryCommand: 'hermes profile purge-identity b' };
+  const del = oneOf(t, (n) => n.type === 'QuietAction' && n.props.label === 'エージェントを削除', 'delete action');
+  del.props.onPress();
+  let next = mount.render();
+  const dialog = oneOf(next, (n) => n.type === 'DeleteBotDialog', 'delete dialog');
+  assert.equal(dialog.props.visible, true);
+  dialog.props.onConfirm(); await Bun.sleep(0);
+  next = mount.render();
+  assert.deepEqual(actionCalls.deleteBot, ['b']);
+  assert.deepEqual(nav.calls, [], 'pending delete waits for the notice to be dismissed');
+  const pending = oneOf(next, (n) => n.type === 'ProfileDeletePendingDialog' && n.props.visible === true, 'pending notice');
+  assert.equal(pending.props.name, 'ビー');
+  assert.equal(pending.props.retryCommand, 'hermes profile purge-identity b');
+  pending.props.onClose(); await Bun.sleep(0);
+  assert.ok(nav.calls.some((c) => c[0] === 'popTo' && c[1] === 'Main'));
+  // A clean delete still leaves immediately with no pending notice.
+  deleteOutcome = undefined;
+  nav.calls.length = 0; actionCalls.deleteBot.length = 0;
+  next = mount.render();
+  const del2 = oneOf(next, (n) => n.type === 'QuietAction' && n.props.label === 'エージェントを削除', 'delete action again');
+  del2.props.onPress(); next = mount.render();
+  const dialog2 = oneOf(next, (n) => n.type === 'DeleteBotDialog', 'delete dialog again');
+  dialog2.props.onConfirm(); await Bun.sleep(0); next = mount.render();
+  assert.deepEqual(actionCalls.deleteBot, ['b']);
+  assert.ok(nav.calls.some((c) => c[0] === 'popTo' && c[1] === 'Main'));
+  assert.equal(collect(next).some((n) => n.type === 'ProfileDeletePendingDialog' && n.props.visible === true), false);
+}
+
 // ---------------------------------------------------------------- BotSearch: PAGES.search structure
 const agentItem = {
   key: 'agent:luna', kind: 'agent', title: 'ルナ', subtitle: '図書館の案内役',

@@ -39,7 +39,10 @@ export function authMethod(snap: Account): string {
 
 export function signOutBody(snap: Account, switching = false): string {
   const next = switching ? 'サインインの画面に戻ります。' : '会話やエージェントはサーバーに残ります。';
-  if (snap.authMode === 'native-bearer' || snap.authMode === 'session-token') {
+  if (snap.authMode === 'native-bearer') {
+    return `${authMethod(snap)}\nこの端末のサインイン情報を消します。対応する Gateway では、このログインの終了も試みます。外部サービスからはサインアウトしません。\n${next}`;
+  }
+  if (snap.authMode === 'session-token') {
     return `${authMethod(snap)}\nこの端末からのみサインイン情報を削除します。サーバー側のセッションの失効は認証元（IdP）または Gateway の管理者が行います。\n${next}`;
   }
   return (switching ? 'いまのサーバーからサインアウトして、' : 'この端末のサインイン情報を消します。') + '\n' + next;

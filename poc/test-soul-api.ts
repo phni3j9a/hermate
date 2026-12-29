@@ -179,6 +179,8 @@ for (const body of [
 const skillRoute = '/api/skills/content';
 const skillBody = (name: string, content: string, extra: Record<string, unknown> = {}) =>
   JSON.stringify({ name, content, ...extra });
+const testSkillDir = `/home/u/.hermes/profiles/${TEST_PROFILE}/skills/mlops/axolotl`;
+const testSkillWinDir = `C:\\Users\\u\\.hermes\\profiles\\${TEST_PROFILE}\\skills\\mlops\\axolotl`;
 for (const [path, body] of [
   [`${skillRoute}?profile=${TEST_PROFILE}`, skillBody('demo-notes', '---\nname: demo-notes\ndescription: x\n---\n\n# body')],
   [`${skillRoute}?profile=${TEST_PROFILE}`, skillBody('demo-notes', '')],
@@ -188,6 +190,15 @@ for (const [path, body] of [
 ] as const) {
   assert.equal(isTestHttpWrite(path, 'PUT', body), true, `${path} ${body}`);
   assert.equal(isTestHttpWrite(path, 'put', body), true, `${path} ${body}`);
+}
+const testRoot = `/home/u/.hermes/profiles/${TEST_PROFILE}`;
+for (const [path, body, root] of [
+  [`${skillRoute}?profile=${TEST_PROFILE}`, skillBody('mlops/axolotl', 'x', { path: testSkillDir }), testRoot],
+  [skillRoute, skillBody('mlops/axolotl', 'x', { profile: TEST_PROFILE, path: testSkillDir }), testRoot],
+  [`${skillRoute}?profile=${TEST_PROFILE}`, skillBody('mlops/axolotl', 'x', { path: testSkillWinDir }), `C:\\Users\\u\\.hermes\\profiles\\${TEST_PROFILE}`],
+] as const) {
+  assert.equal(isTestHttpWrite(path, 'PUT', body, root), true);
+  assert.equal(isTestHttpWrite(path, 'PUT', body), false, 'no trusted profile root');
 }
 {
   const rejected: [string, string, unknown?][] = [
@@ -241,9 +252,33 @@ for (const [path, body] of [
     [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', ''],
     [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', undefined],
     [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', { name: 'demo-notes', content: 'x' }],
+    // path: only an absolute child under the selected test profile's skills tree
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('x', 'x', { path: `/tmp/profiles/${TEST_PROFILE}/skills/x` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('x', 'x', { path: `${testRoot}\\skills\\x` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: '/home/u/.hermes/skills/mlops/axolotl' })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: '/home/u/.hermes/profiles/default/skills/mlops/axolotl' })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `/home/u/.hermes/profiles/${TEST_PROFILE}2/skills/mlops/axolotl` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: '/tmp/evil' })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `/home/u/.hermes/profiles/${TEST_PROFILE}/skills/../default/skills/x` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `/home/u/.hermes/profiles/${TEST_PROFILE}/skills/a/../../b` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `/profiles/${TEST_PROFILE}/skills/x` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `profiles/${TEST_PROFILE}/skills/x` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `/home/u/.hermes/profiles/${TEST_PROFILE}/skills/x/` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `/home/u/.hermes/profiles/${TEST_PROFILE}/skills//x` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `/home/u/.hermes/profiles/${TEST_PROFILE}/skills` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `/home/u/.hermes/profiles/${TEST_PROFILE}/skills/./x` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: null })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: 1 })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: '' })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: {} })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: [`/home/u/.hermes/profiles/${TEST_PROFILE}/skills/x`] })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: testSkillDir, extra: true })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('mlops/axolotl', 'x', { path: testSkillDir, profile: 'default' })],
+    [`${skillRoute}?profile=default`, 'PUT', skillBody('mlops/axolotl', 'x', { path: `/home/u/.hermes/profiles/${TEST_PROFILE}/skills/x` })],
+    [`${skillRoute}?profile=${TEST_PROFILE}&path=${encodeURIComponent(testSkillDir)}`, 'PUT', skillBody('mlops/axolotl', 'x')],
   ];
   for (const [path, method, body] of rejected) {
-    assert.equal(isTestHttpWrite(path, method, body), false, `${method} ${path} ${String(body)}`);
+    assert.equal(isTestHttpWrite(path, method, body, testRoot), false, `${method} ${path} ${String(body)}`);
   }
 }
 // existing routes keep their own rules

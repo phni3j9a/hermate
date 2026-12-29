@@ -32,6 +32,7 @@ export interface GatewaySessionOptions {
   cookies?: Record<string, string>;
   onCookiesChanged?: (snapshot: Record<string, string>) => void;
   fetchImpl?: typeof fetch;
+  nativeLogoutFetch?: typeof fetch;
 }
 
 export function validateGatewayOrigin(base: string): URL {
@@ -78,6 +79,7 @@ export class GatewaySession {
     }).then(async tokens => {
       // The Gateway always names the owner (_bearer_payload); never adopt another or an unnamed one.
       if (tokens.subject !== used.subject || tokens.provider !== used.provider) throw httpError(401);
+      if (!tokens.loginId && used.loginId) tokens.loginId = used.loginId;
       this.bearer = { ...used, ...tokens };
       await this.options.onRotation?.(tokens, used.refreshToken);
     }).finally(() => { this.refreshing = undefined; });
@@ -125,7 +127,19 @@ export class GatewaySession {
   }
 
   async logout(): Promise<void> {
-    if (this.bearer) return; // The Gateway can only revoke cookies.
+    const { origin, bearer } = this;
+    if (bearer?.mode === 'session-token') return;
+    if (bearer) {
+      const { loginId, refreshToken, accessToken } = bearer;
+      // Hermes requires the login id to match either token. Never refresh or retry against the next session.
+      if (!loginId || (!refreshToken && !accessToken)) return;
+      const revoke = this.options.nativeLogoutFetch ?? this.fetchImpl;
+      await revoke(origin + '/auth/native/logout', {
+        method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ login_id: loginId, token: refreshToken, access_token: accessToken }),
+      });
+      return;
+    }
     try {
       const cookie = this.jar.header();
       if (cookie) {

@@ -18,7 +18,7 @@ import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api'
 import { listVault } from '../../hermes/vault/vault-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { homeLink } from '../../navigation/tabs';
-import { getPrefs, type ReasoningLevel } from '../../storage/prefs-store';
+import type { ReasoningLevel } from '../../storage/prefs-store';
 import { currentAccount } from '../../storage/account-data';
 import { pushEnabled } from '../../config/release';
 import { agentSurface, fontStyle, useTheme } from '../../theme';
@@ -40,7 +40,7 @@ import { CardRow, EffortSlider, NoticeBar, PaperHeading } from './bot-parts';
 import { ProfileScene, profileThinkDepth } from './profile-scene';
 import { guardMessage, useBotActions } from './bot-actions';
 import { canWriteProfile, TEST_MODE_NOTICE } from './guard-message';
-import { BotDetailMenu, DeleteBotDialog, FolderSheet } from './BotMenuSheet';
+import { BotDetailMenu, DeleteBotDialog, FolderSheet, ProfileDeletePendingDialog } from './BotMenuSheet';
 import { openTaskCount } from '../kanban/kanban-logic';
 import { updateBotsLocal, useBotsLocal, useRosterStatus } from './bots-store';
 import { useToast } from './Toast';
@@ -103,6 +103,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const [folderOpen, setFolderOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deletePending, setDeletePending] = useState<{ name: string; retryCommand: string | null } | null>(null);
   const [shareTarget, setShareTarget] = useState<MemoryShareSnapshot | null>(null);
   const memoryGraphRef = useRef<MemoryGraph | null>(null);
   const memoryVersionRef = useRef(0);
@@ -314,14 +315,22 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const notifyValue = notifyOn(local, profile);
   const offline = auth.state !== 'connected' && !auth.demo;
 
+  const leaveDeleted = () => navigation.popTo('Main', homeLink({ screen: 'BotsHome', pop: true }));
   const remove = () => {
     setDeleting(false);
     if (!canWrite) {
       toast.show(TEST_MODE_NOTICE);
       return;
     }
+    const name = bot.name;
     deleteBot(profile).then(
-      () => navigation.popTo('Main', homeLink({ screen: 'BotsHome', pop: true })),
+      (outcome) => {
+        if (outcome?.settlementPending) {
+          setDeletePending({ name, retryCommand: outcome.retryCommand });
+          return;
+        }
+        leaveDeleted();
+      },
       (e: unknown) => toast.show(guardMessage(e)),
     );
   };
@@ -374,6 +383,15 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const shareAllowed = !!shareTarget && memoryShareIsCurrent(shareTarget, shareLiveState());
   useEffect(() => { if (shareTarget && !shareAllowed) setShareTarget(null); }, [shareTarget, shareAllowed]);
 
+  // A successful roster refresh removes bot.row before deleteBot returns its settlement result.
+  if (deletePending) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+        <ProfileDeletePendingDialog visible name={deletePending.name} retryCommand={deletePending.retryCommand}
+          onClose={leaveDeleted} />
+      </View>
+    );
+  }
   if (!bot.row) {
     return (
       <View style={{ flex: 1 }}>

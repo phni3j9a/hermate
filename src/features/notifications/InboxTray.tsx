@@ -24,10 +24,10 @@ import type { KanbanTask } from '../../hermes/kanban/types';
 import { runWhen, shortWhen } from '../../hermes/routines/routine-format';
 import { fetchRunOutput } from '../../hermes/routines/routines-api';
 import { TEST_PROFILE_ONLY, type ProfileRow } from '../../hermes/transport/client';
-import type { CanonicalPendingPrompt } from '../../hermes/vendor/gateway-contract.generated';
 import { homeLink, isTabRoute, tabLink, type TabRoute } from '../../navigation/tabs';
 import type { RootStackParamList } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { pickApprovalDetails, type ApprovalPrompt } from '../approvals/approval-card';
 import { BotAvatar } from '../bots/BotAvatar';
 import { MAIN_ATTENTION_KEY, reportAttention } from '../bots/bots-store';
 import { isCanonical } from '../bots/conversation';
@@ -39,8 +39,8 @@ import { Markdown } from '../chat/thread/Markdown';
 import { Blank, Loading, Logo, McpTile, MiniAction, Note, Notice, PageSection } from '../connectors/parts';
 import { describeKanbanFailure, requeueOutcomeMessage, taskBlockedReason } from '../kanban/kanban-logic';
 import { useStepUp } from '../lock/use-step-up';
-import { locatePrompt, resolvedElsewhere, type InboxChoice } from './inbox-api';
-import { findApproval, inboxAnswerBlocked, type ApprovalCard, type InboxEntry } from './inbox-model';
+import { canLoadApprovalDetails, locatePrompt, resolvedElsewhere, type InboxChoice } from './inbox-api';
+import { inboxAnswerBlocked, standingApproval, type ApprovalCard, type InboxEntry } from './inbox-model';
 import {
   closeInboxTray, endTrayRequest, getTray, leaveTray, setTrayCard, settleLeave, trayRouteChanged, useTray,
 } from './tray-store';
@@ -60,6 +60,12 @@ const DONE_MS = 1000;
 const OLD_STEP = 20;
 const GONE = 'この依頼は、すでに対応済みでした';
 const FAILED = '回答できませんでした。接続を確かめてください。';
+const DETAILS_FAILED = {
+  gone: GONE,
+  changed: '依頼の内容が変わりました。もう一度確認してください',
+  invalid: 'この依頼の詳細は確認できません',
+  unknown: '詳細を確認できませんでした。接続を確かめてください。',
+} as const;
 
 function currentTab(nav: Nav): TabRoute | undefined {
   const main = nav.getRootState()?.routes.find((r) => r.name === 'Main')?.state;
@@ -243,26 +249,44 @@ function TrayBody({ nav, on }: { nav: Nav; on: boolean }) {
     return text !== null;
   };
 
-  const answerApproval = (item: Extract<WaitingItem, { kind: 'approval' }>, choice: InboxChoice) => settle(item, async () => {
+  const answerApproval = (item: Extract<WaitingItem, { kind: 'approval' }>, choice: InboxChoice, include?: number[]) => settle(item, async () => {
     const target = item.card, at = Date.now();
-    const current = () => findApproval(live.current.inbox.approvals, target);
+    const current = () => standingApproval(live.current.inbox.approvals, target, choice === 'deny');
     if (!target.choices.includes(choice)) return null;
-    if (!current()) { say(GONE); return null; }
+    const first = current();
+    if (typeof first === 'string') { say(DETAILS_FAILED[first]); return null; }
     try {
       if (choice !== 'deny') {
         const ok = await authorize(`ツールの実行を${choice === 'once' ? '今回だけ' : choice === 'always' ? '常に' : 'この会話中は'}許可する`, () =>
-          live.current.on && live.current.connected && !!current() && !resolvedElsewhere(target, at, live.current.inbox));
+          live.current.on && live.current.connected && typeof current() !== 'string' && !resolvedElsewhere(target, at, live.current.inbox));
         if (!ok) return null;
       }
       const latest = current();
-      if (!latest || resolvedElsewhere(target, at, live.current.inbox) || !latest.choices.includes(choice)) { say(GONE); return null; }
-      if (await live.current.inbox.answer(latest, choice) === 'already_resolved') { say(GONE); return null; }
+      if (typeof latest === 'string') { say(DETAILS_FAILED[latest]); return null; }
+      if (resolvedElsewhere(target, at, live.current.inbox) || !latest.choices.includes(choice)) { say(GONE); return null; }
+      const status = await live.current.inbox.answer(latest, choice, include);
+      if (status === 'already_resolved') { say(GONE); return null; }
+      if (status === 'selection_required' || status === 'invalid_selection') {
+        say(status === 'selection_required' ? '許可するジョブを1つ以上選んでください' : 'ジョブの内容を確認できないため、許可しませんでした。もう一度確認してください');
+        void live.current.inbox.refresh();
+        return null;
+      }
       return choice === 'deny' ? '拒否しました' : `許可しました${choice === 'once' ? '' : `（${APPROVAL_SCOPE_LABELS[choice]}）`}`;
     } catch {
       say(FAILED);
       return null;
     }
   });
+
+  const readDetails = async (card: ApprovalCard) => {
+    if (lock.current) return;
+    const blocked = inboxAnswerBlocked(TEST_PROFILE_ONLY, live.current.connected);
+    if (blocked) { say(blocked); return; }
+    const status = await live.current.inbox.loadDetails(card).catch(() => 'unknown' as const);
+    if (status === 'found') return;
+    say(DETAILS_FAILED[status]);
+    void live.current.inbox.refresh();
+  };
 
   const answerRoom = (item: Extract<WaitingItem, { kind: 'room' }>, choice: string) => settle(item, async () => {
     const { room, action } = item.ask;
@@ -334,6 +358,16 @@ function TrayBody({ nav, on }: { nav: Nav; on: boolean }) {
     const t = setTimeout(() => scroll.current?.scrollTo({ y: Math.max(0, box.current.y + box.current.height + 14 - viewport.current), animated: true }), 60);
     return () => clearTimeout(t);
   }, [keyboard]);
+  // A card that closes or finishes pulls what follows it up: the open card's head comes back into sight.
+  const offset = useRef(0), seen = useRef('');
+  const step = `${open}\u0000${held?.text ?? ''}`;
+  const placeOpen = (e: LayoutChangeEvent) => {
+    box.current = e.nativeEvent.layout;
+    if (seen.current === step) return;
+    seen.current = step;
+    const top = Math.max(0, box.current.y - 8);
+    if (offset.current > top) scroll.current?.scrollTo({ y: top, animated: true });
+  };
 
   const pull = () => {
     setRefreshing(true);
@@ -360,6 +394,7 @@ function TrayBody({ nav, on }: { nav: Nav; on: boolean }) {
     <>
       <ScrollView ref={scroll} style={{ flex: 1, marginBottom: keyboard }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 34 + insets.bottom }}
         onLayout={(e) => { viewport.current = e.nativeEvent.layout.height; }}
+        onScroll={(e) => { offset.current = e.nativeEvent.contentOffset.y; }} scrollEventThrottle={32}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
         {TEST_PROFILE_ONLY ? <Notice tone="info" icon="lock" text="テストモードです。表示だけで、回答は止めています。" style={{ backgroundColor: theme.surface }} /> : null}
@@ -392,11 +427,12 @@ function TrayBody({ nav, on }: { nav: Nav; on: boolean }) {
               return (
                 <WaitCard key={item.id} item={item} name={nameOf(item)} row={rowOf(item.profile)} open={isOpen} done={done}
                   onToggle={() => { if (!lock.current) setTrayCard(isOpen ? '' : item.id); }}
-                  onLayout={isOpen ? (e) => { box.current = e.nativeEvent.layout; } : undefined}>
+                  onLayout={(e) => { if (isOpen) placeOpen(e); }}>
                   {item.kind === 'approval' ? (
                     <ApprovalBody row={rowOf(item.profile)} id={item.id} command={item.card.command} description={item.card.description}
-                      choices={item.card.choices} active={on}
-                      onAnswer={(choice) => answerApproval(item, choice as InboxChoice)} onOpen={() => openChat(item.card.profile, item.card.sessionId)} />
+                      details={item.card} choices={item.card.choices} active={on}
+                      onDetails={!item.card.detailsLoaded && canLoadApprovalDetails(item.card) ? () => readDetails(item.card) : undefined}
+                      onAnswer={(choice, include) => answerApproval(item, choice as InboxChoice, include)} onOpen={() => openChat(item.card.profile, item.card.sessionId)} />
                   ) : item.kind === 'room' ? (
                     <ApprovalBody row={rowOf(item.profile)} id={item.id} command={item.ask.action.command} description={item.ask.action.description}
                       choices={[item.ask.action.allow && 'once', item.ask.action.deny && 'deny'].filter((c) => typeof c === 'string')} active={on}
@@ -484,7 +520,7 @@ function Paper({ children }: { children: React.ReactNode }) {
 
 function WaitCard({ item, name, row, open, done, onToggle, onLayout, children }: {
   item: WaitingItem; name: string; row: React.ComponentProps<typeof BotAvatar>['row']; open: boolean; done: string | null;
-  onToggle: () => void; onLayout?: (e: LayoutChangeEvent) => void; children: React.ReactNode;
+  onToggle: () => void; onLayout: (e: LayoutChangeEvent) => void; children: React.ReactNode;
 }) {
   const { theme } = useTheme();
   const eyebrow = waitingEyebrow(item, name), title = waitingTitle(item);
@@ -542,8 +578,8 @@ function QuestionBody({ item, sessionId, connected, onAnswer, onGone, onOpen }: 
     });
     return () => { live = false; };
   }, [client, connected, sessionId, item.profile, item.note.text]);
-  const card = useMemo((): CanonicalPendingPrompt | null => typeof found === 'string' ? null : ({
-    kind: 'clarify', prompt_id: found.requestId, execution_generation: found.generation ?? 0, question: found.question, choices: found.choices, multi_select: found.multiSelect,
+  const card = useMemo((): ApprovalPrompt | null => typeof found === 'string' ? null : ({
+    ...pickApprovalDetails(found), kind: 'clarify', prompt_id: found.requestId, execution_generation: found.generation ?? 0, question: found.question, choices: found.choices, multi_select: found.multiSelect,
   }), [found]);
   if (found === 'loading') return <Loading style={{ minHeight: 72 }} />;
   if (typeof found === 'string' || !card) return <PrimaryButton label="会話で回答" onPress={onOpen} style={{ height: 52, borderRadius: 26 }} />;

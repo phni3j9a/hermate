@@ -5,8 +5,8 @@ import {
   DocumentSaveError, MAX_SAVE_FAILURE_CHARS, saveFailureText,
 } from '../src/features/documents/document-logic';
 import {
-  fetchSkill, formatSkillSaveError, loadSkillDocument, saveSkill, saveSkillDocument, SkillUnavailable,
-  skillReadPath, skillWritePath, type SkillClient,
+  fetchSkill, fetchSkillWithPath, formatSkillSaveError, loadSkillDocument, saveSkill, saveSkillDocument,
+  SkillTargetError, SkillUnavailable, skillFilePathMatches, skillReadPath, skillWritePath, type SkillClient,
 } from '../src/hermes/bots/skill-content-api';
 import { GatewaySession } from '../src/hermes/transport/session';
 import { HermesClient, TEST_PROFILE } from '../src/hermes/transport/client';
@@ -16,6 +16,10 @@ assert.equal(skillReadPath('demo-notes', 'default'), '/api/skills/content?name=d
 assert.equal(skillReadPath('mlops/axolotl', 'a b/星?'),
   `/api/skills/content?name=${encodeURIComponent('mlops/axolotl')}&profile=${encodeURIComponent('a b/星?')}`);
 assert.equal(skillReadPath('100%', 'default'), '/api/skills/content?name=100%25&profile=default');
+const skillDir = `/home/u/.hermes/profiles/${TEST_PROFILE}/skills/mlops/axolotl`;
+assert.equal(skillReadPath('mlops/axolotl', TEST_PROFILE, skillDir),
+  `/api/skills/content?name=${encodeURIComponent('mlops/axolotl')}&profile=${TEST_PROFILE}&path=${encodeURIComponent(skillDir)}`);
+assert.equal(skillReadPath('demo-notes', 'default', ''), '/api/skills/content?name=demo-notes&profile=default');
 assert.equal(skillWritePath('default'), '/api/skills/content?profile=default');
 assert.equal(skillWritePath('a b/星?'), `/api/skills/content?profile=${encodeURIComponent('a b/星?')}`);
 
@@ -72,6 +76,66 @@ for (const raw of [
   await saveSkill(client, 'default', 'demo-notes', '');
   assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { name: 'demo-notes', content: '' });
 }
+// same-named selection: the catalog's directory path is forwarded to GET ?path= and PUT body.path; the
+// content response's SKILL.md file path is only verified, never reused as the directory path.
+{
+  const { client, calls } = fake(() => ({ name: 'mlops/axolotl', content: sample, path: `${skillDir}/SKILL.md` }));
+  assert.deepEqual(await fetchSkill(client, TEST_PROFILE, 'mlops/axolotl', { path: skillDir }), { content: sample });
+  assert.equal(calls[0].path,
+    `/api/skills/content?name=${encodeURIComponent('mlops/axolotl')}&profile=${TEST_PROFILE}&path=${encodeURIComponent(skillDir)}`);
+  assert.equal(calls[0].init?.method ?? 'GET', 'GET');
+}
+{
+  const { client } = fake(() => ({ name: 'mlops/axolotl', content: sample, path: `${skillDir}/SKILL.md` }));
+  assert.deepEqual(await fetchSkillWithPath(client, TEST_PROFILE, 'mlops/axolotl', skillDir),
+    { content: sample, path: `${skillDir}/SKILL.md` });
+}
+for (const wrongPath of [
+  undefined,
+  `${skillDir.replace('mlops/axolotl', 'mlops/other')}/SKILL.md`,
+  `${skillDir}/other.md`,
+  `${skillDir}/nested/SKILL.md`,
+  '/home/u/.hermes/profiles/hermate-test/skills/mlops/axolotl/SKILL.md/..',
+]) {
+  const { client } = fake(() => ({ name: 'mlops/axolotl', content: sample, ...(wrongPath !== undefined ? { path: wrongPath } : {}) }));
+  await assert.rejects(fetchSkill(client, TEST_PROFILE, 'mlops/axolotl', { path: skillDir }),
+    (e: unknown) => e instanceof SkillTargetError, String(wrongPath));
+}
+for (const [filePath, dir, want] of [
+  [`${skillDir}/SKILL.md`, skillDir, true],
+  ['C:\\Users\\u\\.hermes\\profiles\\hermate-test\\skills\\x\\SKILL.md', 'C:\\Users\\u\\.hermes\\profiles\\hermate-test\\skills\\x', true],
+  [`${skillDir}/SKILL.md`, `${skillDir}/`, true],
+  [`${skillDir}/SKILL.md`, '/home/u/.hermes/profiles/hermate-test/skills/other', false],
+  [`${skillDir}/other.md`, skillDir, false],
+  [`${skillDir}/nested/SKILL.md`, skillDir, false],
+  [`${skillDir}/../x/SKILL.md`, `${skillDir}/../x`, false],
+  [undefined, skillDir, false],
+  [`${skillDir}/SKILL.md`, '', false],
+] as const) {
+  assert.equal(skillFilePathMatches(filePath, dir), want, `${String(filePath)} vs ${dir}`);
+}
+{
+  const { client, calls } = fake(() => ({ success: true }));
+  await saveSkill(client, TEST_PROFILE, 'mlops/axolotl', sample, skillDir);
+  assert.equal(calls[0].path, `/api/skills/content?profile=${TEST_PROFILE}`);
+  assert.equal(calls[0].init?.method, 'PUT');
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { name: 'mlops/axolotl', content: sample, path: skillDir });
+  assert.deepEqual(Object.keys(JSON.parse(String(calls[0].init?.body))).sort(), ['content', 'name', 'path']);
+}
+{
+  const { client, calls } = fake(() => ({ success: true }));
+  assert.deepEqual(await saveSkillDocument(client, TEST_PROFILE, 'mlops/axolotl', sample, skillDir), { exists: true, text: sample });
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { name: 'mlops/axolotl', content: sample, path: skillDir });
+}
+// loadSkillDocument forwards the path option and reports a mismatch as a user-facing error
+{
+  const { client, calls } = fake(() => ({ name: 'mlops/axolotl', content: sample, path: `${skillDir}/SKILL.md` }));
+  assert.deepEqual(await loadSkillDocument(client, TEST_PROFILE, 'mlops/axolotl', { path: skillDir }), { exists: true, text: sample });
+  assert.equal(calls[0].path.includes(`path=${encodeURIComponent(skillDir)}`), true);
+  const mismatch = fake(() => ({ name: 'mlops/axolotl', content: sample, path: '/home/u/.hermes/profiles/hermate-test/skills/other/SKILL.md' }));
+  assert.deepEqual(await loadSkillDocument(mismatch.client, TEST_PROFILE, 'mlops/axolotl', { path: skillDir }), { error: (await import('../src/hermes/bots/skill-content-api')).SKILL_PATH_MISMATCH_TEXT });
+}
+
 for (const raw of [{ success: false }, {}, { success: 'true' }, { success: 1 }, { ok: true }, null, undefined, 'ok', []]) {
   const { client } = fake(() => raw);
   await assert.rejects(saveSkill(client, 'default', 'demo-notes', sample),
@@ -293,8 +357,12 @@ for (const [detail, summary] of validationCases) {
   const guarded = new HermesClient({
     storage: { load: async () => null, save: async () => {}, clear: async () => {} }, testProfileOnly: true,
   });
+  const testProfileHome = `/home/u/.hermes/profiles/${TEST_PROFILE}`;
   Object.assign(guarded as unknown as Record<string, unknown>, {
-    rpc: {}, session, snap: { ...guarded.getSnapshot(), state: 'connected', writable: true },
+    rpc: {}, session, snap: {
+      ...guarded.getSnapshot(), state: 'connected', writable: true,
+      profiles: [{ name: TEST_PROFILE, path: testProfileHome }],
+    },
   });
   // GET is a read: any profile is allowed
   assert.deepEqual(await fetchSkill(guarded, 'default', 'demo-notes'), { content: sample });
@@ -308,6 +376,31 @@ for (const [detail, summary] of validationCases) {
   assert.deepEqual(JSON.parse(String(httpCalls[0].init?.body)), { name: 'demo-notes', content: text });
   await assert.rejects(saveSkill(guarded, 'default', 'demo-notes', text), /Test authority required/);
   assert.equal(httpCalls.length, 1, 'a non-test profile write is refused before the request');
+  // a directory path from GET /api/skills is allowed only under the snapshot's test-profile skills tree
+  const testSkillsDir = `${testProfileHome}/skills/mlops/axolotl`;
+  await saveSkill(guarded, TEST_PROFILE, 'mlops/axolotl', text, testSkillsDir);
+  assert.equal(httpCalls.length, 2);
+  assert.equal(httpCalls[1].path, `/api/skills/content?profile=${TEST_PROFILE}`);
+  assert.deepEqual(JSON.parse(String(httpCalls[1].init?.body)), { name: 'mlops/axolotl', content: text, path: testSkillsDir });
+  for (const badPath of [
+    `/home/u/.hermes/skills/mlops/axolotl`,
+    `/home/u/.hermes/profiles/default/skills/mlops/axolotl`,
+    `/home/u/.hermes/profiles/other/skills/mlops/axolotl`,
+    `/home/u/.hermes/profiles/${TEST_PROFILE}2/skills/mlops/axolotl`,
+    `/tmp/profiles/${TEST_PROFILE}/skills/mlops/axolotl`,
+    `${testProfileHome}/skills/../default/skills/x`,
+    `${testProfileHome}/skills`,
+    `${testProfileHome}/skills/mlops/axolotl/`,
+    'profiles/hermate-test/skills/x',
+  ]) {
+    await assert.rejects(saveSkill(guarded, TEST_PROFILE, 'mlops/axolotl', text, badPath), /Test authority required/, badPath);
+  }
+  assert.equal(httpCalls.length, 2, 'bad paths are refused before the request');
+  // no snapshot profile path -> a path-bearing write is refused (only the old pathless body is allowed)
+  (guarded as unknown as { snap: { profiles: unknown[] } }).snap = { profiles: [] };
+  await assert.rejects(saveSkill(guarded, TEST_PROFILE, 'mlops/axolotl', text, testSkillsDir), /Test authority required/);
+  await saveSkill(guarded, TEST_PROFILE, 'demo-notes', text);
+  assert.equal(httpCalls.length, 3);
 }
 
 console.log('skill content api: paths, frontmatter, unavailable/404, validation details, guard and session detail OK');

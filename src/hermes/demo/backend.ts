@@ -760,18 +760,23 @@ export class DemoBackend {
       ?? state.skills.find((entry) => entry.name === name);
   }
 
+  /** Directory path for a demo skill; mirrors `GET /api/skills`'s `path` and the SKILL.md response location. */
+  private demoSkillDirectory(profile: string, state: DemoMemoryState, skill: DemoLearningSkillFixture): string {
+    const duplicate = state.skills.filter((entry) => entry.name === skill.name).length > 1;
+    const relative = duplicate && skill.category ? `${skill.category}/${skill.name}` : skill.name;
+    return `demo/profiles/${profile}/skills/${relative}`;
+  }
+
   /** `GET /api/skills?profile=`: declared name when unique, relative path for a same-named duplicate. */
   private skillCatalog(profile: string) {
     const state = this.learningState(profile);
-    const counts = new Map<string, number>();
-    for (const skill of state.skills) counts.set(skill.name, (counts.get(skill.name) ?? 0) + 1);
     const disabled = this.disabledSkills.get(profile);
     return state.skills.map((skill) => {
-      const duplicate = (counts.get(skill.name) ?? 0) > 1;
-      const name = duplicate && skill.category ? `${skill.category}/${skill.name}` : skill.name;
+      const name = this.demoSkillDirectory(profile, state, skill).slice(`demo/profiles/${profile}/skills/`.length);
       const description = /^description:\s*(.*)$/m.exec(skill.content)?.[1]?.trim() ?? '';
       return {
         name, description, category: skill.category || null,
+        path: this.demoSkillDirectory(profile, state, skill),
         enabled: !disabled?.has(skill.name) && !disabled?.has(name),
         provenance: 'agent', locked: false,
       };
@@ -1005,22 +1010,33 @@ export class DemoBackend {
         const bodyProfile = typeof rec?.profile === 'string' && rec.profile ? rec.profile : undefined;
         const targetProfile = bodyProfile ?? profile;
         if (name === null || content === null) throw skillFailure(400, 'name and content must be strings.');
+        if (rec && 'path' in rec && typeof rec.path !== 'string') throw skillFailure(422, 'path must be a string.');
+        const requestedPath = typeof rec?.path === 'string' && rec.path ? rec.path : undefined;
         const state = this.memoryState.get(targetProfile);
-        const skill = state ? this.findDemoSkill(state, name) : undefined;
-        if (!skill) throw skillFailure(404, `Skill '${name}' not found in active profile '${targetProfile}'.`);
+        const skill = state
+          ? requestedPath
+            ? state.skills.find((entry) => this.demoSkillDirectory(targetProfile, state, entry) === requestedPath)
+            : this.findDemoSkill(state, name)
+          : undefined;
+        if (!skill || !state) throw skillFailure(404, `Skill '${name}' not found in active profile '${targetProfile}'.`);
         const error = demoSkillError(content, skill.content);
         if (error) throw skillFailure(400, error);
         skill.content = content;
         return json({ success: true, message: `Skill '${name}' updated (full rewrite).`,
-          path: `demo/profiles/${targetProfile}/skills/${name}/SKILL.md` });
+          path: `${this.demoSkillDirectory(targetProfile, state, skill)}/SKILL.md` });
       }
       if (method === 'GET') {
         const name = params.get('name');
         if (!name) throw skillFailure(400, 'name query parameter is required.');
+        const requestedPath = params.get('path') || undefined;
         const state = this.memoryState.get(profile);
-        const skill = state ? this.findDemoSkill(state, name) : undefined;
-        if (!skill) throw skillFailure(404, `Skill '${name}' not found.`);
-        return json({ name, content: skill.content, path: `demo/profiles/${profile}/skills/${name}/SKILL.md` });
+        const skill = state
+          ? requestedPath
+            ? state.skills.find((entry) => this.demoSkillDirectory(profile, state, entry) === requestedPath)
+            : this.findDemoSkill(state, name)
+          : undefined;
+        if (!skill || !state) throw skillFailure(404, `Skill '${name}' not found.`);
+        return json({ name, content: skill.content, path: `${this.demoSkillDirectory(profile, state, skill)}/SKILL.md` });
       }
       throw Object.assign(Error('HTTP 405'), { status: 405 });
     }

@@ -197,7 +197,7 @@ export async function inheritSkills(
     requireOwner();
     const fallbackDirectory = entry.name.split(/[\\/]+/).filter(Boolean).pop() ?? entry.name;
     try {
-      const doc = await fetchSkillWithPath(client, source, entry.name);
+      const doc = await fetchSkillWithPath(client, source, entry.name, entry.path);
       drafts.push({ entry, directory: directoryName(doc.path, fallbackDirectory), content: doc.content });
     } catch (e) {
       drafts.push({
