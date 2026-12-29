@@ -24,7 +24,7 @@ import { KVList } from './rows';
 /** How often the focused foreground screen refreshes active update / gateway tracking. */
 const POLL_MS = 1000;
 
-type Busy = 'dashboard' | 'gateway-prepare' | 'gateway-start' | 'update-prepare' | 'update-start' | 'cancel' | null;
+type Busy = 'dashboard' | 'gateway-prepare' | 'gateway-start' | 'gateway-recheck' | 'update-prepare' | 'update-start' | 'cancel' | null;
 type Pending =
   | { kind: 'gateway'; copy: ConfirmCopy }
   | { kind: 'update'; copy: ConfirmCopy; check: UpdateCheck };
@@ -436,10 +436,10 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
           // Invalidate the old offer before enabling another update, even if the read fails.
           void checkUpdates();
           const fresh = await api.fetchStatus();
-          if (alive.current) setStatus(fresh);
+          if (alive.current && !cancelled) setStatus(fresh);
         }
       } catch (error) {
-        if (!alive.current) return;
+        if (cancelled || !alive.current) return;
         if (updateSnap.active) setUpdateActionError(systemErrorMessage(error));
         else setGatewayError(systemErrorMessage(error));
       }
@@ -542,6 +542,19 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
       if (result.kind === 'refused') setUpdateActionError(result.message);
     } catch (error) {
       if (alive.current) setUpdateActionError(systemErrorMessage(error));
+    } finally {
+      if (alive.current) syncTracking();
+      end();
+    }
+  };
+
+  const recheckGateway = async () => {
+    if (!begin('gateway-recheck')) return;
+    setGatewayError(null);
+    try {
+      await api.recheckGatewayTracking();
+    } catch (error) {
+      if (alive.current) setGatewayError(systemErrorMessage(error));
     } finally {
       if (alive.current) syncTracking();
       end();
@@ -692,6 +705,14 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
                   onPress={() => { void prepare('gateway'); }} style={{ marginTop: 14 }} />
                 {gatewayBlockedReason ? <Note style={{ marginTop: 8 }}>{gatewayBlockedReason}</Note> : null}
                 {gatewaySnap.phase !== 'idle' ? <TrackingPanel view={gatewayView} /> : null}
+                {gatewaySnap.phase === 'unconfirmed' ? (
+                  <>
+                    <MainButton label="Gateway の状態を再確認" icon="refresh-cw" tone="secondary" height={48}
+                      busy={busy === 'gateway-recheck'} disabled={busy !== null || blockedByModal}
+                      onPress={() => { void recheckGateway(); }} style={{ marginTop: 10 }} />
+                    <Note style={{ marginTop: 8 }}>再起動は送信せず、現在の状態だけを再確認します。</Note>
+                  </>
+                ) : null}
                 {gatewayError ? <Notice tone="error" text={gatewayError} style={{ marginTop: 10 }} /> : null}
               </SectionCard>
 

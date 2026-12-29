@@ -7,8 +7,8 @@ import { DemoBackend, type DemoSystemScenario } from '../src/hermes/demo/backend
 import { switchAccount } from '../src/storage/account-data';
 import { UnsafeProfileTargetError } from '../src/hermes/transport/profile-guard';
 import {
-  canApplyUpdate, createSystemApi, evaluateGatewayRestart, gatewayRecovered, gatewayRestartConfirmation,
-  gatewayTrackingView, isNanoHermesStatus, receiptSummaryOf, resolveUpdateTerminal, serverSystemSupport,
+  canApplyUpdate, createSystemApi, evaluateGatewayRestart, GATEWAY_RECOVERY_TIMEOUT_MS, gatewayRecovered, gatewayRestartConfirmation,
+  gatewayTrackingView, isNanoHermesStatus, receiptSummaryOf, resolveUpdateTerminal, runningReceiptFor, serverSystemSupport,
   systemErrorMessage, terminalReceiptOutcome, toSystemError, updateCheckState, updateConfirmation,
   updateTrackingView, SystemApiError,
   type ActiveWork, type GatewaySnapshot, type ServerSystemStatus, type SystemClient, type UpdateCheck,
@@ -52,7 +52,7 @@ const snapOf = (phase: UpdateSnapshot['phase'], over: Partial<UpdateSnapshot> = 
   phase, actionId: ID, status: null, receipt: null, refusal: null, error: null, active: true, canStart: false, canCancel: false, ...over,
 }) as UpdateSnapshot;
 const gwSnapOf = (phase: GatewaySnapshot['phase'], over: Partial<GatewaySnapshot> = {}) => ({
-  phase, baselineUpdatedAt: BASE, status: null, systemStatus: null, recovered: false, error: null, active: true, canRestart: false, ...over,
+  phase, baselineUpdatedAt: BASE, pid: 77, status: null, systemStatus: null, recovered: false, error: null, active: true, canRestart: false, ...over,
 }) as GatewaySnapshot;
 
 type Answer = unknown | ((path: string, init?: RequestInit) => unknown | Promise<unknown>);
@@ -119,6 +119,8 @@ for (const [c, state] of [
 const summary = summaryOf(ID);
 eq(terminalReceiptOutcome(summary, ID), 'success'); eq(terminalReceiptOutcome(summary, OTHER), null);
 eq(terminalReceiptOutcome(summaryOf(ID, { finished_at: null }), ID), null); eq(terminalReceiptOutcome(summaryOf(ID, { outcome: 'running' }), ID), null);
+eq(runningReceiptFor(summaryOf(ID, { outcome: 'running', finished_at: null }), ID), true);
+eq(runningReceiptFor(summaryOf(OTHER, { outcome: 'running' }), ID), false); eq(runningReceiptFor(summary, ID), false);
 eq(resolveUpdateTerminal(finished(), summary, ID).phase, 'succeeded');
 eq(resolveUpdateTerminal(finished({ receipt: summary }), null, ID).phase, 'succeeded');
 eq(resolveUpdateTerminal(finished({ receipt: summaryOf(OTHER) }), summaryOf(OTHER), ID).phase, 'unconfirmed');
@@ -142,6 +144,13 @@ eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered(
 eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered(), BASE), 'succeeded');
 eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 1 }), recovered(), BASE), 'failed');
 eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: null }), recovered(), BASE), 'unconfirmed');
+// Same-pid requirement: a different pid is never attributed to this attempt; missing pid is unconfirmed.
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered(), BASE, 77), 'succeeded');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0, pid: 99 }), recovered(), BASE, 77), 'recovering');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 1, pid: 99 }), recovered(), BASE, 77), 'recovering');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0, pid: undefined }), recovered(), BASE, 77), 'unconfirmed');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 1, pid: undefined }), recovered(), BASE, 77), 'unconfirmed');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0, pid: 77 }), recovered(), BASE, null), 'unconfirmed');
 const work: ActiveWork = { count: 2 };
 const updateCopy = updateConfirmation(checkOf({ behind: 1, rollback_to: 'v1.1.1', source_version: 'v1.1.1', ahead_of_release: true }), status, work);
 match(updateCopy.title, /更新/);
@@ -158,6 +167,10 @@ eq(updateTrackingView(snapOf('unconfirmed', { active: false, error: new SystemAp
 eq(gatewayTrackingView(gwSnapOf('succeeded', { active: false })).title, 'Gateway が復帰しました');
 match(gatewayTrackingView(gwSnapOf('recovering', { status: gwAction({ running: false, exit_code: 0 }) })).detail ?? '', /復帰を待っています/);
 match(gatewayTrackingView(gwSnapOf('unconfirmed', { recovered: true, active: false })).detail ?? '', /復帰しましたが/);
+match(gatewayTrackingView(gwSnapOf('unconfirmed', {
+  active: false, recovered: false, error: new SystemApiError('Gateway の復帰を 60 秒待ちましたが確認できませんでした（Gateway は停止しています）。', 'request'),
+})).detail ?? '', /60 秒.*停止/);
+eq(gatewayTrackingView(gwSnapOf('unconfirmed', { active: false })).title, 'Gateway の再起動結果を確認できません');
 
 // ---------------------------------------------------------------- read endpoints
 {
@@ -273,20 +286,121 @@ match(gatewayTrackingView(gwSnapOf('unconfirmed', { recovered: true, active: fal
   eq(pSnap.phase, 'partial'); match(updateTrackingView(pSnap).title, /追加の対応/);
 }
 {
+  // ok:true with an explicit id (including already_running) is still tracked by that id.
+  let running = true;
+  const f = fake({
+    'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 5, name: 'hermes-update', action_id: ID, already_running: true },
+    [`GET /api/actions/hermes-update/status?action_id=${ID}`]: () => running ? waiting() : finished(),
+    'GET /api/hermes/update/receipt': envelopeOf(ID),
+  });
+  const api = createSystemApi(f.client);
+  const res = await api.startUpdate(check); eq(res.kind, 'accepted');
+  if (res.kind === 'accepted') { eq(res.actionId, ID); eq(res.alreadyRunning, true); }
+  let snap = await api.refreshUpdateTracking();
+  eq(snap.actionId, ID); eq(snap.phase, 'waiting');
+  running = false; snap = await api.refreshUpdateTracking();
+  eq(snap.actionId, ID); eq(snap.phase, 'succeeded'); eq(snap.receipt?.action_id, ID);
+}
+{
+  // Dashboard restart briefly reports running=false / exit_code=null while the matching receipt is still running.
+  let receipt: ReturnType<typeof envelopeOf> | null = envelopeOf(ID, { outcome: 'running', finished_at: null });
+  const f = fake({
+    'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 1, name: 'hermes-update', action_id: ID },
+    [`GET /api/actions/hermes-update/status?action_id=${ID}`]: () => finished({ exit_code: null, receipt: summaryOf(ID, { outcome: 'running', finished_at: null }) }),
+    'GET /api/hermes/update/receipt': () => {
+      if (!receipt) throw httpError(404, 'No receipt');
+      return receipt;
+    },
+  });
+  const api = createSystemApi(f.client);
+  await api.startUpdate(check);
+  for (let i = 0; i < 6; i++) {
+    const snap = await api.refreshUpdateTracking();
+    eq(snap.phase, 'confirming'); eq(snap.active, true); eq(snap.canStart, false);
+  }
+  eq((await api.startUpdate(check)).kind, 'blocked');
+  eq((await api.restartGateway()).kind, 'blocked');
+  eq(api.getUpdateTracking().actionId, ID);
+  receipt = envelopeOf(ID);
+  const done = await api.refreshUpdateTracking();
+  eq(done.phase, 'succeeded'); eq(done.active, false); eq(done.receipt?.post_version, 'v1.1.3');
+}
+{
+  // A finalized result in either receipt source takes priority over a stale running receipt.
+  const statusOnly = fake({
+    'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 1, name: 'hermes-update', action_id: ID },
+    [`GET /api/actions/hermes-update/status?action_id=${ID}`]: () => finished({ exit_code: null, receipt: summaryOf(ID, { outcome: 'running', finished_at: null }) }),
+    'GET /api/hermes/update/receipt': () => { throw httpError(404, 'No receipt'); },
+  });
+  const sApi = createSystemApi(statusOnly.client);
+  await sApi.startUpdate(check);
+  for (let i = 0; i < 5; i++) eq((await sApi.refreshUpdateTracking()).phase, 'confirming');
+  const apiReceiptWins = fake({
+    'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 1, name: 'hermes-update', action_id: ID },
+    [`GET /api/actions/hermes-update/status?action_id=${ID}`]: finished({ exit_code: null, receipt: summaryOf(ID, { outcome: 'running', finished_at: null }) }),
+    'GET /api/hermes/update/receipt': envelopeOf(ID),
+  });
+  const rApi = createSystemApi(apiReceiptWins.client);
+  await rApi.startUpdate(check);
+  const settled = await rApi.refreshUpdateTracking();
+  eq(settled.phase, 'succeeded'); eq(settled.receipt?.post_version, 'v1.1.3');
+  const statusReceiptWins = fake({
+    'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 1, name: 'hermes-update', action_id: ID },
+    [`GET /api/actions/hermes-update/status?action_id=${ID}`]: finished({ exit_code: null, receipt: summaryOf(ID) }),
+    'GET /api/hermes/update/receipt': envelopeOf(ID, { outcome: 'running', finished_at: null }),
+  });
+  const tApi = createSystemApi(statusReceiptWins.client);
+  await tApi.startUpdate(check);
+  const settled2 = await tApi.refreshUpdateTracking();
+  eq(settled2.phase, 'succeeded'); eq(settled2.receipt?.action_id, ID);
+}
+{
+  // Lost POST response: never adopt a running id from another device's work; monitor only, no cancel/success.
+  let running = true;
   const f = fake({
     'GET /api/status': statusOf(), 'POST /api/hermes/update': () => { throw networkError(); },
-    'GET /api/actions/hermes-update/status': waiting({ waiting_for_idle: false, can_cancel: false }),
+    'GET /api/actions/hermes-update/status': () => running ? waiting({ waiting_for_idle: false, can_cancel: false }) : finished(),
     [`GET /api/actions/hermes-update/status?action_id=${ID}`]: finished(), 'GET /api/hermes/update/receipt': envelopeOf(ID),
   });
   const api = createSystemApi(f.client);
   const res = await api.startUpdate(check);
   eq(res.kind, 'uncertain'); if (res.kind === 'uncertain') eq(res.snapshot.phase, 'unknown');
   let snap = await api.refreshUpdateTracking();
-  eq(snap.actionId, ID); eq(snap.phase, 'running'); eq((await api.refreshUpdateTracking()).phase, 'succeeded');
+  eq(snap.actionId, null); eq(snap.phase, 'unknown'); eq(snap.active, true); eq(snap.canCancel, false);
+  eq(updateTrackingView(snap).tone, 'warn');
+  eq((await api.cancelUpdate()).kind, 'refused');
+  eq(f.calls.filter((c) => c.path === '/api/hermes/update/cancel').length, 0);
+  running = true; snap = await api.refreshUpdateTracking();
+  eq(snap.actionId, null); eq(snap.phase, 'unknown'); eq(snap.active, true);
+  running = false; snap = await api.refreshUpdateTracking();
+  eq(snap.actionId, null); eq(snap.phase, 'unconfirmed'); eq(snap.active, false);
+  eq(snap.receipt, null); match(updateTrackingView(snap).title, /確認できません/);
+  eq(f.calls.filter((c) => c.path === '/api/hermes/update/receipt').length, 0);
+  eq(f.calls.filter((c) => c.path.includes('action_id=')).length, 0);
+}
+{
+  // ok:true but no action_id: same unknown-id monitoring rules, never confirms success from a receipt.
+  let running = true;
+  const f = fake({
+    'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 5, name: 'hermes-update' },
+    'GET /api/actions/hermes-update/status': () => running ? waiting({ waiting_for_idle: false, can_cancel: false }) : finished(),
+    'GET /api/hermes/update/receipt': envelopeOf(ID),
+  });
+  const api = createSystemApi(f.client);
+  const res = await api.startUpdate(check); eq(res.kind, 'accepted');
+  if (res.kind === 'accepted') eq(res.actionId, null);
+  let snap = await api.refreshUpdateTracking();
+  eq(snap.actionId, null); eq(snap.phase, 'unknown'); eq(snap.active, true); eq(snap.canCancel, false);
+  eq((await api.cancelUpdate()).kind, 'refused');
+  running = false; snap = await api.refreshUpdateTracking();
+  eq(snap.actionId, null); eq(snap.phase, 'unconfirmed'); eq(snap.active, false);
+  eq(f.calls.filter((c) => c.path === '/api/hermes/update/receipt').length, 0);
+}
+{
   const gone = fake({ 'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 1, name: 'hermes-update', action_id: ID } });
   const gApi = createSystemApi(gone.client);
   await gApi.startUpdate(check);
-  snap = await gApi.refreshUpdateTracking();
+  const snap = await gApi.refreshUpdateTracking();
   eq(snap.phase, 'unconfirmed'); eq(snap.active, false); eq(snap.error?.kind, 'unsupported');
 }
 
@@ -361,6 +475,75 @@ match(gatewayTrackingView(gwSnapOf('unconfirmed', { recovered: true, active: fal
   fail = false; eq((await api.cancelUpdate()).kind, 'accepted');
 }
 
+// ---------------------------------------------------------------- concurrent tracking polls (generation guard)
+{
+  // An older terminal response must not settle over a newer in-flight poll.
+  let statusCalls = 0;
+  const slow = deferred<unknown>(), fast = deferred<unknown>();
+  const f = fake({
+    'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 1, name: 'hermes-update', action_id: ID },
+    [`GET /api/actions/hermes-update/status?action_id=${ID}`]: () => (++statusCalls === 1 ? slow.promise : fast.promise),
+    'GET /api/hermes/update/receipt': envelopeOf(ID),
+  });
+  const api = createSystemApi(f.client);
+  await api.startUpdate(check);
+  const stalePoll = api.refreshUpdateTracking();
+  const latestPoll = api.refreshUpdateTracking();
+  fast.resolve(waiting());
+  let snap = await latestPoll;
+  eq(snap.phase, 'waiting'); eq(snap.actionId, ID);
+  slow.resolve(finished());
+  snap = await stalePoll;
+  eq(snap.phase, 'waiting'); eq(api.getUpdateTracking().phase, 'waiting');
+  eq(api.getUpdateTracking().receipt, null);
+}
+{
+  // A delayed older running response must not overwrite the latest finalized result.
+  let statusCalls = 0;
+  const slow = deferred<unknown>(), fast = deferred<unknown>();
+  const f = fake({
+    'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 1, name: 'hermes-update', action_id: ID },
+    [`GET /api/actions/hermes-update/status?action_id=${ID}`]: () => (++statusCalls === 1 ? slow.promise : fast.promise),
+    'GET /api/hermes/update/receipt': envelopeOf(ID),
+  });
+  const api = createSystemApi(f.client);
+  await api.startUpdate(check);
+  const stalePoll = api.refreshUpdateTracking();
+  const latestPoll = api.refreshUpdateTracking();
+  fast.resolve(finished());
+  let snap = await latestPoll;
+  eq(snap.phase, 'succeeded'); eq(snap.receipt?.post_version, 'v1.1.3');
+  slow.resolve(waiting());
+  snap = await stalePoll;
+  eq(snap.phase, 'succeeded'); eq(api.getUpdateTracking().phase, 'succeeded');
+  eq(api.getUpdateTracking().receipt?.post_version, 'v1.1.3');
+}
+{
+  // Entering cancel invalidates an in-flight poll so its late success cannot overwrite cancelling.
+  let mode: 'waiting' | 'slow' = 'waiting';
+  const slow = deferred<unknown>();
+  const f = fake({
+    'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 1, name: 'hermes-update', action_id: ID },
+    [`GET /api/actions/hermes-update/status?action_id=${ID}`]: () => mode === 'waiting' ? waiting() : slow.promise,
+    'GET /api/hermes/update/receipt': envelopeOf(ID),
+    'POST /api/hermes/update/cancel': { ok: true, cancelled: true, pending_exit: true },
+  });
+  const api = createSystemApi(f.client);
+  await api.startUpdate(check);
+  await api.refreshUpdateTracking();
+  eq(api.getUpdateTracking().canCancel, true);
+  mode = 'slow';
+  const stalePoll = api.refreshUpdateTracking();
+  await Promise.resolve();
+  const cancelled = await api.cancelUpdate();
+  eq(cancelled.kind, 'accepted'); eq(api.getUpdateTracking().phase, 'cancelling');
+  slow.resolve(finished());
+  const snap = await stalePoll;
+  eq(snap.phase, 'cancelling'); eq(api.getUpdateTracking().phase, 'cancelling');
+  eq(api.getUpdateTracking().receipt, null);
+  eq(f.calls.filter((c) => c.path === '/api/hermes/update/receipt').length, 0);
+}
+
 // ---------------------------------------------------------------- account separation + in-flight switch
 {
   const f = fake({ 'GET /api/status': statusOf(), 'POST /api/hermes/update': { ok: true, pid: 1, name: 'hermes-update', action_id: ID } });
@@ -399,7 +582,8 @@ match(gatewayTrackingView(gwSnapOf('unconfirmed', { recovered: true, active: fal
   const api = createSystemApi(f.client);
   const started = await api.restartGateway();
   eq(started.kind, 'accepted');
-  if (started.kind === 'accepted') { eq(started.pid, 77); eq(started.snapshot.phase, 'running'); }
+  if (started.kind === 'accepted') { eq(started.pid, 77); eq(started.snapshot.phase, 'running'); eq(started.snapshot.pid, 77); }
+  eq(api.getGatewayTracking().pid, 77);
   deep(f.calls.slice(0, 2).map((c) => `${c.method} ${c.path}`), ['GET /api/status', 'POST /api/gateway/restart']);
   eq((await api.restartGateway()).kind, 'blocked'); eq((await createSystemApi(f.client).restartGateway()).kind, 'blocked');
   eq((await api.startUpdate(check)).kind, 'blocked'); eq(f.calls.filter((c) => c.method === 'POST').length, 1);
@@ -419,7 +603,7 @@ match(gatewayTrackingView(gwSnapOf('unconfirmed', { recovered: true, active: fal
 {
   const failed = fake({
     'GET /api/status': statusOf(), 'POST /api/gateway/restart': { ok: true, pid: 9, name: 'gateway-restart' },
-    'GET /api/actions/gateway-restart/status': gwAction({ running: false, exit_code: 1 }),
+    'GET /api/actions/gateway-restart/status': gwAction({ running: false, exit_code: 1, pid: 9 }),
   });
   const fApi = createSystemApi(failed.client);
   await fApi.restartGateway();
@@ -430,6 +614,145 @@ match(gatewayTrackingView(gwSnapOf('unconfirmed', { recovered: true, active: fal
   await gApi.restartGateway();
   const gSnap = await gApi.refreshGatewayTracking();
   eq(gSnap.phase, 'unconfirmed'); eq(gSnap.active, false); eq(gSnap.error?.kind, 'unsupported');
+}
+{
+  // A different pid (old success/failure) is never this attempt's result.
+  for (const exitCode of [0, 1]) {
+    const other = fake({
+      'GET /api/status': recovered(), 'POST /api/gateway/restart': { ok: true, pid: 77, name: 'gateway-restart' },
+      'GET /api/actions/gateway-restart/status': gwAction({ running: false, exit_code: exitCode, pid: 99 }),
+    });
+    const api = createSystemApi(other.client);
+    eq((await api.restartGateway()).kind, 'accepted');
+    const snap = await api.refreshGatewayTracking();
+    eq(snap.phase, 'recovering'); eq(snap.active, true);
+    assert.notEqual(snap.phase, 'succeeded'); assert.notEqual(snap.phase, 'failed');
+  }
+  // Older servers missing the action pid: never certify success/failure, show unconfirmed.
+  for (const exitCode of [0, 1]) {
+    const missing = fake({
+      'GET /api/status': recovered(), 'POST /api/gateway/restart': { ok: true, pid: 77, name: 'gateway-restart' },
+      'GET /api/actions/gateway-restart/status': gwAction({ running: false, exit_code: exitCode, pid: undefined }),
+    });
+    const api = createSystemApi(missing.client);
+    await api.restartGateway();
+    const snap = await api.refreshGatewayTracking();
+    eq(snap.phase, 'unconfirmed'); eq(snap.active, false);
+    match(snap.error?.message ?? '', /PID/);
+  }
+  // Lost POST response: an old completed action is not adopted even after /api/status recovers.
+  const lost = fake({
+    'GET /api/status': recovered(), 'POST /api/gateway/restart': () => { throw networkError(); },
+    'GET /api/actions/gateway-restart/status': gwAction({ running: false, exit_code: 0, pid: 77 }),
+  });
+  const lostApi = createSystemApi(lost.client);
+  const lostRes = await lostApi.restartGateway();
+  eq(lostRes.kind, 'uncertain'); eq(lostApi.getGatewayTracking().phase, 'disconnected');
+  const lostSnap = await lostApi.refreshGatewayTracking();
+  eq(lostSnap.phase, 'unconfirmed'); eq(lostSnap.active, false); eq(lostSnap.pid, null);
+  assert.notEqual(lostSnap.phase, 'succeeded');
+  match(lostSnap.error?.message ?? '', /PID/);
+}
+{
+  // Recovery deadline: stopped / missing timestamp stays recovering only until 60s, then unconfirmed with reason.
+  const realNow = Date.now;
+  let now = 1_700_000_000_000;
+  Date.now = () => now;
+  try {
+    for (const [systemOver, reason] of [
+      [{ gateway_running: false, gateway_state: 'stopped' }, /停止/],
+      [{ gateway_updated_at: undefined }, /再起動時刻/],
+      [{ gateway_updated_at: BASE }, /更新されていません/],
+    ] as const) {
+      now = 1_700_000_000_000;
+      const f = fake({
+        'GET /api/status': statusOf({ gateway_updated_at: '2026-01-01T00:00:05Z', ...systemOver }),
+        'POST /api/gateway/restart': { ok: true, pid: 77, name: 'gateway-restart' },
+        'GET /api/actions/gateway-restart/status': gwAction({ running: false, exit_code: 0, pid: 77 }),
+      });
+      const api = createSystemApi(f.client);
+      eq((await api.restartGateway()).kind, 'accepted');
+      let snap = await api.refreshGatewayTracking();
+      eq(snap.phase, 'recovering'); eq(snap.active, true);
+      now += GATEWAY_RECOVERY_TIMEOUT_MS - 1_000;
+      snap = await api.refreshGatewayTracking();
+      eq(snap.phase, 'recovering');
+      now += 2_000;
+      snap = await api.refreshGatewayTracking();
+      eq(snap.phase, 'unconfirmed'); eq(snap.active, false);
+      match(snap.error?.message ?? '', /60 秒/);
+      match(snap.error?.message ?? '', reason);
+      match(gatewayTrackingView(snap).title, /確認できません/);
+      const posts = f.calls.filter((c) => c.method === 'POST').length;
+      snap = await api.recheckGatewayTracking();
+      eq(snap.phase, 'unconfirmed'); eq(f.calls.filter((c) => c.method === 'POST').length, posts);
+    }
+    // After the deadline a manual recheck succeeds once /api/status recovers, without another POST.
+    now = 1_700_000_000_000;
+    let system = statusOf({ gateway_updated_at: BASE });
+    const f = fake({
+      'GET /api/status': () => system, 'POST /api/gateway/restart': { ok: true, pid: 77, name: 'gateway-restart' },
+      'GET /api/actions/gateway-restart/status': gwAction({ running: false, exit_code: 0, pid: 77 }),
+    });
+    const api = createSystemApi(f.client);
+    await api.restartGateway();
+    eq((await api.refreshGatewayTracking()).phase, 'recovering');
+    now += GATEWAY_RECOVERY_TIMEOUT_MS + 1_000;
+    eq((await api.refreshGatewayTracking()).phase, 'unconfirmed');
+    const posts = f.calls.filter((c) => c.method === 'POST').length;
+    system = statusOf({ gateway_updated_at: '2026-01-01T00:00:05Z' });
+    const rechecked = await api.recheckGatewayTracking();
+    eq(rechecked.phase, 'succeeded'); eq(rechecked.active, false);
+    eq(f.calls.filter((c) => c.method === 'POST').length, posts);
+
+    // Running actions are not timed out; temporary disconnects stay disconnected until a later check.
+    now = 1_700_000_000_000;
+    let action: Record<string, unknown> = gwAction({ running: true, pid: 77 });
+    let fail = false;
+    system = statusOf({ gateway_updated_at: BASE });
+    const slow = fake({
+      'GET /api/status': () => { if (fail) throw networkError(); return system; },
+      'POST /api/gateway/restart': { ok: true, pid: 77, name: 'gateway-restart' },
+      'GET /api/actions/gateway-restart/status': () => { if (fail) throw networkError(); return action; },
+    });
+    const slowApi = createSystemApi(slow.client);
+    await slowApi.restartGateway();
+    eq((await slowApi.refreshGatewayTracking()).phase, 'running');
+    now += GATEWAY_RECOVERY_TIMEOUT_MS * 2;
+    let snap = await slowApi.refreshGatewayTracking();
+    eq(snap.phase, 'running'); eq(snap.active, true);
+    fail = true;
+    snap = await slowApi.refreshGatewayTracking();
+    eq(snap.phase, 'disconnected'); eq(snap.active, true);
+    fail = false;
+    action = gwAction({ running: false, exit_code: 0, pid: 77 });
+    system = statusOf({ gateway_updated_at: '2026-01-01T00:00:05Z' });
+    snap = await slowApi.refreshGatewayTracking();
+    eq(snap.phase, 'succeeded'); eq(snap.active, false);
+  } finally {
+    Date.now = realNow;
+  }
+}
+{
+  // Delayed older gateway poll must not overwrite the latest result.
+  let statusCalls = 0;
+  const slow = deferred<unknown>(), fast = deferred<unknown>();
+  let system = statusOf({ gateway_updated_at: BASE });
+  const f = fake({
+    'GET /api/status': () => system, 'POST /api/gateway/restart': { ok: true, pid: 77, name: 'gateway-restart' },
+    'GET /api/actions/gateway-restart/status': () => (++statusCalls === 1 ? slow.promise : fast.promise),
+  });
+  const api = createSystemApi(f.client);
+  await api.restartGateway();
+  system = recovered();
+  const stalePoll = api.refreshGatewayTracking();
+  const latestPoll = api.refreshGatewayTracking();
+  fast.resolve(gwAction({ running: false, exit_code: 0, pid: 77 }));
+  let snap = await latestPoll;
+  eq(snap.phase, 'succeeded');
+  slow.resolve(gwAction({ running: true, pid: 77 }));
+  snap = await stalePoll;
+  eq(snap.phase, 'succeeded'); eq(api.getGatewayTracking().phase, 'succeeded');
 }
 {
   const f = fake({});
@@ -549,6 +872,7 @@ async function demoApi(scenario?: DemoSystemScenario) {
   const types = read('../src/navigation/types.ts');
   const navigator = read('../src/navigation/AppNavigator.tsx');
   const server = read('../src/features/settings/ServerScreen.tsx');
+  const systemScreen = read('../src/features/settings/ServerSystemScreen.tsx');
   const hub = read('../src/features/hub/HubHomeScreen.tsx');
   match(hub, /label="システム管理".*navigate\('ServerSystem'\)/);
   match(types, /ServerSystem: undefined/);
@@ -562,6 +886,9 @@ async function demoApi(scenario?: DemoSystemScenario) {
   match(server, /snap\.state !== 'auth_expired' && snap\.state !== 'signed_out'/);
   match(server, /navigation\.navigate\('ServerSystem'\)/);
   match(server, /accessibilityLabel="システム管理"/);
+  // Gateway timeout result offers a recheck that never re-POSTs the restart.
+  match(systemScreen, /Gateway の状態を再確認/);
+  match(systemScreen, /recheckGatewayTracking/);
 }
 
 // ---------------------------------------------------------------- ServerSystemScreen behaviour (real DemoBackend, mocked UI shell)

@@ -176,6 +176,14 @@ export function terminalReceiptOutcome(
     ? outcome as TerminalOutcome : null;
 }
 
+/** A receipt for this action that explicitly still reports it running (delayed final receipt). */
+export function runningReceiptFor(
+  summary: UpdateReceiptSummary | null | undefined,
+  actionId: string | null | undefined,
+): boolean {
+  return !!summary && !!actionId && summary.action_id === actionId && summary.outcome === 'running';
+}
+
 export type UpdateTerminalPhase = 'succeeded' | 'partial' | 'failed' | 'refused' | 'cancelled' | 'interrupted' | 'unconfirmed';
 export interface UpdateTerminalDecision { phase: UpdateTerminalPhase; receipt: UpdateReceiptSummary | null }
 const PHASE_BY_OUTCOME: Record<TerminalOutcome, UpdateTerminalPhase> = {
@@ -209,22 +217,70 @@ export function gatewayRecovered(status: ServerSystemStatus | null | undefined, 
   return typeof updated === 'string' && updated.trim() !== '' && updated !== baselineUpdatedAt;
 }
 
+/** How long to wait for /api/status recovery after the restart action has ended. */
+export const GATEWAY_RECOVERY_TIMEOUT_MS = 60_000;
+
+const gatewayPidOf = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
 export type GatewayRestartPhase =
   | 'idle' | 'starting' | 'running' | 'recovering' | 'disconnected'
   | 'succeeded' | 'failed' | 'refused' | 'unconfirmed';
 
-/** Both the action result (exit_code 0) and /api/status recovery must agree before success. */
+/**
+ * Both the matching action result (same pid, exit_code 0) and /api/status recovery must agree before success.
+ * Missing pids (older servers / lost POST response) never certify success or failure; a different pid is not
+ * attributed to this attempt and keeps waiting until the recovery deadline.
+ */
 export function evaluateGatewayRestart(
-  actionStatus: Pick<GatewayRestartStatus, 'running' | 'exit_code'> | null | undefined,
+  actionStatus: Pick<GatewayRestartStatus, 'running' | 'exit_code' | 'pid'> | null | undefined,
   systemStatus: ServerSystemStatus | null | undefined,
   baselineUpdatedAt: string | null,
+  expectedPid?: number | null,
 ): GatewayRestartPhase {
   if (!actionStatus) return 'unconfirmed';
   if (actionStatus.running === true) return 'running';
+  const actionPid = gatewayPidOf(actionStatus.pid);
+  const expected = expectedPid === undefined ? actionPid : gatewayPidOf(expectedPid);
+  if (expected === null || actionPid === null) return 'unconfirmed';
+  if (expected !== actionPid) return 'recovering';
   const recovered = gatewayRecovered(systemStatus, baselineUpdatedAt);
   if (actionStatus.exit_code === 0) return recovered ? 'succeeded' : 'recovering';
   if (actionStatus.exit_code === null || actionStatus.exit_code === undefined) return recovered ? 'unconfirmed' : 'recovering';
   return 'failed';
+}
+
+function gatewayUnconfirmedReason(actionStatus: GatewayRestartStatus | null, expectedPid: number | null): string {
+  const actionPid = gatewayPidOf(actionStatus?.pid);
+  const expected = gatewayPidOf(expectedPid);
+  if (expected === null) return '再起動の受付 PID を確認できないため、結果を確認できませんでした。';
+  if (actionPid === null) return '再起動コマンドの PID を確認できないため、結果を確認できませんでした。';
+  if (actionPid !== expected) return '別の Gateway 再起動の結果のため、この操作の結果を確認できませんでした。';
+  if (actionStatus?.exit_code === null || actionStatus?.exit_code === undefined) {
+    return '再起動コマンドの終了コードを確認できないため、結果を確認できませんでした。';
+  }
+  return 'Gateway の再起動結果を確認できませんでした。';
+}
+
+function gatewayRecoveryTimeoutReason(systemStatus: ServerSystemStatus | null, baselineUpdatedAt: string | null): string {
+  const seconds = Math.round(GATEWAY_RECOVERY_TIMEOUT_MS / 1000);
+  const prefix = `Gateway の復帰を ${seconds} 秒待ちましたが確認できませんでした`;
+  if (!systemStatus || systemStatus.gateway_running !== true) {
+    const state = nonEmpty(systemStatus?.gateway_state);
+    if (state === 'stopped') return `${prefix}（Gateway は停止しています）。`;
+    if (state === 'starting') return `${prefix}（Gateway は起動中のままです）。`;
+    return `${prefix}（Gateway は実行されていません）。`;
+  }
+  if (systemStatus.gateway_state !== 'running' && systemStatus.gateway_state !== 'degraded') {
+    return `${prefix}（Gateway の状態: ${nonEmpty(systemStatus.gateway_state) ?? '不明'}）。`;
+  }
+  if (systemStatus.gateway_heartbeat_stale_s != null) {
+    return `${prefix}（ハートビートが ${systemStatus.gateway_heartbeat_stale_s} 秒更新されていません）。`;
+  }
+  const updated = systemStatus.gateway_updated_at;
+  if (typeof updated !== 'string' || !updated.trim()) return `${prefix}（Gateway の再起動時刻を取得できません）。`;
+  if (updated === baselineUpdatedAt) return `${prefix}（Gateway の再起動時刻が更新されていません）。`;
+  return `${prefix}。`;
 }
 
 // ---------------------------------------------------------------- confirmation copy + view wording
@@ -340,7 +396,7 @@ export function updateTrackingView(snapshot: UpdateSnapshot): SystemView {
 }
 
 export interface GatewaySnapshot {
-  phase: GatewayRestartPhase; baselineUpdatedAt: string | null;
+  phase: GatewayRestartPhase; baselineUpdatedAt: string | null; pid: number | null;
   status: GatewayRestartStatus | null; systemStatus: ServerSystemStatus | null;
   recovered: boolean; error: SystemApiError | null; active: boolean; canRestart: boolean;
 }
@@ -395,28 +451,29 @@ const RECEIPT_RETRY_POLLS = 3;
 interface UpdateState {
   phase: UpdatePhase; actionId: string | null; status: UpdateStatus | null;
   receipt: UpdateReceiptSummary | null; refusal: UpdateRefusal | null; error: SystemApiError | null;
-  cancelRequested: boolean; cancelBusy: boolean; receiptPolls: number;
+  cancelRequested: boolean; cancelBusy: boolean; receiptPolls: number; pollGeneration: number;
 }
 interface GatewayState {
-  phase: GatewayRestartPhase; baselineUpdatedAt: string | null;
+  phase: GatewayRestartPhase; baselineUpdatedAt: string | null; pid: number | null;
   status: GatewayRestartStatus | null; systemStatus: ServerSystemStatus | null;
-  recovered: boolean; error: SystemApiError | null;
+  recovered: boolean; error: SystemApiError | null; recoveringSince: number | null; pollGeneration: number;
 }
 type Account = ReturnType<typeof currentAccount>;
 interface Trackers { owner: Account; update: UpdateState; gateway: GatewayState }
 
 const idleUpdateState = (): UpdateState => ({
   phase: 'idle', actionId: null, status: null, receipt: null, refusal: null, error: null,
-  cancelRequested: false, cancelBusy: false, receiptPolls: 0,
+  cancelRequested: false, cancelBusy: false, receiptPolls: 0, pollGeneration: 0,
 });
 const idleGatewayState = (): GatewayState => ({
-  phase: 'idle', baselineUpdatedAt: null, status: null, systemStatus: null, recovered: false, error: null,
+  phase: 'idle', baselineUpdatedAt: null, pid: null, status: null, systemStatus: null, recovered: false, error: null,
+  recoveringSince: null, pollGeneration: 0,
 });
 const EMPTY_UPDATE_SNAPSHOT: UpdateSnapshot = {
   phase: 'idle', actionId: null, status: null, receipt: null, refusal: null, error: null, active: false, canStart: true, canCancel: false,
 };
 const EMPTY_GATEWAY_SNAPSHOT: GatewaySnapshot = {
-  phase: 'idle', baselineUpdatedAt: null, status: null, systemStatus: null, recovered: false, error: null, active: false, canRestart: true,
+  phase: 'idle', baselineUpdatedAt: null, pid: null, status: null, systemStatus: null, recovered: false, error: null, active: false, canRestart: true,
 };
 
 const trackerMap = new WeakMap<SystemClient, Trackers>();
@@ -439,9 +496,11 @@ const jsonPost = (body: unknown): RequestInit => ({
 const clearUpdateState = (u: UpdateState) => {
   u.phase = 'idle'; u.actionId = null; u.status = null; u.receipt = null; u.refusal = null;
   u.error = null; u.cancelRequested = false; u.cancelBusy = false; u.receiptPolls = 0;
+  u.pollGeneration += 1;
 };
 const clearGatewayState = (g: GatewayState) => {
-  g.phase = 'idle'; g.baselineUpdatedAt = null; g.status = null; g.systemStatus = null; g.recovered = false; g.error = null;
+  g.phase = 'idle'; g.baselineUpdatedAt = null; g.pid = null; g.status = null; g.systemStatus = null; g.recovered = false;
+  g.error = null; g.recoveringSince = null; g.pollGeneration += 1;
 };
 
 const updateSnapshot = (u: UpdateState, g: GatewayState): UpdateSnapshot => {
@@ -457,7 +516,7 @@ const updateSnapshot = (u: UpdateState, g: GatewayState): UpdateSnapshot => {
 const gatewaySnapshot = (u: UpdateState, g: GatewayState): GatewaySnapshot => {
   const active = isGatewayRestartActive(g.phase);
   return {
-    phase: g.phase, baselineUpdatedAt: g.baselineUpdatedAt, status: g.status, systemStatus: g.systemStatus,
+    phase: g.phase, baselineUpdatedAt: g.baselineUpdatedAt, pid: g.pid, status: g.status, systemStatus: g.systemStatus,
     recovered: g.recovered, error: g.error, active,
     canRestart: !active && !isUpdateTrackingActive(u.phase),
   };
@@ -496,6 +555,7 @@ export interface SystemApi {
   getGatewayTracking(): GatewaySnapshot;
   restartGateway(profile?: string): Promise<GatewayRestartResult>;
   refreshGatewayTracking(): Promise<GatewaySnapshot>;
+  recheckGatewayTracking(): Promise<GatewaySnapshot>;
 }
 
 export function createSystemApi(client: SystemClient): SystemApi {
@@ -536,6 +596,8 @@ export function createSystemApi(client: SystemClient): SystemApi {
   const refreshUpdateTracking = async (): Promise<UpdateSnapshot> => {
     const { update: u, gateway: g } = state();
     if (u.phase === 'starting' || u.cancelBusy || !isUpdateTrackingActive(u.phase)) return updateSnapshot(u, g);
+    const generation = ++u.pollGeneration;
+    const isCurrent = () => u.pollGeneration === generation;
     const settle = (status: UpdateStatus, decision: UpdateTerminalDecision, error: SystemApiError | null = null) => {
       u.status = status; u.phase = decision.phase; u.receipt = decision.receipt; u.error = error;
       u.cancelRequested = decision.phase === 'cancelled' ? u.cancelRequested : false; u.receiptPolls = 0;
@@ -543,27 +605,43 @@ export function createSystemApi(client: SystemClient): SystemApi {
     };
     if (!u.actionId) {
       let status: UpdateStatus;
-      try { status = await fetchUpdateStatus(); } catch (error) { return failUpdate(u, g, error); }
+      try { status = await fetchUpdateStatus(); }
+      catch (error) { return isCurrent() ? failUpdate(u, g, error) : updateSnapshot(u, g); }
+      if (!isCurrent()) return updateSnapshot(u, g);
       if (status.running === true) {
-        const id = nonEmpty(status.action_id);
-        if (id) u.actionId = id;
-        setRunning(u, status);
+        // The POST response (or its action_id) is unknown: never adopt a running id reported by another poll.
+        // Only monitor while work is running; cancel and success/failure decisions stay disabled.
+        u.status = status; u.phase = 'unknown'; u.receipt = null; u.refusal = null; u.receiptPolls = 0;
+        u.cancelRequested = false;
+        u.error = new SystemApiError('操作 ID を確認できないため、実行中の状態のみ監視しています。結果は判定できません。', 'request');
         return updateSnapshot(u, g);
       }
-      u.status = status; u.phase = 'unconfirmed'; u.receiptPolls = 0;
-      u.error = new SystemApiError('更新を開始したか、完了したかを確認できませんでした。', 'request');
+      const wasMonitoring = u.status?.running === true;
+      u.status = status; u.phase = 'unconfirmed'; u.receiptPolls = 0; u.cancelRequested = false;
+      u.error = new SystemApiError(wasMonitoring
+        ? '実行中の更新は終了しましたが、操作 ID を確認できないため、この操作の結果を確認できませんでした。'
+        : '更新を開始したか、完了したかを確認できませんでした。', 'request');
       return updateSnapshot(u, g);
     }
     const actionId = u.actionId;
     let status: UpdateStatus;
-    try { status = await fetchUpdateStatus(actionId); } catch (error) { return failUpdate(u, g, error); }
+    try { status = await fetchUpdateStatus(actionId); }
+    catch (error) { return isCurrent() ? failUpdate(u, g, error) : updateSnapshot(u, g); }
+    if (!isCurrent()) return updateSnapshot(u, g);
     const different = status.running === true && !!nonEmpty(status.action_id) && status.action_id !== actionId;
     if (status.running === true && !different) { setRunning(u, status); return updateSnapshot(u, g); }
     let summary: UpdateReceiptSummary | null;
     try { summary = receiptSummaryOf(await fetchUpdateReceipt()); }
-    catch (error) { return failUpdate(u, g, error, status); }
+    catch (error) { return isCurrent() ? failUpdate(u, g, error, status) : updateSnapshot(u, g); }
+    if (!isCurrent()) return updateSnapshot(u, g);
     const decision = resolveUpdateTerminal(status, summary, actionId);
     if (decision.phase !== 'unconfirmed') return settle(status, decision);
+    // A terminal receipt always wins above; a matching receipt that still says "running" keeps tracking
+    // even when the action status briefly reports running=false / exit_code=null (e.g. Dashboard restart).
+    if (runningReceiptFor(summary, actionId) || runningReceiptFor(status.receipt, actionId)) {
+      u.status = status; u.phase = 'confirming'; u.receipt = null; u.error = null; u.refusal = null; u.receiptPolls = 0;
+      return updateSnapshot(u, g);
+    }
     if (different) {
       return settle(status, { phase: 'unconfirmed', receipt: null },
         new SystemApiError('別の更新が実行中のため、この操作の結果を確認できませんでした。', 'request'));
@@ -641,6 +719,8 @@ export function createSystemApi(client: SystemClient): SystemApi {
       return { kind: 'refused', message: 'キャンセルできる更新がありません。', snapshot: updateSnapshot(u, g) };
     }
     const restore = () => { u.phase = u.status?.waiting_for_idle === true ? 'waiting' : 'running'; u.cancelRequested = false; };
+    // Entering cancel invalidates any tracking poll that was already in flight.
+    u.pollGeneration += 1;
     u.phase = 'cancelling'; u.cancelRequested = true; u.cancelBusy = true;
     try {
       const rec = asRecord(await call(UPDATE_CANCEL_PATH, jsonPost({ action_id: id })));
@@ -664,27 +744,67 @@ export function createSystemApi(client: SystemClient): SystemApi {
     } finally { u.cancelBusy = false; }
   };
 
-  const refreshGatewayTracking = async (): Promise<GatewaySnapshot> => {
+  const pollGateway = async (): Promise<GatewaySnapshot> => {
     const { update: u, gateway: g } = state();
-    if (g.phase === 'starting' || !isGatewayRestartActive(g.phase)) return gatewaySnapshot(u, g);
+    const generation = ++g.pollGeneration;
+    const isCurrent = () => g.pollGeneration === generation;
     let actionStatus: GatewayRestartStatus, systemStatus: ServerSystemStatus;
     try { [actionStatus, systemStatus] = await Promise.all([fetchGatewayRestartStatus(), fetchStatus()]); }
     catch (error) {
       const err = toSystemError(error);
       if (err.kind === 'stale') throw err;
+      if (!isCurrent()) return gatewaySnapshot(u, g);
       g.phase = err.kind === 'temporary' ? 'disconnected' : 'unconfirmed';
       g.error = err;
+      if (g.phase === 'unconfirmed') g.recoveringSince = null;
       return gatewaySnapshot(u, g);
     }
+    if (!isCurrent()) return gatewaySnapshot(u, g);
     if (!serverSystemSupport(systemStatus).writable) {
       g.phase = 'unconfirmed'; g.error = new SystemApiError('このサーバーでは Gateway の復帰を確認できません。', 'unsupported');
-      g.status = actionStatus; g.systemStatus = systemStatus; g.recovered = false;
+      g.status = actionStatus; g.systemStatus = systemStatus; g.recovered = false; g.recoveringSince = null;
       return gatewaySnapshot(u, g);
     }
     const recovered = gatewayRecovered(systemStatus, g.baselineUpdatedAt);
-    g.phase = evaluateGatewayRestart(actionStatus, systemStatus, g.baselineUpdatedAt);
-    g.status = actionStatus; g.systemStatus = systemStatus; g.recovered = recovered; g.error = null;
+    const phase = evaluateGatewayRestart(actionStatus, systemStatus, g.baselineUpdatedAt, g.pid);
+    g.status = actionStatus; g.systemStatus = systemStatus; g.recovered = recovered;
+    if (phase === 'recovering') {
+      const now = Date.now();
+      if (g.recoveringSince === null) g.recoveringSince = now;
+      if (now - g.recoveringSince >= GATEWAY_RECOVERY_TIMEOUT_MS) {
+        g.phase = 'unconfirmed';
+        const expectedPid = gatewayPidOf(g.pid);
+        const actionPid = gatewayPidOf(actionStatus.pid);
+        const message = expectedPid !== null && actionPid !== null && expectedPid !== actionPid
+          ? `別の Gateway 再起動の結果のため、${Math.round(GATEWAY_RECOVERY_TIMEOUT_MS / 1000)} 秒待ってもこの操作の結果を確認できませんでした。`
+          : gatewayRecoveryTimeoutReason(systemStatus, g.baselineUpdatedAt);
+        g.error = new SystemApiError(message, 'request');
+        return gatewaySnapshot(u, g);
+      }
+      g.phase = 'recovering'; g.error = null;
+      return gatewaySnapshot(u, g);
+    }
+    if (phase === 'unconfirmed') {
+      g.phase = 'unconfirmed';
+      g.error = new SystemApiError(gatewayUnconfirmedReason(actionStatus, g.pid), 'request');
+      g.recoveringSince = null;
+      return gatewaySnapshot(u, g);
+    }
+    if (phase === 'succeeded' || phase === 'failed' || phase === 'running' || phase === 'refused') g.recoveringSince = null;
+    g.phase = phase; g.error = null;
     return gatewaySnapshot(u, g);
+  };
+
+  const refreshGatewayTracking = async (): Promise<GatewaySnapshot> => {
+    const { update: u, gateway: g } = state();
+    if (g.phase === 'starting' || !isGatewayRestartActive(g.phase)) return gatewaySnapshot(u, g);
+    return pollGateway();
+  };
+
+  const recheckGatewayTracking = async (): Promise<GatewaySnapshot> => {
+    const { update: u, gateway: g } = state();
+    if (g.phase !== 'unconfirmed') return gatewaySnapshot(u, g);
+    return pollGateway();
   };
 
   const restartPath = (profile?: string): string => {
@@ -700,7 +820,9 @@ export function createSystemApi(client: SystemClient): SystemApi {
     const { update: u, gateway: g } = state();
     const path = restartPath(profile);
     if (isGatewayRestartActive(g.phase) || isUpdateTrackingActive(u.phase)) return { kind: 'blocked', snapshot: gatewaySnapshot(u, g) };
-    g.phase = 'starting'; g.error = null;
+    g.pollGeneration += 1;
+    g.phase = 'starting'; g.error = null; g.pid = null; g.recoveringSince = null;
+    g.baselineUpdatedAt = null; g.status = null; g.systemStatus = null; g.recovered = false;
     try {
       const baseline = await fetchStatus();
       const support = serverSystemSupport(baseline);
@@ -720,8 +842,10 @@ export function createSystemApi(client: SystemClient): SystemApi {
         throw err;
       }
       if (rec?.ok === true) {
+        const pid = gatewayPidOf(rec.pid);
+        g.pid = pid;
         g.phase = 'running';
-        return { kind: 'accepted', pid: typeof rec.pid === 'number' ? rec.pid : null, snapshot: gatewaySnapshot(u, g) };
+        return { kind: 'accepted', pid, snapshot: gatewaySnapshot(u, g) };
       }
       if (rec?.ok === false) {
         const message = nonEmpty(rec.message) ?? nonEmpty(rec.error) ?? 'Gateway を再起動できませんでした。';
@@ -757,5 +881,6 @@ export function createSystemApi(client: SystemClient): SystemApi {
     },
     restartGateway,
     refreshGatewayTracking,
+    recheckGatewayTracking,
   };
 }
