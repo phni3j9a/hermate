@@ -1,12 +1,15 @@
 // bun poc/test-chat-content.ts — #229 Phase 5a conversation content helpers: approval scopes/hold duration,
 // clarify wire answers, transcript tool steps (folded 途中経過), and answer-branch boundaries.
 import assert from 'node:assert/strict';
+import { mock } from 'bun:test';
 import {
   APPROVAL_HOLD_MS, APPROVAL_SCOPE_LABELS, approvalAllowsDeny, approvalChoiceAllowed, approvalScopes,
   buildConversationItems, clarifyAnswerValue, clarifyChoices, defaultApprovalScope, offeredApprovalChoices,
   transcriptToolSteps,
 } from '../src/features/chat/logic/conversation-content';
 import { answerBranchTarget } from '../src/features/chat/logic/branch';
+import { parseMarkdown } from '../src/features/chat/logic/markdown';
+import { THEMES } from '../src/theme/tokens';
 import { buildChatItems } from '../src/hermes/bots/canonical-chat';
 import type { TranscriptMessage } from '../src/hermes/vendor/gateway-contract.generated';
 
@@ -144,4 +147,73 @@ const archived = {
 };
 assert.equal(answerBranchTarget(archived, '2').reason, '圧縮済み・無効な履歴です');
 
-console.log('chat content helpers: approval, clarify, transcript steps, answer branch passed');
+// Exercise the actual table with native layout and scroll events. Keep hook values across width/theme changes.
+const react = await import('react');
+const slots: any[] = [];
+let cursor = 0, theme = THEMES.light;
+mock.module('react', () => ({
+  ...react,
+  useId: () => 'table1',
+  useState(initial: unknown) {
+    const i = cursor++;
+    return [slots[i] ??= initial, (next: unknown) => { slots[i] = next; }];
+  },
+  useRef: (current: unknown) => slots[cursor++] ??= { current },
+  useLayoutEffect: (fn: Function) => fn(),
+}));
+mock.module('react-native', () => ({ Linking: {}, View: 'View', ScrollView: 'ScrollView', Text: 'Text', useWindowDimensions: () => ({ width: 360 }) }));
+mock.module('react-native-svg', () => ({ default: 'Svg', Defs: 'Defs', Rect: 'Rect', LinearGradient: 'LinearGradient', Stop: 'Stop' }));
+mock.module('../src/theme', () => ({ useTheme: () => ({ theme }), fontStyle: () => ({}), TABULAR_NUMS: {} }));
+mock.module('../src/components', () => ({ CopyButton: 'CopyButton' }));
+mock.module('../src/storage/account-data', () => ({ currentAccount: () => ({ demo: true }) }));
+const { Blocks } = await import('../src/features/chat/thread/Markdown');
+function renderTable(value = 'a', variant: 'chat' | 'document' = 'chat') {
+  const blocks = parseMarkdown(`| A | B |
+| --- | --- |
+| ${value} | b |`);
+  const base = { fontSize: 16, lineHeight: 26, color: theme.fg };
+  const [block] = Blocks({ blocks, base, variant }).props.children;
+  const table = block.type(block.props);
+  cursor = 0;
+  table.type(table.props); // layout effect
+  cursor = 0;
+  const [scroll, fade] = table.type(table.props).props.children;
+  return { scroll: scroll.props, fade: fade && fade.type(fade.props) };
+}
+const { scroll } = renderTable();
+const resize = (width: number) => scroll.onLayout({ nativeEvent: { layout: { width } } });
+const move = (x: number) => renderTable().scroll.onScroll({ nativeEvent: { contentOffset: { x } } });
+const width = 14 + 2 * (64 + 14); // two minimum-width columns
+assert.equal(renderTable().fade, false);
+resize(width - 1);
+assert.equal(renderTable().fade, false, 'one dp of rounding does not fade');
+resize(width - 20);
+assert.ok(renderTable().fade);
+move(18);
+assert.ok(renderTable().fade);
+move(19);
+assert.equal(renderTable().fade, false, 'one dp from the right edge');
+move(20);
+assert.equal(renderTable().fade, false);
+assert.ok(renderTable('a wider streamed cell').fade, 'streaming growth at the previous edge');
+resize(width + 10);
+assert.equal(renderTable().fade, false, 'rotation now fits');
+resize(width - 20);
+const header = renderTable().scroll.children.props.children[0];
+header.props.onLayout({ nativeEvent: { layout: { height: 58 } } });
+for (theme of [THEMES.light, THEMES.dark]) {
+  for (const variant of ['chat', 'document'] as const) {
+    const { fade } = renderTable('a', variant);
+    assert.equal(fade.props.pointerEvents, 'none');
+    assert.equal(fade.props.style.right, 0);
+    assert.ok(fade.props.style.width >= 24 && fade.props.style.width <= 32);
+    const [defs, body, head] = fade.props.children.props.children;
+    assert.equal(body.props.y, 58);
+    assert.equal(head.props.height, 58);
+    const [bodyColor, headerColor] = defs.props.children.map((gradient: any) => gradient.props.children[1].props.stopColor);
+    assert.equal(bodyColor, variant === 'chat' ? theme.surface : theme.bg);
+    assert.equal(headerColor, theme.fill);
+  }
+}
+
+console.log('chat content helpers: approval, clarify, transcript steps, answer branch, table fade passed');
