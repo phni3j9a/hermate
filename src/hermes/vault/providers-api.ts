@@ -1,6 +1,6 @@
 // AI providers and API keys on the gateway (D-Providers / D-ApiKeys). Pure TS over HermesClient, so
 // `bun poc/test-vault-providers.ts` drives it with a fake.
-// - RPC (Hermes v0.23.6 tui_gateway/methods_complete.py): model.options (read), model.save_key / model.disconnect (writes).
+// - RPC (Hermes v1.1.2 tui_gateway/methods_complete.py): model.options (read), model.save_key / model.disconnect (writes).
 //   The writes' contracts carry no `profile` (an extra key answers 4000): they act on the connection's profile, the one
 //   the WS ticket binds — under TEST_PROFILE_ONLY the test profile, which writeRpc requires as the connected authority.
 // - HTTP (hermes_cli/web_routers/config_env.py, oauth.py): GET /api/env, GET /api/providers/oauth, the OAuth poll (reads),

@@ -7,6 +7,7 @@ import { hostOf } from '../connection';
 import type { Region } from '../agent-world/types';
 import type { OfflinePhase } from '../agent-world/gate-scenes';
 import { classifyServerInput, setupPrompt, type SetupMode } from './onboarding';
+import { serverUpdateNotice } from '../settings/settings-logic';
 
 export type { OfflinePhase };
 export { setupPrompt, type SetupMode };
@@ -38,8 +39,12 @@ export function signInSlabTop(height: number, keyboard: number, insetTop: number
 
 export interface GateNoticeCopy { tone: 'warn'; text: string }
 
-/** Warning under the server field for each non-ready URL stage (real messages from the existing sign-in flow). */
-export function urlNotice(stage: UrlStage): GateNoticeCopy | null {
+/** A successful probe can recommend an update without becoming a URL error. */
+export function urlNotice(stage: UrlStage, version?: string): GateNoticeCopy | null {
+  if (stage === 'up') {
+    const text = serverUpdateNotice(version);
+    return text ? { tone: 'warn', text } : null;
+  }
   if (stage === 'http') {
     return {
       tone: 'warn',

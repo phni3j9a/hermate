@@ -4,7 +4,13 @@ Hermate は、セルフホストの Hermes Agent をスマートフォンから�
 
 - 利用者が自分の Hermes Gateway に接続します。開発者が運用するサーバーは、任意で使うプッシュ通知のリレーだけです。
 - 公式 Hermes Desktop と互換性のある会話や Agent のデータを使い、スマートフォンではシンプルな操作を重視します。
-- プッシュ通知は、Google Play 版を含むすべてのビルドで任意に有効にできます（初期状態はオフ）。サーバーに `hermes-mobile-app-connector` プラグインが必要です。有効にすると、サーバーのすべてのプロファイルを `https://hermate-push.quarterlambda.com`（`relay/`、Cloudflare Workers）につなぎ、Google の FCM 経由で届けます。通知の内容はサーバーで暗号化し、この端末だけで復号します。リレーのデプロイや自前のリレーの使い方は [relay/README.md](relay/README.md) を参照してください。
+- プッシュ通知は、Google Play 版を含むすべてのビルドで任意に有効にできます（初期状態はオフ）。サーバーに `hermes-mobile-app-connector` プラグインが必要です（Hermes Agent v1.1.2 の標準設定では自動でインストール・有効化されます）。有効にすると、サーバーのすべてのプロファイルを `https://hermate-push.quarterlambda.com`（`relay/`、Cloudflare Workers）につなぎ、Google の FCM 経由で届けます。通知の内容はサーバーで暗号化し、この端末だけで復号します。リレーのデプロイや自前のリレーの使い方は [relay/README.md](relay/README.md) を参照してください。
+
+## Hermes Agent の対応バージョン
+
+Hermes Agent **v1.1.2 以上**を推奨します。旧版でもバージョンが分からなくても、バージョンを理由に接続・サインイン・セッションの復元・再接続を拒否しません。v1.1.2 より古いと判定できた場合だけ、サインイン時の接続確認と設定の「接続先」「このアプリについて」に更新をおすすめする案内を表示します。
+
+バージョンは数値で比較します（例: `1.1.2-rc1` < `1.1.2` < `1.1.10`）。先頭の `v`、ビルド情報（`+build`）、末尾の日付（`(2026.9.24)`）は比較に使いません。デモや `unknown` など、判定できない場合は案内を表示しません。
 
 ## 初回の接続とロック
 
@@ -187,7 +193,9 @@ npx expo export --platform android
 ## 開発用スクリプト
 
 - `bash scripts/dev-attach.sh`: `adb reverse` と `hermate-test` の接続チケットで開発ビルドをローカルの Gateway につなぎます。
-- `bash scripts/sync-hermes-shared.sh`: Hermes 公式の `apps/shared` から共有コードを同期します。`src/hermes/vendor/` は手で編集しないでください。
+- `bash scripts/sync-hermes-shared.sh`: 公式 Hermes Agent v1.1.2（`d8778557d325ba4ad5c7da02ec9717c7e7b72e66`）の共有クライアントを同期します。`HERMES_SRC`（既定: `~/.cache/hermate/hermes-agent`）に指定したリポジトリの HEAD が固定 SHA と一致する必要があります。
+  - `apps/shared/src/` から `gateway-contract.generated.ts`、`gateway-events.ts`、`json-rpc-channel.ts`、`json-rpc-gateway.ts`、`gateway-failure.ts`、`gateway-liveness-policy.ts`、`user-device.ts`、`websocket-url.ts` の 8 ファイルをコピーします。
+  - `LICENSE` をコピーし、`VERSION` に同期元の SHA を記録します。同期先の `src/hermes/vendor/` は手で編集しないでください。
 
 ## 関連情報
 

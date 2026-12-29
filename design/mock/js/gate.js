@@ -17,7 +17,7 @@ function drawGate() {
   if (k === 'signin') {
     const u = (v.url ?? '').trim(), st = v.st, eye = `<button type="button" class="mm" data-do="see" aria-label="${v.see ? 'パスワードを隠す' : 'パスワードを表示'}">${ico(v.see ? I.eyeoff : I.eye, 22)}</button>`;
     p = `<h2>サインイン</h2>${field('url', 'サーバー', { ph: HOSTV, mono: 1, mode: 'url', end: u ? '' : '<button type="button" class="mm tx" data-do="paste">貼り付け</button>', hint: st ? '' : 'PC の AI が表示した結果を、そのまま貼り付けることもできます。' })}${{ http: notice('localhost と 127.0.0.1 以外は https:// が必要です。LAN や Tailscale の IP に HTTP では接続できません。Tailscale Serve などで HTTPS を設定してください。', { i: 'warn' }), path: notice(`パスやクエリを含めず、サーバーの URL だけを入力してください。例: ${HOSTV}`, { i: 'warn' }), down: notice('サーバーに接続できません。URL、HTTPS の設定、VPN やネットワークの接続を確認してください。', { i: 'warn' }), look: '<div class="loading"><i><u></u></i><span>サーバーに接続しています</span></div>' }[st] || ''}
-      ${st === 'ok' ? `<p class="okline">${ico(I.ok, 18, 2.8)}Hermes Agent 0.23.6・接続できます</p>${v.multi ? '<label class="fl">パスワードの確認先</label>' + seg('how', [['basic', 'Hermes'], ['ldap', '月面基地の名簿']], v.how || 'basic', 'パスワードの確認先') + '<div style="height:14px"></div>' : ''}${field('user', 'ユーザー名', { ph: 'moonbase' })}${field('pw', 'パスワード', { type: v.see ? 'text' : 'password', end: eye })}${v.err ? notice(v.err, { i: 'warn' }) : ''}${btn(v.busy ? 'サインインしています…' : 'サインイン', { ink: 1, do: 'in', c: 'wide big', off: v.busy })}<div class="or"><span>または</span></div>${v.ext ? `<div class="loading"><i><u></u></i><span>ブラウザでのログインを待っています</span></div>${btn('外部ログインをキャンセル', { do: 'extno', c: 'wide' })}` : btn('GitHub でサインイン', { do: 'ext', c: 'wide', i: 'ext' })}
+      ${st === 'ok' ? `<p class="okline">${ico(I.ok, 18, 2.8)}Hermes Agent 1.1.2・接続できます</p>${v.multi ? '<label class="fl">パスワードの確認先</label>' + seg('how', [['basic', 'Hermes'], ['ldap', '月面基地の名簿']], v.how || 'basic', 'パスワードの確認先') + '<div style="height:14px"></div>' : ''}${field('user', 'ユーザー名', { ph: 'moonbase' })}${field('pw', 'パスワード', { type: v.see ? 'text' : 'password', end: eye })}${v.err ? notice(v.err, { i: 'warn' }) : ''}${btn(v.busy ? 'サインインしています…' : 'サインイン', { ink: 1, do: 'in', c: 'wide big', off: v.busy })}<div class="or"><span>または</span></div>${v.ext ? `<div class="loading"><i><u></u></i><span>ブラウザでのログインを待っています</span></div>${btn('外部ログインをキャンセル', { do: 'extno', c: 'wide' })}` : btn('GitHub でサインイン', { do: 'ext', c: 'wide', i: 'ext' })}
       <div class="folds">${fold('adv', '詳細設定', '', () => `${field('tok', 'セッショントークン', { type: 'password', mono: 1, hint: 'トークンは接続先の Hermes に送信されます。' })}${btn('トークンで接続', { do: 'token', c: 'wide' })}`)}</div>` : ''}
       ${rows(row('PC 側の準備方法', { i: 'doc', s: 'セットアップガイド', do: 'guide' }), row('接続せずにデモを試す', { i: 'play', do: 'demo' }), row('プライバシーポリシー', { i: 'shield', do: 'pp' }))}${note('ユーザー名・パスワード・会話は、接続先の Hermes に送信されます。信頼できる自分のサーバーにだけ接続してください。サインイン情報は、端末の安全な領域に保存します。')}`;
   }
@@ -61,9 +61,9 @@ $('#s-gate').addEventListener('pointerdown', (e) => { if (!gate.heap || e.target
 $('#s-gate').addEventListener('pointermove', (e) => { if (gate.held) [gate.held.x, gate.held.y] = at(e); }); for (const k of ['pointerup', 'pointercancel']) $('#s-gate').addEventListener(k, () => { gate.held = null; });
 
 /* ---------- PC に用意してもらう ---------- */
-const SETUP = (m) => `${m === 'fresh' ? 'この PC に Hermes Agent をインストールし、スマホの Hermate から接続できるようにしてください。' : '既存の Hermes Agent の設定や動作を壊さずに、スマホの Hermate から接続できるようにしてください。'}
+const SETUP = (m) => `${m === 'fresh' ? 'この PC に Hermes Agent v1.1.2 以上をインストールし、スマホの Hermate から接続できるようにしてください。' : '既存の Hermes Agent の設定や動作を壊さずに、スマホの Hermate から接続できるようにしてください。Hermes Agent が v1.1.2 より古い場合は、v1.1.2 以上への更新を提案してください。'}
 
-まず OS、Hermes の導入状況と既存設定、Tailscale の利用可否を読み取り専用で確認してください。インストールやファイル・サービスの変更前に、作業内容を説明して私の承認を得てください。
+まず OS、Hermes のバージョンと導入状況、既存設定、Tailscale の利用可否を読み取り専用で確認してください。インストールやファイル・サービスの変更前に、作業内容を説明して私の承認を得てください。
 
 Hermes Gateway の Webapp listener を有効にしてください（webapp.enabled: true、host: 127.0.0.1、port: 9120）。Gateway の認証を必ず有効にしてください。
 

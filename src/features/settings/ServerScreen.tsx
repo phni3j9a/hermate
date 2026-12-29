@@ -13,6 +13,7 @@ import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { authMethod, connectionStatus, displayHost, signOutBody } from '../connection';
 import { MainButton, Note, PageHead, PageSection, PageSlab } from '../connectors/parts';
 import { KVList } from './rows';
+import { serverUpdateNotice } from './settings-logic';
 
 type Check = { kind: 'idle' } | { kind: 'testing' } | { kind: 'ok'; ms: number } | { kind: 'failed' };
 
@@ -46,6 +47,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
   const https = snap.origin?.startsWith('https://');
   const testing = check.kind === 'testing';
   const value = { ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg } as const;
+  const versionNotice = serverUpdateNotice(snap.server?.version);
 
   const rowStyle = { minHeight: 58, paddingVertical: 8, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
   const lockLine = (
@@ -105,6 +107,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
               ),
             },
           ]} />
+          {versionNotice ? <Note icon="info" style={{ marginTop: 8 }}>{versionNotice}</Note> : null}
 
           <PageSection title="サインイン" />
           <KVList rows={[

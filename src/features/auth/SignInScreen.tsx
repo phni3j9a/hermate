@@ -99,6 +99,7 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const ready = !!user.trim() && !!password;
   const canOpen = !!options?.nativePkce && !!nativeAuth;
   const showAuth = urlStage === 'up' && options !== null && options.origin === originOf(server);
+  const notice = urlNotice(urlStage, showAuth ? options.server.version : undefined);
 
   const serverFieldRef = useRef<React.ComponentRef<typeof View>>(null);
   const userFieldRef = useRef<React.ComponentRef<typeof View>>(null);
@@ -337,7 +338,6 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
               ) : pasteIssue === 'none' ? (
                 <GateNotice text="クリップボードにサーバーの URL が見つかりませんでした。" style={{ marginTop: 6 }} />
               ) : null}
-              {urlNotice(urlStage) ? <GateNotice text={urlNotice(urlStage)!.text} style={{ marginTop: 6 }} /> : null}
               {urlStage === 'look' ? <GateLoading label="サーバーに接続しています" style={{ marginTop: 6 }} /> : null}
               {showAuth && options ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 4 }}>
@@ -347,6 +347,7 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
                   </Text>
                 </View>
               ) : null}
+              {notice ? <GateNotice text={notice.text} style={{ marginTop: 6 }} /> : null}
             </GateField>
           </View>
 

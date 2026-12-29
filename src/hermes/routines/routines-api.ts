@@ -483,7 +483,7 @@ export async function updateRoutine(client: RoutineClient, base: Routine, edit: 
   const put = (u: Record<string, unknown>) => http<unknown>(client, jobPath(base.id, profile), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates: u }),
   });
-  // Hermes v0.23.6 leaves a schedule string sent with `repeat` unparsed, then fails on it (500) when the same update
+  // Hermes v1.1.2 leaves a schedule string sent with `repeat` unparsed, then fails on it (500) when the same update
   // names a zone or grace and a grace is in effect (update_job → validate_schedule_knobs): the limit goes second
   const grace = 'grace_minutes' in updates ? updates.grace_minutes : base.graceMinutes;
   const split = 'schedule' in updates && 'repeat' in updates && ('timezone' in updates || 'grace_minutes' in updates) && grace != null;
