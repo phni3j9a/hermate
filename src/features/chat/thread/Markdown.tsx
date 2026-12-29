@@ -1,7 +1,8 @@
 // D-ChatRich: a reply's Markdown drawn with Text and View only. Headings, paragraphs (16/26), inline code, fenced
 // code with a copy button, lists, quotes, tables and rules. Links open only for http(s) and mailto.
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Linking, ScrollView, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { currentAccount } from '../../../storage/account-data';
 import { CopyButton } from '../../../components';
 import { TABULAR_NUMS, fontStyle, useTheme, type Theme } from '../../../theme';
@@ -96,20 +97,58 @@ function textWidth(s: string): number {
   return w;
 }
 
-function Table({ block, base, paper }: { block: Extract<MdBlock, { type: 'table' }>; base: BlockBase; paper: boolean }) {
+function TableFade({ background, headerHeight }: { background: string; headerHeight: number }) {
+  const { theme } = useTheme();
+  const id = `table-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const gradient = (name: string, color: string) => (
+    <LinearGradient id={name} x1="0%" y1="0%" x2="100%" y2="0%">
+      <Stop offset="0%" stopColor={color} stopOpacity={0} />
+      <Stop offset="100%" stopColor={color} />
+    </LinearGradient>
+  );
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: 28, overflow: 'hidden' }}>
+      <Svg width="100%" height="100%" accessible={false}>
+        <Defs>
+          {gradient(id, background)}
+          {gradient(id + '-head', theme.fill)}
+        </Defs>
+        <Rect y={headerHeight} width="100%" height="100%" fill={`url(#${id})`} />
+        <Rect width="100%" height={headerHeight} fill={`url(#${id}-head)`} />
+      </Svg>
+    </View>
+  );
+}
+
+function Table({ block, base, paper, onSurface }: {
+  block: Extract<MdBlock, { type: 'table' }>; base: BlockBase; paper: boolean; onSurface: boolean;
+}) {
   const { theme } = useTheme();
   const window = useWindowDimensions().width;
-  const [avail, setAvail] = useState(window - 32);
+  const [viewportWidth, setViewportWidth] = useState(window - 32);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const scrollX = useRef(0);
+  const [fade, setFade] = useState(false);
   const count = Math.max(block.header.length, ...block.rows.map((r) => r.length));
   const widths = Array.from({ length: count }, (_, c) => {
     const texts = [block.header[c], ...block.rows.map((r) => r[c])].map((cell) => (cell ? plain(cell) : ''));
     return Math.min(260, Math.max(64, ...texts.map(textWidth)));
   });
   const natural = 14 + widths.reduce((a, w) => a + w + 14, 0);
-  const width = Math.max(avail - 2, natural);
+  const contentWidth = Math.max(viewportWidth, natural);
+  const background = paper || onSurface ? theme.surface : theme.bg;
+  function updateFade(x: number) {
+    scrollX.current = x;
+    setFade(contentWidth > viewportWidth + 1 && x + viewportWidth < contentWidth - 1);
+  }
+  useLayoutEffect(() => {
+    // Rotation or streamed edits can clamp the native offset without a scroll event.
+    updateFade(Math.min(scrollX.current, contentWidth - viewportWidth));
+  }, [contentWidth, viewportWidth]);
   const row = (cells: MdInline[][], head: boolean, r: number) => (
-    <View key={r} style={{ flexDirection: 'row', paddingLeft: 14, backgroundColor: head ? theme.fill : undefined,
-      borderTopWidth: !head && r > 0 ? 1 : 0, borderTopColor: theme.line }}>
+    <View key={r} onLayout={head ? (e) => setHeaderHeight(e.nativeEvent.layout.height) : undefined}
+      style={{ flexDirection: 'row', paddingLeft: 14, backgroundColor: head ? theme.fill : undefined,
+        borderTopWidth: !head && r > 0 ? 1 : 0, borderTopColor: theme.line }}>
       {widths.map((w, c) => (
         <View key={c} style={{ width: w, flexGrow: w, paddingRight: 14, paddingVertical: head ? 9 : 10 }}>
           <Text selectable style={{ fontSize: head ? 13 : 14, lineHeight: 20, ...fontStyle(head ? '600' : '400'),
@@ -121,15 +160,17 @@ function Table({ block, base, paper }: { block: Extract<MdBlock, { type: 'table'
     </View>
   );
   return (
-    <View onLayout={(e) => setAvail(e.nativeEvent.layout.width)}
-      style={{ borderRadius: paper ? 20 : 16, borderWidth: paper ? 0 : 1, borderColor: theme.line, overflow: 'hidden',
-        ...(paper ? { backgroundColor: theme.surface, boxShadow: theme.elevSoft } : null) }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled>
-        <View style={{ width }}>
+    <View style={{ borderRadius: paper ? 20 : 16, borderWidth: paper ? 0 : 1, borderColor: theme.line, overflow: 'hidden',
+      backgroundColor: background, boxShadow: paper ? theme.elevSoft : undefined }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled
+        onLayout={(e) => setViewportWidth(e.nativeEvent.layout.width)}
+        onScroll={(e) => updateFade(e.nativeEvent.contentOffset.x)} scrollEventThrottle={16}>
+        <View style={{ width: contentWidth }}>
           {row(block.header, true, -1)}
           {block.rows.map((cells, r) => row(cells, false, r))}
         </View>
       </ScrollView>
+      {fade && <TableFade background={background} headerHeight={headerHeight} />}
     </View>
   );
 }
@@ -205,7 +246,7 @@ function Block({ block, base, depth, first, prev, onSurface, variant }: {
       );
     }
     case 'table':
-      return <Table block={block} base={base} paper={paper} />;
+      return <Table block={block} base={base} paper={paper} onSurface={onSurface} />;
     case 'hr':
       return <View style={{ height: 1, marginVertical: 6, backgroundColor: theme.line }} />;
   }

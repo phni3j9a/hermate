@@ -56,6 +56,8 @@ assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by defa
             return { max_log_limit: 2 };
           case 'groups.send':
             return { client_event_id: params.event_id === 'unconfirmed' ? 'other' : params.event_id };
+          case 'groups.members.update':
+            return { room: { ...room, members: params.members, revision: room.revision + 1 } };
           case 'groups.state':
             return { room, context: ctx };
           case 'groups.log':
@@ -88,11 +90,36 @@ assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by defa
     ['質問', '回答', 'レン が レン に依頼', '発言数の上限に達しました'],
   );
   assert.deepEqual(pausedActions(events, 1), [{ kind: 'continue', discussion: 'e1' }]);
+  const changedEvent = event(10, 'room.members_changed', {
+    previous_members: members,
+    members: [...members, { member_id: 'b', profile: 'other', handle: 'b', display_name: '新人' }],
+    expected_revision: 1,
+  });
+  const [changedItem] = timeline([changedEvent], [...members, { member_id: 'b', profile: 'other', handle: 'b', display_name: '新人' }]);
+  assert.equal(changedItem.kind, 'system');
+  assert.equal(changedItem.body, 'メンバーに 新人 を追加しました');
+  assert.equal(timeline([{ ...changedEvent, payload: { previous_members: members, members: [] } }], members)[0].body,
+    'メンバーから レン を外しました');
+  const removed = event(5, 'room.members_changed', { previous_members: members, members: [] });
+  const history = timeline([...events, removed], []);
+  assert.equal(history[1].label, 'レン');
+  assert.equal(history[2].body, 'レン が レン に依頼');
+  assert.deepEqual(pausedActions([...events, removed], 1), [], 'a roster change ends the old discussion');
   assert.deepEqual(pausedActions([...events, event(5, 'room.stop_requested', {})], 1), []);
   await api.create(' 仕事 ', members);
   const rid = last().params.room_id;
   assert.match(String(rid), uuid);
   check('create', { profile, room_id: rid, name: '仕事', members });
+  const editedMembers = [
+    { member_id: 'a', profile, display_name: 'レン', handle: 'ren' },
+    { member_id: 'b', profile: 'other', handle: 'b', display_name: 'ビー', target: { kind: 'local', profile: 'other' } },
+  ];
+  const edited = await api.updateMembers(room, editedMembers, 'edit-1');
+  check('members.update', { profile, room_id: 'r', event_id: 'edit-1', expected_revision: room.revision, members: editedMembers });
+  assert.deepEqual(edited.room.members, editedMembers);
+  // Retrying the same edit reuses the caller's event id (the API never invents a fresh one).
+  await api.updateMembers(room, editedMembers, 'edit-1');
+  check('members.update', { profile, room_id: 'r', event_id: 'edit-1', expected_revision: room.revision, members: editedMembers });
   await api.send(room, '@all 質問');
   const eid = last().params.event_id;
   assert.match(String(eid), uuid);

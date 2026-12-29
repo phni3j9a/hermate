@@ -71,6 +71,8 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
   }, []);
 
   const pending = useRef(true), restoring = useRef(false), dragged = useRef(false);
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
+  const away = useRef(false);
   const latest = useRef(rows);
   latest.current = rows;
   const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -78,9 +80,16 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
     pending.current = restoring.current = false;
     clearTimeout(retry.current);
   }
+  function track(y: number) {
+    const next = y > FOLLOW_LATEST;
+    if (next === away.current) return;
+    away.current = next;
+    setAwayFromLatest(next);
+  }
   useEffect(() => stop, []);
   // Not stopped when rows arrive: an older page loaded by the estimated jump must not cancel the measured one.
   useEffect(() => {
+    if (!ready || !rows.length) track(0);
     if (!ready) { stop(); pending.current = true; dragged.current = false; return; }
     if (searching) { stop(); return; }
     if (!pending.current || !rows.length) return;
@@ -108,12 +117,23 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
   }, [entry, ready, searching, rows.length, list]);
 
   function record({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
-    if (!dragged.current || searching) return;
     const y = nativeEvent.contentOffset.y;
+    // A restore or search can move the list before the first drag. Use the actual (possibly clamped) offset.
+    track(y);
+    if (!dragged.current || searching) return;
     const reading = readingAt(y, cells.current);
     if (reading || y <= FOLLOW_LATEST) entry.update({ reading });
   }
+  function jumpToLatest() {
+    // Cancel any restore retry, and keep the programmatic scroll and its end events from saving a reading again.
+    stop();
+    dragged.current = false;
+    list.current?.scrollToOffset({ offset: 0, animated: true });
+    entry.update({ reading: undefined });
+  }
   return {
+    awayFromLatest,
+    jumpToLatest,
     onFailed({ index, averageItemLength }: { index: number; averageItemLength: number }) {
       if (!restoring.current) return false;
       list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
