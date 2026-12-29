@@ -1,6 +1,7 @@
 // One disposable gateway per visit. No native modules, storage or transport fallback.
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
+import { DemoGroups } from './groups';
 import { DemoKanban } from './kanban';
 import {
   bots, conversation, fixtures, inboxFixtures, jobFixtures, memoryFixtures, model, now, provider, runtime,
@@ -273,6 +274,7 @@ export class DemoBackend {
   private memoryState = new Map<string, DemoMemoryState>();
   private disabledSkills = new Map<string, Set<string>>();
   private readonly kanban = new DemoKanban({ profiles: () => this.profiles });
+  private readonly groups: DemoGroups;
   dispatch: (event: GatewayEvent) => void = () => {};
 
   constructor() {
@@ -294,6 +296,10 @@ export class DemoBackend {
         })),
       });
     }
+    this.groups = new DemoGroups({
+      profiles: () => this.roster.map(([name, display_name]) => ({ name, display_name })),
+      emit: (event) => this.dispatch(event),
+    });
     this.jobs = jobFixtures.map((j) => {
       const run = this.chat(j.runId);
       const last = run.messages.at(-1)?.timestamp ?? run.started_at;
@@ -321,6 +327,7 @@ export class DemoBackend {
   dispose() {
     for (const timer of this.timers.values()) clearInterval(timer);
     this.timers.clear();
+    this.groups.dispose();
     this.dispatch = () => {};
   }
   private chat(id: unknown) {
@@ -715,8 +722,18 @@ export class DemoBackend {
         return { categories: [], context_max: 8192, context_used: used, estimated_total: used,
           context_estimated: true, context_percent: Math.round(used / 8192 * 100), context_source: 'local_estimate', model: c.model };
       }
-      case 'groups.list': return { rooms: [], next_offset: null };
-      case 'groups.capabilities': return { seatable_profiles: this.roster.map(([name]) => name) };
+      case 'groups.capabilities':
+      case 'groups.list':
+      case 'groups.state':
+      case 'groups.log':
+      case 'groups.create':
+      case 'groups.members.update':
+      case 'groups.context':
+      case 'groups.rename':
+      case 'groups.disband':
+      case 'groups.send':
+      case 'groups.stop':
+        return this.groups.rpc(method, p);
       case 'vault.list': return { items: [{ id: 'demo-login', label: '月面図書館', kind: 'login', identifier: 'demo', backend: 'local' },
         { id: 'demo-address', label: '月面基地', kind: 'address', backend: 'local' }] };
       case 'vault.sources': return { sources: [{ name: 'local', display_name: 'デモ', enabled: true, installed: true, needs_unlock: false, unlocked: true }] };

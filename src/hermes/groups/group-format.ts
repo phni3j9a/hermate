@@ -4,6 +4,51 @@ import type { Attempt, ManifestEntry } from './groups-api';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 export const memberName = (m?: RoomMember) => m?.display_name || m?.handle || m?.profile || m?.member_id || 'エージェント';
+
+/** What a `room.members_changed` event says in the conversation, using names from both rosters. */
+export function membersChangedText(payload: Record<string, unknown>): string {
+  const previous = Array.isArray(payload.previous_members) ? (payload.previous_members as RoomMember[]) : [];
+  const current = Array.isArray(payload.members) ? (payload.members as RoomMember[]) : [];
+  const key = (member: RoomMember) => String(member?.member_id ?? member?.profile ?? member?.handle ?? '');
+  const before = new Set(previous.map(key));
+  const after = new Set(current.map(key));
+  const added = current.filter((member) => !before.has(key(member))).map(memberName);
+  const removed = previous.filter((member) => !after.has(key(member))).map(memberName);
+  if (added.length && removed.length) return `メンバーを変更しました（追加: ${added.join('、')} / 削除: ${removed.join('、')}）`;
+  if (added.length) return `メンバーに ${added.join('、')} を追加しました`;
+  if (removed.length) return `メンバーから ${removed.join('、')} を外しました`;
+  return 'メンバーを変更しました';
+}
+
+/** The gateway's structured refusal reason (`error.data.reason`) when present. */
+export function groupErrorReason(error: unknown): string {
+  if (!error || typeof error !== 'object') return '';
+  const data = (error as { data?: { reason?: unknown } | null }).data;
+  if (data && typeof data.reason === 'string') return data.reason;
+  const message = (error as { message?: unknown }).message;
+  return typeof message === 'string' && Object.hasOwn(MEMBER_EDIT_MESSAGES, message) ? message : '';
+}
+
+const MEMBER_EDIT_MESSAGES: Record<string, string> = {
+  room_membership_busy: 'グループで作業中です。完了するか停止してから、メンバーを変更してください。',
+  room_membership_conflict: 'グループの内容が更新されました。最新の状態を読み込んで、メンバーを選び直してください。',
+  room_membership_identity: 'メンバーの情報が重なっているか、変更できない部分があります。最新の状態を読み込んで、選び直してください。',
+  room_membership_lead: 'リーダーは外せません。先に「指名がないときの回答者」でリーダーを変更してください。',
+  room_membership_peer: '別のゲートウェイのメンバーは、この画面では変更できません。',
+  runtime_coordination_required: 'このグループを管理するゲートウェイが起動していません。起動してからもう一度お試しください。',
+  permission_denied: 'このグループのメンバーを変更する権限がありません。',
+  profile_mismatch: 'プロフィールが一致しません。接続し直してからもう一度お試しください。',
+  invalid_params: 'メンバーの指定が正しくありません。選び直してからもう一度お試しください。',
+};
+
+/** User-facing Japanese copy for a member-update failure; never leaks protocol strings. */
+export function groupMemberEditError(error: unknown): string {
+  const reason = groupErrorReason(error);
+  if (Object.hasOwn(MEMBER_EDIT_MESSAGES, reason)) return MEMBER_EDIT_MESSAGES[reason];
+  const message = error instanceof Error ? error.message : '';
+  if (message.length <= 160 && !message.includes('\n') && /[\u3040-\u30ff\u3400-\u9fff]/.test(message)) return message;
+  return 'グループのメンバーを保存できませんでした。もう一度お試しください。';
+}
 export const isLead = (m?: RoomMember, ctx?: RoomContext | null) =>
   !!m?.member_id && ctx?.routing === 'lead' && ctx.lead_member_id === m.member_id;
 export const routingLabel = (routing: RoomContext['routing'], member?: RoomMember) =>
@@ -38,11 +83,19 @@ function manifest(raw: unknown): ManifestEntry[] {
       ? [{ attachment_id: a.attachment_id, kind: a.kind, name: a.name, mime: a.mime, size: a.size }] : []) : [];
 }
 export function timeline(events: RoomEvent[], members: RoomMember[]) {
+  // Earlier messages and assignments still belong to the people who have left.
+  const roster = new Map(members.map((member) => [member.member_id, member]));
+  for (const event of events) {
+    if (event.kind !== 'room.members_changed' || !Array.isArray(event.payload?.previous_members)) continue;
+    for (const member of event.payload.previous_members as RoomMember[]) {
+      if (member?.member_id && !roster.has(member.member_id)) roster.set(member.member_id, member);
+    }
+  }
   const items: Item[] = [];
   const pending = new Map<string, { item: Item; tools: Map<string, ToolPart> }>();
   for (const e of events) {
     const p = e.payload ?? {}, owner = str(p.member_id ?? e.actor?.id);
-    const m = members.find((m) => m.member_id === owner);
+    const m = roster.get(owner);
     const bot = e.kind === 'message.member' || e.actor?.kind === 'member';
     const message = ['message', 'message.member', 'message.user'].includes(e.kind);
     const item: Item = { key: e.event_id, kind: message ? (bot ? 'bot' : 'user') : 'system',
@@ -72,7 +125,7 @@ export function timeline(events: RoomEvent[], members: RoomMember[]) {
     }
     const names = Array.isArray(p.member_ids)
       ? p.member_ids
-          .map((id) => members.find((m) => m.member_id === id))
+          .map((id) => roster.get(id))
           .filter((m) => !!m)
           .map(memberName)
           .join('、')
@@ -85,8 +138,9 @@ export function timeline(events: RoomEvent[], members: RoomMember[]) {
         item.tools = [...pending.get(owner)!.tools.values()];
         pending.delete(owner);
       }
-    } else if (e.kind === 'room.assignment')
-      body = `${memberName(members.find((m) => m.member_id === p.lead_member_id))} が ${names || '全員'} に依頼`;
+    } else if (e.kind === 'room.members_changed') body = membersChangedText(p);
+    else if (e.kind === 'room.assignment')
+      body = `${memberName(roster.get(str(p.lead_member_id)))} が ${names || '全員'} に依頼`;
     else if (e.kind === 'room.routed') body = `${names || '全員'} に依頼`;
     else if (e.kind === 'room.activity' && p.status === 'bounded') body = '発言数の上限に達しました';
     else if (e.kind === 'room.activity' && p.status === 'settled') body = '完了 — 誰も追加の発言はありません';
@@ -142,7 +196,7 @@ export function pausedActions(events: RoomEvent[], max: number): Action[] {
   for (const e of events) {
     const thread = str(e.payload?.thread_id),
       id = str(e.payload?.discussion_event_id);
-    if (e.kind === 'room.stop_requested') {
+    if (e.kind === 'room.stop_requested' || e.kind === 'room.members_changed') {
       paused.clear();
       sources.clear();
     }
