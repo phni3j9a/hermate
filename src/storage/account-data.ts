@@ -9,9 +9,6 @@ const KANBAN_BASES = ['hermate.kanban.board.v1', 'hermate.kanban.filters.v1', 'h
 export interface ScopedStorage {
   getAllKeys(): Promise<readonly string[]>;
   multiRemove(keys: string[]): Promise<void>;
-  getItem?(key: string): Promise<string | null>;
-  setItem?(key: string, value: string): Promise<void>;
-  removeItem?(key: string): Promise<void>;
 }
 
 export interface AccountCleanup {
@@ -66,42 +63,15 @@ function trackCleaning(task: Promise<unknown>): Promise<void> {
   return settled;
 }
 
-// The unscoped v1 records predate account scopes. Give them to the first trusted account and never overwrite
-// newer scoped data; a write failure leaves the legacy record in place so the next activation can retry.
-function migrateLegacyLocal(scope: string, storage: ScopedStorage): Promise<void> {
-  return accountTask(async () => {
-    if (account.demo) return;
-    const { getItem, setItem, removeItem } = storage;
-    if (!getItem || !setItem || !removeItem) {
-      await storage.multiRemove([...LEGACY_KEYS]).catch(() => {});
-      return;
-    }
-    for (const [legacyKey, base] of [[LEGACY_KEYS[0], SEARCH_KEY], [LEGACY_KEYS[1], BOTS_KEY]] as const) {
-      const raw = await getItem(legacyKey).catch(() => null);
-      if (raw == null || account.demo) continue;
-      try {
-        const target = scopedKey(base, scope);
-        const existing = await getItem(target);
-        if (existing == null || existing === '') await setItem(target, raw);
-        await removeItem(legacyKey);
-      } catch { /* keep the legacy record for a later retry */ }
-    }
-  }).then(() => {}, () => {});
-}
-
-/**
- * Trusted active local account changed (secure restore incl. offline/expired, login, switch, detach, sign-out).
- * Synchronously updates `currentAccount()` + epoch and clears the transient cache; no account's saved data is removed.
- * Returns once the one-time legacy-local migration queued for this scope has settled.
- */
+// Invalidate old handles immediately. Unscoped v1 records have no provable owner; as before, never expose
+// them to whoever signs in next. All scoped data survives until an explicit removal.
 export function switchAccount(scope: string | null, cleanup?: Partial<AccountCleanup>): Promise<void> {
   if (account.demo) return Promise.resolve();
   account = { scope, epoch: account.epoch + 1, demo: false };
-  const migration = scope && cleanup?.storage ? migrateLegacyLocal(scope, cleanup.storage) : Promise.resolve();
-  const done = trackCleaning(migration);
+  const done = accountTask(async () => { await cleanup?.storage?.multiRemove([...LEGACY_KEYS]); });
   try { cleanup?.sweepCache?.(); } catch { /* retry at the next download */ }
   for (const listener of listeners) listener();
-  return done;
+  return trackCleaning(done);
 }
 
 function kanbanConnectionKeyOfScope(scope: string): string | null {
@@ -142,9 +112,9 @@ export function removeAccountData(scope: string | null, cleanup: AccountCleanup)
   const run = accountTask(async () => {
     if (account.demo) return;
     const keys = await storage.getAllKeys().catch(() => []);
-    const stale = new Set<string>([...LEGACY_KEYS, ...keysOfScope(scope, keys)]);
+    const stale = keysOfScope(scope, keys);
     await Promise.allSettled([
-      storage.multiRemove([...stale]),
+      storage.multiRemove(stale),
       Promise.resolve().then(() => drafts?.removeScope?.(scope)),
       Promise.resolve().then(() => removePush?.(scope)),
     ]);

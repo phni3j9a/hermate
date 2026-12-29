@@ -10,7 +10,6 @@ import {
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
-import { clearSignInEntryRequest, requestAddServer, requestSignInEntry } from '../auth/add-server';
 import { backendKindLabel } from '../backend-features';
 import { authMethod, connectionStatus, displayHost, signOutBody } from '../connection';
 import { MainButton, Note, PageHead, PageSection, PageSlab } from '../connectors/parts';
@@ -29,7 +28,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
   const [check, setCheck] = useState<Check>({ kind: 'idle' });
   const [ask, setAsk] = useState<'out' | null>(null);
   const [adding, setAdding] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -57,22 +56,20 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
   const https = snap.origin?.startsWith('https://');
   const testing = check.kind === 'testing';
   const value = { ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg } as const;
-  const versionNotice = serverUpdateNotice(snap);
-  const host = displayHost(snap) || 'このサーバー';
+  const versionNotice = serverUpdateNotice(snap.server?.version, snap.server?.backend ?? snap.kind);
+  const host = snap.origin ? new URL(snap.origin).host : displayHost(snap) || 'このサーバー';
   const locked = snap.demo;
   const addServer = () => {
     if (adding || locked) return;
     setAdding(true);
-    setAddError(null);
-    requestAddServer();
+    setActionError(null);
     Promise.resolve()
       .then(() => client.beginAddConnection())
       .then(() => { if (mounted.current) setAdding(false); })
       .catch(() => {
-        clearSignInEntryRequest();
         if (mounted.current) {
           setAdding(false);
-          setAddError('別のサーバーを追加する準備ができませんでした。もう一度お試しください。');
+          setActionError('別のサーバーを追加する準備ができませんでした。もう一度お試しください。');
         }
       });
   };
@@ -166,10 +163,10 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
               <AppIcon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
             </PressableRow>
           </View>
-          {addError ? (
+          {actionError ? (
             <View accessibilityRole="alert" style={{ marginTop: 10, flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
               <View style={{ height: 20, justifyContent: 'center' }}><AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.warn} /></View>
-              <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.warn }}>{addError}</Text>
+              <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.warn }}>{actionError}</Text>
             </View>
           ) : null}
           <Note style={{ marginTop: 10 }}>
@@ -185,14 +182,13 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
       <ConfirmDialog
         visible={ask === 'out'}
         title={`${host} からサインアウトしますか？`}
-        body={`使用中の接続（${host}${snap.username ? ` / ${snap.username}` : ''}）だけをサインアウトします。ほかに保存したサーバーは残ります。\n${signOutBody(snap)}`}
+        body={`使用中の接続（${host}${snap.username ? ` / ${snap.username}` : ''}）の下書き・検索履歴・通知の登録も削除します。ほかの接続先は残ります。\n${signOutBody(snap)}`}
         confirmLabel="サインアウト"
         confirmIcon="log-out"
         onCancel={() => setAsk(null)}
         onConfirm={() => {
           setAsk(null);
-          requestSignInEntry();
-          void client.signOut().catch(() => { clearSignInEntryRequest(); });
+          void client.signOut().catch(() => { if (mounted.current) setActionError('サインアウトできませんでした。'); });
         }}
       />
     </View>

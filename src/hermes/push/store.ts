@@ -209,15 +209,11 @@ export function reconcilePushNative(
     try {
       creds = scope ? await pushStore.load(scope) : null;
     } catch { creds = null; }
-    let state: PushNativeContext = { previewEnabled: true, mutedProfiles: [] };
+    let state: PushNativeContext = { previewEnabled: false, mutedProfiles: [] };
     try { state = await context(scope); } catch { /* use safe defaults / clear below */ }
     if (!nativeAllowed(scope)) return;
-    if (!creds) {
-      await Promise.allSettled([native?.clearConfig?.(), native?.clearMutedProfiles?.()]);
-      return;
-    }
     await Promise.allSettled([native?.clearConfig?.(), native?.clearMutedProfiles?.()]);
-    if (!nativeAllowed(scope)) return;
+    if (!creds || !nativeAllowed(scope)) return;
     await native?.setConfig?.(creds.previewKey, creds.installId, state.previewEnabled);
     if (!nativeAllowed(scope)) return;
     if (native?.setMutedProfiles) await native.setMutedProfiles(creds.installId, state.mutedProfiles);

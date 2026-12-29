@@ -4,9 +4,6 @@ import { mock } from 'bun:test';
 import {
   appEntry, authEntry, classifyServerInput, setupPrompt, shouldShowOnboarding, shouldShowWelcomeRevisit,
 } from '../src/features/auth/onboarding';
-import {
-  clearSignInEntryRequest, isSignInEntryRequested, requestAddServer, requestSignInEntry,
-} from '../src/features/auth/add-server';
 import { enterDemoAccount } from '../src/storage/account-data';
 
 const first = { state: 'signed_out', origin: null, onboardingSeen: false, prefsLoaded: true } as const;
@@ -36,15 +33,6 @@ assert.equal(authEntry(revisit), 'welcome');
 assert.equal(authEntry({ ...revisit, addingServer: true }), 'signin');
 assert.equal(authEntry({ ...first, addingServer: true }), 'signin');
 assert.equal(authEntry({ state: 'auth_expired', origin: 'https://my-pc.ts.net', onboardingSeen: true, prefsLoaded: true }), 'signin');
-assert.equal(isSignInEntryRequested(), false);
-requestAddServer();
-assert.equal(isSignInEntryRequested(), true);
-clearSignInEntryRequest();
-assert.equal(isSignInEntryRequested(), false);
-requestSignInEntry();
-assert.equal(isSignInEntryRequested(), true);
-clearSignInEntryRequest();
-
 const real = { state: 'connected', demo: false, devAttach: false } as const;
 assert.equal(appEntry('intro', real), 'ready');
 assert.equal(appEntry('intro', { ...real, demo: true }), 'main');

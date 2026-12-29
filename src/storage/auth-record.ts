@@ -55,14 +55,14 @@ export interface UpsertResult {
   created: boolean;
 }
 
-/** Backwards-compatible single-auth surface used by existing injected test fakes. */
+/** Convenience accessors for the active credentials. */
 export interface AuthStorage {
   load(): Promise<StoredAuth | null>;
   save(auth: StoredAuth): Promise<void>;
   clear(): Promise<void>;
 }
 
-/** Multi-connection secure storage. Implemented by authStore; optional on legacy fakes. */
+/** Per-connection secure storage. */
 export interface ConnectionStorage extends AuthStorage {
   loadConnections(): Promise<ConnectionIndex>;
   loadActiveConnection(): Promise<ActiveConnection | null>;
@@ -74,7 +74,6 @@ export interface ConnectionStorage extends AuthStorage {
   updateConnection(connectionId: string, patch: ConnectionPatch): Promise<ServerConnection | null>;
   activateConnection(connectionId: string | null): Promise<ActiveConnection | null>;
   removeConnection(connectionId: string): Promise<ServerConnection | null>;
-  removeActiveConnection(): Promise<ServerConnection | null>;
 }
 
 export interface SecureStoreLike {
@@ -147,7 +146,7 @@ function validScope(scope: unknown, origin: string): scope is string | null {
 export function authMatchesConnection(auth: StoredAuth, connection: Pick<ServerConnection, 'origin' | 'username' | 'scope'>): boolean {
   if (auth.origin !== connection.origin || auth.username !== connection.username) return false;
   const scope = authScope(auth);
-  return scope === connection.scope || (scope === null && connection.scope === null);
+  return scope === connection.scope;
 }
 
 /** Parses and validates saved server metadata, dropping tampered entries and duplicate IDs/scopes. */
@@ -200,17 +199,6 @@ export function serializeConnectionIndex(index: ConnectionIndex): string {
   });
 }
 
-/** Deterministic, SecureStore-safe ID for the one-time legacy `hermate.auth.v1` migration. */
-export function legacyConnectionId(identity: string): string {
-  let a = 0x811c9dc5, b = 0x9e3779b9;
-  for (let i = 0; i < identity.length; i++) {
-    const code = identity.charCodeAt(i);
-    a = Math.imul(a ^ code, 16777619);
-    b = Math.imul(b ^ code, 2246822519);
-  }
-  return `srv-legacy-${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
-}
-
 export function newConnectionId(existing: Iterable<string> = []): string {
   const taken = new Set(existing);
   for (;;) {
@@ -218,152 +206,4 @@ export function newConnectionId(existing: Iterable<string> = []): string {
     const id = 'srv-' + (random ? random.slice(0, 24) : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`);
     if (isValidConnectionId(id) && !taken.has(id)) return id;
   }
-}
-
-/**
- * Adapter for existing injected test fakes that only implement load/save/clear.
- * Keeps multi-connection metadata in memory for that client; the single legacy slot always holds
- * the active connection's auth. Real apps use authStore (per-ID SecureStore records).
- */
-export function createLegacyConnectionStorage(storage: AuthStorage): ConnectionStorage {
-  const connections: ServerConnection[] = [];
-  const auths = new Map<string, StoredAuth>();
-  let activeId: string | null = null;
-  let ready: Promise<void> | null = null;
-
-  const ensure = () => {
-    if (!ready) {
-      ready = (async () => {
-        const auth = await storage.load();
-        if (!auth) return;
-        const scope = authScope(auth);
-        const id = legacyConnectionId(scope ?? `${auth.origin}|${auth.username}`);
-        if (!connections.some(c => c.id === id)) {
-          connections.push({ id, name: connectionName(auth.origin), kind: 'hermes', origin: auth.origin,
-            username: auth.username, scope, lastConnectedAt: null });
-        }
-        auths.set(id, auth);
-        activeId = id;
-      })().catch(error => { ready = null; throw error; });
-    }
-    return ready;
-  };
-
-  const find = (id: string) => connections.find(c => c.id === id);
-
-  const api: ConnectionStorage = {
-    async loadConnections() {
-      await ensure();
-      return { version: 1, activeConnectionId: activeId, connections: connections.map(c => ({ ...c })) };
-    },
-    async loadActiveConnection() {
-      await ensure();
-      if (!activeId) return null;
-      const connection = find(activeId);
-      if (!connection) return null;
-      const auth = auths.get(activeId) ?? null;
-      return { connection: { ...connection }, auth };
-    },
-    async loadAuth(connectionId) {
-      await ensure();
-      return find(connectionId) ? auths.get(connectionId) ?? null : null;
-    },
-    async saveAuth(connectionId, auth) {
-      await ensure();
-      const connection = find(connectionId);
-      if (!connection || !authMatchesConnection(auth, connection)) return false;
-      auths.set(connectionId, auth);
-      if (connectionId === activeId) await storage.save(auth);
-      return true;
-    },
-    async clearAuth(connectionId) {
-      await ensure();
-      if (!find(connectionId)) return;
-      auths.delete(connectionId);
-      if (connectionId === activeId) await storage.clear();
-    },
-    async upsertConnection(input, options = {}) {
-      await ensure();
-      const origin = input.origin;
-      if (validateGatewayOrigin(origin).origin !== origin) throw Error('Invalid gateway origin');
-      if (options.auth && (options.auth.origin !== input.origin || options.auth.username !== input.username ||
-          authScope(options.auth) !== input.scope)) throw Error('Auth does not match connection');
-      const existing = connections.find(c => input.scope !== null
-        ? c.scope === input.scope
-        : c.scope === null && c.origin === input.origin && c.username === input.username);
-      const created = !existing;
-      const connection: ServerConnection = existing ? {
-        ...existing, origin, username: input.username, scope: input.scope,
-        kind: input.kind ?? existing.kind,
-        name: input.name?.trim() || existing.name,
-        lastConnectedAt: input.lastConnectedAt !== undefined ? input.lastConnectedAt : existing.lastConnectedAt,
-      } : {
-        id: newConnectionId(connections.map(c => c.id)),
-        name: input.name?.trim() || connectionName(origin),
-        kind: input.kind ?? 'hermes', origin, username: input.username, scope: input.scope,
-        lastConnectedAt: input.lastConnectedAt ?? null,
-      };
-      if (existing) connections[connections.indexOf(existing)] = connection;
-      else connections.push(connection);
-      if (options.auth) auths.set(connection.id, options.auth);
-      if (options.active) activeId = connection.id;
-      if (options.auth && connection.id === activeId) await storage.save(options.auth);
-      return { connection: { ...connection }, created };
-    },
-    async updateConnection(connectionId, patch) {
-      await ensure();
-      const index = connections.findIndex(c => c.id === connectionId);
-      if (index < 0) return null;
-      const existing = connections[index];
-      const updated: ServerConnection = {
-        ...existing,
-        ...(patch.name !== undefined ? { name: patch.name.trim() || existing.name } : {}),
-        ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
-        ...(patch.lastConnectedAt !== undefined ? { lastConnectedAt: patch.lastConnectedAt } : {}),
-      };
-      connections[index] = updated;
-      return { ...updated };
-    },
-    async activateConnection(connectionId) {
-      await ensure();
-      if (connectionId === null) { activeId = null; return null; }
-      const connection = find(connectionId);
-      if (!connection) return null;
-      activeId = connectionId;
-      const auth = auths.get(connectionId) ?? null;
-      if (auth) await storage.save(auth);
-      else await storage.clear();
-      return { connection: { ...connection }, auth };
-    },
-    async removeConnection(connectionId) {
-      await ensure();
-      const index = connections.findIndex(c => c.id === connectionId);
-      if (index < 0) return null;
-      const [removed] = connections.splice(index, 1);
-      auths.delete(connectionId);
-      if (activeId === connectionId) {
-        activeId = null;
-        await storage.clear();
-      }
-      return removed;
-    },
-    async removeActiveConnection() {
-      await ensure();
-      return activeId ? api.removeConnection(activeId) : null;
-    },
-    async load() {
-      await ensure();
-      return activeId ? auths.get(activeId) ?? null : null;
-    },
-    async save(auth) {
-      const scope = authScope(auth);
-      await api.upsertConnection({ origin: auth.origin, username: auth.username, scope }, { auth, active: true });
-    },
-    async clear() {
-      await ensure();
-      if (activeId) await api.removeConnection(activeId);
-      else await storage.clear();
-    },
-  };
-  return api;
 }

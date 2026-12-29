@@ -437,11 +437,11 @@ export async function syncRelayDevice(deps: PushDeps, token?: string): Promise<s
     if (now.demo) return null;
     const credScope = scopeOf(creds);
     if (generation === stopGeneration && now.scope && now.scope === credScope) return null;
-    if (now.scope !== null) {
+    if (account.scope || now.scope) {
       // Switching accounts keeps the other account's saved registration; only a removed/signed-out target or a
       // registration whose local credentials are gone is unregistered.
-      const still = await deps.store.load(credScope).catch(() => null);
-      if (still && scopeOf(still) === credScope) return null;
+      const still = await deps.store.load(credScope);
+      if (still?.deviceId === creds.deviceId && still.installKey === creds.installKey) return null;
     }
     await unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
     return null;

@@ -56,7 +56,13 @@ mock.module('../src/storage/drafts-store', () => ({ drafts: {
   removeScope: async (scope: string | null) => { removed.push(scope); },
 } }));
 const auth = { origin: 'https://gateway', username: 'alice', mode: 'cookie' as const, cookies: {} };
-const authStore = { load: async (): Promise<typeof auth | null> => auth, clear: async () => {} };
+const { scopeOf } = await import('../src/storage/account-scope');
+const scopeA = scopeOf(auth);
+const connection = { id: 'a', origin: auth.origin, username: auth.username, scope: scopeA, kind: 'hermes' };
+const authStore = {
+  loadActiveConnection: async (): Promise<unknown> => ({ auth, connection }),
+  removeConnection: async () => connection,
+};
 mock.module('../src/storage/auth-store', () => ({ authStore }));
 mock.module('../src/hermes/transport/ticket', () => ({ devTicket: noop }));
 mock.module('../src/hermes/native-auth-platform', () => ({ nativeAuth: undefined }));
@@ -72,9 +78,7 @@ const restoring = spyOn(HermesClient.prototype, 'restoreSession').mockImplementa
   return result;
 });
 const provider = HermesClientProvider({ children: null });
-const { scopeOf } = await import('../src/storage/account-scope');
 const { currentAccount } = await import('../src/storage/account-data');
-const scopeA = scopeOf(auth);
 await Bun.sleep(0);
 // The trusted restore updates the synchronous account scope (no purge); a failed second sign-in cannot adopt another.
 assert.equal(currentAccount().scope, scopeA);
@@ -94,13 +98,13 @@ assert.equal(reconnect.mock.calls.length, 1);
 unmount!();
 assert.equal(events.listenerCount('change'), 0);
 reconnect.mockRestore();
-authStore.load = async () => { throw Error('SecureStore unavailable'); };
+authStore.loadActiveConnection = async () => { throw Error('SecureStore unavailable'); };
 HermesClientProvider({ children: null });
 await Bun.sleep(0);
 unmount!();
 assert.equal(currentAccount().scope, null);
 assert.deepEqual(removed, [scopeA], 'unknown owner must not trigger cleanup');
-authStore.load = async () => null;
+authStore.loadActiveConnection = async () => null;
 HermesClientProvider({ children: null });
 await Bun.sleep(0);
 unmount!();

@@ -36,8 +36,6 @@ assert.match(gateLogic, /serverUpdateNotice\(version, kind\)/);
 assert.match(gateLogic, /serverBackendName\(options\.server\.backend \?\? fallbackKind\)/);
 const serverScreen = read('../src/features/settings/ServerScreen.tsx');
 const aboutScreen = read('../src/features/settings/AboutScreen.tsx');
-assert.match(serverScreen, /serverUpdateNotice\(snap\)/);
-assert.match(aboutScreen, /serverUpdateNotice\(snap\)/);
 assert.match(aboutScreen, /isNanoHermes\(snap\)/);
 assert.match(aboutScreen, /nano \? 'nanoHermes'/);
 
@@ -114,7 +112,7 @@ assert.match(savedServerAccessibilityLabel(hermesConn), /使用中/);
 assert.match(savedServerAccessibilityLabel(nanoConn), /nano\.local:9120/);
 assert.match(savedServerAccessibilityLabel(nanoConn), /nanoHermes/);
 assert.match(savedServerAccessibilityLabel(nanoConn), /タップして切り替え/);
-assert.equal(savedServerDeleteLabel(nanoConn), 'nano.local:9120 を削除');
+assert.equal(savedServerDeleteLabel(nanoConn), 'nano.local:9120（bob）を削除');
 assert.equal(canSwitchToConnection(hermesConn, 'connected'), false);
 assert.equal(canSwitchToConnection(hermesConn, 'auth_expired'), true, 'active expired row can retry restore');
 assert.equal(canSwitchToConnection(hermesConn, 'offline'), true);
@@ -127,7 +125,7 @@ assert.match(inactiveCopy.body, /nano\.local:9120/);
 assert.match(inactiveCopy.body, /この端末/);
 assert.match(inactiveCopy.body, /ローカルデータ/);
 assert.match(inactiveCopy.body, /下書き・検索履歴・通知の設定/);
-assert.match(inactiveCopy.body, /ほかの保存したサーバーも消えません/);
+assert.match(inactiveCopy.body, /ほかの接続先も残ります/);
 const activeCopy = deleteConnectionCopy(hermesConn);
 assert.match(activeCopy.title, /my-pc\.tailnet\.ts\.net:8444 からサインアウトして削除/);
 assert.match(activeCopy.body, /使用中の接続/);
@@ -148,7 +146,6 @@ assert.match(saved, /savedServerAccessibilityLabel\(connection\)/);
 assert.match(saved, /savedServerDeleteLabel\(connection\)/);
 assert.match(saved, /if \(snap\.demo\) return null/);
 assert.match(saved, /if \(snap\.demo\) \{\s*setItems\(\[\]\)/);
-assert.match(saved, /requestSignInEntry\(\)/);
 
 const signIn = read('../src/features/auth/SignInScreen.tsx');
 assert.match(signIn, /import \{ SavedServersList \} from '\.\.\/settings\/SavedServers'/);
@@ -159,9 +156,7 @@ assert.match(signIn, /serverOptionsLine\(options, restoredKind\)/);
 
 assert.match(serverScreen, /import \{ SavedServersList \}/);
 assert.match(serverScreen, /<SavedServersList heading="page" emptyText="保存したサーバーはありません"/);
-assert.match(serverScreen, /requestAddServer\(\)/);
 assert.match(serverScreen, /client\.beginAddConnection\(\)/);
-assert.match(serverScreen, /requestSignInEntry\(\)/);
 assert.match(serverScreen, /別のサーバーを追加/);
 assert.match(serverScreen, /使用中のサーバーからサインアウト/);
 assert.match(serverScreen, /使用中の接続（/);
@@ -174,7 +169,5 @@ assert.doesNotMatch(serverScreen, /setAsk\('switch'\)|signOutBody\(snap, true\)|
 const appNav = read('../src/navigation/AppNavigator.tsx');
 assert.match(appNav, /authEntry\(initial\)/);
 assert.match(appNav, /addingServer/);
-assert.match(appNav, /clearSignInEntryRequest\(\)/);
-assert.match(appNav, /isSignInEntryRequested\(\)/);
 
 console.log('nano UI: naming/warnings, capability gates, saved servers and add/sign-in entry checks passed');

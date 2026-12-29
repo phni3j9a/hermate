@@ -1,5 +1,6 @@
 // bun poc/test-client-lifecycle.ts — network access confined to the ephemeral fake below.
 import assert from 'node:assert/strict';
+import { mock } from 'bun:test';
 import { HermesClient, isTestHttpWrite, normalizeOrigin, TEST_PROFILE_ONLY, type StoredAuth } from '../src/hermes/transport/client';
 
 assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by default');
@@ -74,12 +75,21 @@ const gateway = Bun.serve({
 let stored: StoredAuth | null = null, clears = 0;
 const saves: StoredAuth[] = [];
 const local = 'http://127.0.0.1:' + gateway.port;
-const options = {
-  storage: {
-    load: async () => stored,
-    save: async (value: StoredAuth) => { stored = value; saves.push(value); },
-    clear: async () => { stored = null; clears++; },
+const secure = new Map<string, string>();
+mock.module('expo-secure-store', () => ({
+  getItemAsync: async (key: string) => secure.get(key) ?? null,
+  setItemAsync: async (key: string, json: string) => {
+    secure.set(key, json);
+    if (key.startsWith('hermate.auth.v2.')) { stored = JSON.parse(json); saves.push(stored!); }
   },
+  deleteItemAsync: async (key: string) => {
+    secure.delete(key);
+    if (key.startsWith('hermate.auth.v2.')) { stored = null; clears++; }
+  },
+}));
+const { authStore } = await import('../src/storage/auth-store');
+const options = {
+  storage: authStore,
   fetchImpl: (async (input, init) => {
     const url = new URL(String(input));
     assert.equal(url.origin, origin);

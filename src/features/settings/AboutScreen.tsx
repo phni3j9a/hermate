@@ -54,7 +54,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const nano = isNanoHermes(snap);
-  const versionNotice = serverUpdateNotice(snap);
+  const versionNotice = serverUpdateNotice(snap.server?.version, snap.server?.backend ?? snap.kind);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const copy = () => {

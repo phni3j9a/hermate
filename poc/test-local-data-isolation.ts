@@ -77,7 +77,7 @@ const offline = (async (url: string, init: RequestInit) => {
 }) as unknown as typeof fetch;
 globalThis.fetch = offline;
 
-// Legacy unscoped local records migrate to the first trusted account and never touch other accounts later.
+// Never attribute unowned legacy data to an arbitrary new sign-in.
 const legacyBots = JSON.stringify({ v: 1, folders: [], notify: { bot: false }, seen: {}, sessionSeen: {}, collapsed: {}, recent: ['legacy bot'] });
 disk.set('hermate.chat.recentSearches.v1', JSON.stringify(['legacy search']));
 disk.set('hermate.bots.v1', legacyBots);
@@ -86,14 +86,15 @@ secure.set('hermate.lock.v1', 'on');
 secure.set('hermate.stepUpAuth.v1', 'on');
 await change(a);
 assert(!disk.has('hermate.chat.recentSearches.v1') && !disk.has('hermate.bots.v1'));
-assert.deepEqual(await recentTask(currentAccount()), ['legacy search']);
-assert.deepEqual((await bots.load()).recent, ['legacy bot']);
+assert.deepEqual(await recentTask(currentAccount()), []);
+assert.deepEqual((await bots.load()).recent, []);
+await recentTask(currentAccount(), () => ['Alice history']);
 assert.equal(cache, false);
 // Existing scoped data wins over a leftover legacy record.
 disk.set('hermate.chat.recentSearches.v1', JSON.stringify(['older']));
 await change(a);
 assert(!disk.has('hermate.chat.recentSearches.v1'));
-assert.deepEqual(await recentTask(currentAccount()), ['legacy search']);
+assert.deepEqual(await recentTask(currentAccount()), ['Alice history']);
 
 // `hermate.push.v1` migrates to a scope-keyed, SecureStore-safe record without any relay call.
 assert.match(pushKeyFor(a), /^hermate\.push\.v2\.[A-Za-z0-9_-]+$/);
@@ -297,9 +298,11 @@ drafts.open(idA).update({ text: 'draft A' });
 await drafts.flush();
 await pushStore.save(credsA);
 requests.length = 0;
+const { authStore } = await import('../src/storage/auth-store');
+await authStore.save({ ...alice, mode: 'cookie', cookies: { sid: 'offline' } });
 const client = new HermesClient({
   fetchImpl: offline, reconnectDelaysMs: [],
-  storage: { load: async () => ({ ...alice, mode: 'cookie' as const, cookies: { sid: 'offline' } }), save: async () => {}, clear: async () => {} },
+  storage: authStore,
   onAccountScopeChange: (scope) => {
     void switchAccount(scope, { storage, sweepCache() { cache = false; } });
     const account = currentAccount();

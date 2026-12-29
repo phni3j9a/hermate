@@ -472,8 +472,8 @@ try {
   failSecureSet = key => key === CONNECTIONS_KEY;
   await assert.rejects(rotClient.switchConnection(rotBId), /secure set failed/);
   failSecureSet = undefined;
-  assert.equal(rotClient.getSnapshot().state, 'signed_out');
-  assert.equal(rotClient.getSnapshot().connectionId, null);
+  assert.equal(rotClient.getSnapshot().state, 'connected');
+  assert.equal(rotClient.getSnapshot().connectionId, rotAId);
   assert.equal(indexOf().activeConnectionId, rotAId);
   assert.deepEqual(storedAuth(rotAId), rotAAuth);
   assert.deepEqual(storedAuth(rotBId), rotBAuth);

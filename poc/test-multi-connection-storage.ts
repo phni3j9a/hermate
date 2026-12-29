@@ -209,6 +209,7 @@ const indexOf = (data: Map<string, string>) => JSON.parse(data.get(CONNECTIONS_K
   // Auth cleanup failure after authoritative removal must not resurrect the server.
   fail.del.add(authKeyFor(c.connection.id));
   assert.equal((await store.removeConnection(c.connection.id))?.id, c.connection.id);
+  assert(!data.get(authKeyFor(c.connection.id)), 'failed deletion must still erase the credential');
   fail.del.clear();
   const fresh = createAuthStore({ ...data, getItemAsync: async k => data.get(k) ?? null, setItemAsync: async (k, v) => { data.set(k, v); }, deleteItemAsync: async k => { data.delete(k); } } as SecureStoreLike);
   assert(!(await fresh.loadConnections()).connections.some(x => x.id === c.connection.id));
@@ -253,14 +254,13 @@ const indexOf = (data: Map<string, string>) => JSON.parse(data.get(CONNECTIONS_K
   const serialized = serializeConnectionIndex(parsed);
   assert(!serialized.includes('cookies') && !serialized.includes('tampered-secret'));
 
-  // Corrupt index must not fall back to a leftover legacy record (no resurrection) or crash reads.
+  // Never overwrite a damaged or newer index, nor throw away the only possible recovery copy.
   data.set(CONNECTIONS_KEY, '{not json');
   data.set(LEGACY_AUTH_KEY, JSON.stringify(cookieAuth));
-  assert.deepEqual((await store.loadConnections()).connections, []);
-  assert.equal(await store.loadActiveConnection(), null);
-  assert.equal(await store.loadAuth(good.connection.id), null);
-  assert(!data.has(LEGACY_AUTH_KEY), 'corrupt authoritative index never re-imports legacy auth and cleans the stale key');
-  assert.deepEqual((await store.loadConnections()).connections, []);
+  await assert.rejects(store.loadActiveConnection(), /Invalid saved connection index/);
+  await assert.rejects(store.save(cookieAuth), /Invalid saved connection index/);
+  assert.equal(data.get(CONNECTIONS_KEY), '{not json');
+  assert(data.has(LEGACY_AUTH_KEY));
 }
 
 assert.equal(parseStoredAuth(JSON.stringify(cookieAuth))?.username, 'alice');

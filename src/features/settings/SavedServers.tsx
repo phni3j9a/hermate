@@ -8,7 +8,6 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { SavedConnection } from '../../storage/auth-record';
 import { fontStyle, useTheme } from '../../theme';
 import { backendKindLabel } from '../backend-features';
-import { clearSignInEntryRequest, requestSignInEntry } from '../auth/add-server';
 import {
   SAVED_DELETE_ERROR, SAVED_LOAD_ERROR, SAVED_SWITCH_ERROR, canSwitchToConnection, connectionHost,
   deleteConnectionCopy, savedServerAccessibilityLabel, savedServerDeleteLabel,
@@ -19,16 +18,14 @@ export interface SavedServersListProps {
   disabled?: boolean;
   /** `page` matches 接続先's 18 dp section headings; `gate` matches SignIn's 14 dp field labels. */
   heading?: 'page' | 'gate';
-  title?: string;
   /** Shown when the list loaded successfully but is empty. Null hides the empty state on SignIn. */
   emptyText?: string | null;
-  onSwitched?: (connection: SavedConnection) => void;
-  onDeleted?: (connection: SavedConnection) => void;
 }
 
 export function SavedServersList({
-  disabled = false, heading = 'page', title = '保存したサーバー', emptyText = null, onSwitched, onDeleted,
+  disabled = false, heading = 'page', emptyText = null,
 }: SavedServersListProps) {
+  const title = '保存したサーバー';
   const { theme } = useTheme();
   const client = useHermesClient();
   const snap = useAuthState();
@@ -64,52 +61,20 @@ export function SavedServersList({
   }, [client, snap.demo]);
 
   useEffect(() => {
-    if (snap.demo) {
-      setItems([]);
-      setLoadFailed(false);
-      return;
-    }
     void load();
-  }, [load, snap.connectionId, snap.state]);
+  }, [load, snap.connectionId, snap.state, snap.kind]);
 
-  const switchTo = async (connection: SavedConnection) => {
-    if (disabled || busyId || !canSwitchToConnection(connection, snap.state)) return;
-    setBusyId(connection.id);
-    setActionError(null);
-    try {
-      const ok = await client.switchConnection(connection.id);
-      if (!mounted.current) return;
-      if (!ok) setActionError(SAVED_SWITCH_ERROR);
-      else {
-        onSwitched?.(connection);
-        await load();
-      }
-    } catch {
-      if (mounted.current) setActionError(SAVED_SWITCH_ERROR);
-    } finally {
-      if (mounted.current) setBusyId(null);
-    }
-  };
-
-  const remove = async (connection: SavedConnection) => {
+  const act = async (connection: SavedConnection, remove = false) => {
     setAskDelete(null);
-    if (disabled || busyId) return;
+    if (disabled || busyId || (!remove && !canSwitchToConnection(connection, snap.state))) return;
     setBusyId(connection.id);
     setActionError(null);
-    if (connection.active) requestSignInEntry();
     try {
-      const ok = await client.deleteConnection(connection.id);
-      if (!mounted.current) return;
-      if (!ok) {
-        if (connection.active) clearSignInEntryRequest();
-        setActionError(SAVED_DELETE_ERROR);
-      } else {
-        onDeleted?.(connection);
-        await load();
-      }
+      const ok = remove ? await client.deleteConnection(connection.id) : await client.switchConnection(connection.id);
+      if (!ok) throw Error('Missing connection');
+      if (mounted.current) await load();
     } catch {
-      if (connection.active) clearSignInEntryRequest();
-      if (mounted.current) setActionError(SAVED_DELETE_ERROR);
+      if (mounted.current) setActionError(remove ? SAVED_DELETE_ERROR : SAVED_SWITCH_ERROR);
     } finally {
       if (mounted.current) setBusyId(null);
     }
@@ -161,7 +126,7 @@ export function SavedServersList({
                     accessibilityLabel={savedServerAccessibilityLabel(connection)}
                     accessibilityState={{ selected: connection.active, disabled: rowDisabled, busy }}
                     disabled={rowDisabled}
-                    onPress={() => void switchTo(connection)}
+                    onPress={() => void act(connection)}
                     style={{ flex: 1, minHeight: 58, paddingVertical: 8, paddingHorizontal: 2, flexDirection: 'row', alignItems: 'center', gap: 10 }}
                   >
                     <AppIcon name="server" size={20} strokeWidth={2} color={theme.fg} />
@@ -214,7 +179,7 @@ export function SavedServersList({
         confirmLabel={askDelete?.active ? 'サインアウトして削除' : '削除する'}
         confirmIcon="trash-2"
         onCancel={() => setAskDelete(null)}
-        onConfirm={() => { if (askDelete) void remove(askDelete); }}
+        onConfirm={() => { if (askDelete) void act(askDelete, true); }}
       />
     </View>
   );

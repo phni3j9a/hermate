@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { currentAccount } from './account-data';
 import {
   authKeyFor, authMatchesConnection, authScope, CONNECTIONS_KEY, connectionName, emptyConnectionIndex,
-  isValidConnectionId, LEGACY_AUTH_KEY, legacyConnectionId, newConnectionId, parseConnectionIndex, parseStoredAuth,
+  isValidConnectionId, LEGACY_AUTH_KEY, newConnectionId, parseConnectionIndex, parseStoredAuth,
   serializeConnectionIndex, type ActiveConnection, type ConnectionIndex, type ConnectionInput, type ConnectionPatch,
   type ConnectionStorage, type SecureStoreLike, type ServerConnection, type StoredAuth, type UpsertResult,
 } from './auth-record';
@@ -20,15 +20,17 @@ export function createAuthStore(secure: SecureStoreLike): ConnectionStorage {
       secure.getItemAsync(LEGACY_AUTH_KEY),
     ]);
     if (rawIndex !== null) {
+      const index = parseConnectionIndex(rawIndex);
+      if (!index) throw Error('Invalid saved connection index');
       // A leftover legacy key after a partial migration is stale; removing it cannot resurrect a deleted server.
       if (rawLegacy !== null) await secure.deleteItemAsync(LEGACY_AUTH_KEY).catch(() => {});
-      return parseConnectionIndex(rawIndex) ?? emptyConnectionIndex();
+      return index;
     }
     if (rawLegacy === null) return emptyConnectionIndex();
     const auth = parseStoredAuth(rawLegacy);
     if (!auth) return emptyConnectionIndex();
     const scope = authScope(auth);
-    const id = legacyConnectionId(scope ?? `${auth.origin}|${auth.username}`);
+    const id = 'srv-legacy-v1'; // Only one v1 record ever existed; a retry must use the same key.
     const connection: ServerConnection = {
       id, name: connectionName(auth.origin), kind: 'hermes', origin: auth.origin, username: auth.username,
       scope, lastConnectedAt: null,
@@ -127,18 +129,15 @@ export function createAuthStore(secure: SecureStoreLike): ConnectionStorage {
         activeConnectionId: options.active ? connection.id : index.activeConnectionId,
         connections,
       };
-      if (options.auth) {
-        try {
-          await secure.setItemAsync(authKeyFor(connection.id), JSON.stringify(options.auth));
-        } catch (error) {
-          throw error;
-        }
-      }
+      const key = authKeyFor(connection.id);
+      const previous = existing && options.auth ? await secure.getItemAsync(key) : null;
+      if (options.auth) await secure.setItemAsync(key, JSON.stringify(options.auth));
       try {
         await writeIndex(next);
       } catch (error) {
-        // Do not leave an unreferenced secret behind when creating a brand-new connection failed midway.
-        if (created && options.auth) await secure.deleteItemAsync(authKeyFor(connection.id)).catch(() => {});
+        // A failed re-login must not replace a working cookie with one about to be logged out.
+        if (previous) await secure.setItemAsync(key, previous);
+        else if (options.auth) await secure.deleteItemAsync(key);
         throw error;
       }
       return { connection, created };
@@ -186,14 +185,9 @@ export function createAuthStore(secure: SecureStoreLike): ConnectionStorage {
         activeConnectionId: index.activeConnectionId === connectionId ? null : index.activeConnectionId,
         connections: index.connections.filter(c => c.id !== connectionId),
       });
-      await secure.deleteItemAsync(authKeyFor(connectionId)).catch(() => {});
+      const key = authKeyFor(connectionId);
+      await secure.deleteItemAsync(key).catch(() => secure.setItemAsync(key, ''));
       return connection;
-    },
-    async removeActiveConnection() {
-      if (isDemo()) return null;
-      const index = await readIndex();
-      if (!index.activeConnectionId) return null;
-      return api.removeConnection(index.activeConnectionId);
     },
     // Legacy single-record compatibility for existing callers/tests.
     async load() {

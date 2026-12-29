@@ -5,12 +5,7 @@ import { backendKindLabel } from '../backend-features';
 
 /** Host and explicit port from an origin ("my-pc.tailnet.ts.net:8444"), falling back to the saved name. */
 export function connectionHost(connection: Pick<SavedConnection, 'origin' | 'name'>): string {
-  const origin = connection.origin?.trim();
-  if (origin) {
-    const match = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]+@)?(\[[^\]]+\]|[^:/?#]+)(?::(\d+))?/i.exec(origin);
-    if (match) return match[2] ? `${match[1]}:${match[2]}` : match[1];
-  }
-  return connection.name?.trim() || origin || '';
+  return connection.origin ? new URL(connection.origin).host : connection.name;
 }
 
 /** One-tap switch is available for every inactive row, and for an active row that is not currently connected. */
@@ -27,8 +22,8 @@ export function savedServerAccessibilityLabel(connection: Pick<SavedConnection, 
   ].join('、');
 }
 
-export function savedServerDeleteLabel(connection: Pick<SavedConnection, 'origin' | 'name'>): string {
-  return `${connectionHost(connection)} を削除`;
+export function savedServerDeleteLabel(connection: Pick<SavedConnection, 'origin' | 'name' | 'username'>): string {
+  return `${connectionHost(connection)}（${connection.username}）を削除`;
 }
 
 export interface DeleteConnectionCopy { title: string; body: string }
@@ -43,7 +38,7 @@ export function deleteConnectionCopy(
   const body = [
     `この端末に保存した ${who} の接続情報とローカルデータ（下書き・検索履歴・通知の設定）を削除します。この操作は元に戻せません。`,
     connection.active ? '使用中の接続なので、サインアウトしてから削除します。' : '',
-    'サーバー上の会話やエージェントは残り、ほかの保存したサーバーも消えません。',
+    'サーバー上の会話やエージェントは残り、ほかの接続先も残ります。',
   ].filter(Boolean).join('\n');
   return { title, body };
 }

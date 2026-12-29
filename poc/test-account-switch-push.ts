@@ -135,7 +135,7 @@ assert.deepEqual(nativeConfig, { previewKey: 'preview-b', installId: 'b'.repeat(
 assert.deepEqual(nativeMuted, { installId: 'b'.repeat(64), profiles: ['other-bot'] });
 
 // Detaching (adding another server) clears the native slot but keeps every saved connection and push registration.
-await client.detachConnection();
+await client.beginAddConnection();
 await until(() => currentAccount().scope === null);
 await until(() => nativeConfig === null && nativeMuted === null);
 assert(secure.has(pushKeyFor(scopeA)) && secure.has(pushKeyFor(scopeB)));

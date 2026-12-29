@@ -48,31 +48,9 @@ export function compareServerVersion(version: string | null | undefined): -1 | 0
   return prerelease ? -1 : 0;
 }
 
-export type ServerNoticeInput =
-  | string
-  | null
-  | undefined
-  | {
-      version?: string | null;
-      kind?: BackendKind;
-      backend?: BackendKind;
-      server?: { version?: string | null; backend?: BackendKind } | null;
-    };
-
-/**
- * Update advice for older Hermes Agent versions only. A nanoHermes connection is never warned using Hermes Agent's
- * version floor; legacy inputs keep the exact previous behaviour.
- */
-export function serverUpdateNotice(input: ServerNoticeInput, kind?: BackendKind): string | null {
-  let version: string | null | undefined;
-  let backend: BackendKind | undefined = kind;
-  if (input && typeof input === 'object') {
-    version = input.server?.version ?? input.version;
-    backend = input.kind ?? input.backend ?? input.server?.backend ?? kind;
-  } else {
-    version = input;
-  }
-  if (backend === 'nanohermes') return null;
+/** The Hermes Agent version floor does not apply to nanoHermes. */
+export function serverUpdateNotice(version: string | null | undefined, kind?: BackendKind): string | null {
+  if (kind === 'nanohermes') return null;
   return compareServerVersion(version) === -1
     ? `Hermes Agent v${MIN_SERVER_VERSION} 以上への更新をおすすめします。`
     : null;
