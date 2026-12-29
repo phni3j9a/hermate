@@ -1,6 +1,7 @@
 // Pure presentation logic for the Settings group (Settings, Server, About and Push): wording derived from the
 // real snapshot / PushStatus, never invented values. No React Native imports, so `bun poc/test-settings-*.ts`
 // can check every state without a device.
+import { MIN_SERVER_VERSION } from './app-info';
 
 export type NotifyKey = 'reply' | 'ask' | 'routine';
 
@@ -26,6 +27,30 @@ export function lockSummary(settings: LockSummarySettings | null): string | null
 /** "0.1.0 (26)" when Android gives a versionCode, else the version as is. */
 export function versionLabel(appVersion: string, build?: string | number | null): string {
   return build == null ? appVersion : `${appVersion} (${build})`;
+}
+
+const minimumVersion = MIN_SERVER_VERSION.split('.').map(Number);
+
+/** Compare /api/status with the stable baseline. Build metadata and the Hermes release date don't affect precedence. */
+export function compareServerVersion(version: string | null | undefined): -1 | 0 | 1 | null {
+  if (typeof version !== 'string') return null;
+  const match = /^v?(\d+\.\d+\.\d+)(?:-([\da-z-]+(?:\.[\da-z-]+)*))?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?(?:\s*\(\d{4}\.\d{1,2}\.\d{1,2}\))?$/i.exec(version.trim());
+  if (!match) return null;
+  const core = match[1].split('.'), prerelease = match[2];
+  // SemVer forbids leading zeroes in numeric release and prerelease identifiers.
+  if (core.some(part => /^0\d/.test(part)) || prerelease?.split('.').some(part => /^0\d+$/.test(part))) return null;
+  const parts = core.map(Number);
+  if (!parts.every(Number.isSafeInteger)) return null;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] !== minimumVersion[i]) return parts[i] < minimumVersion[i] ? -1 : 1;
+  }
+  return prerelease ? -1 : 0;
+}
+
+export function serverUpdateNotice(version: string | null | undefined): string | null {
+  return compareServerVersion(version) === -1
+    ? `Hermes Agent v${MIN_SERVER_VERSION} 以上への更新をおすすめします。`
+    : null;
 }
 
 export interface DiagnosticsInput {

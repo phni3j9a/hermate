@@ -16,6 +16,7 @@ let authority = '/x/profiles/hermate-test', ticketStatus = 200, logoutCookie: st
 let closePeer = () => {}, sendEvent = () => {};
 let stallDescribe = false;
 let serverVersion: unknown = '1.2';
+let socketThrows = 0;
 const gateway = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(req, server) {
@@ -88,6 +89,7 @@ const options = {
   }) as typeof fetch,
   createSocket: (url: string, protocols: string[]) => {
     assert.equal(url, origin.replace('https:', 'wss:') + '/api/ws');
+    if (socketThrows > 0) { socketThrows--; throw Error('socket constructor failed'); }
     return new WebSocket(local.replace('http:', 'ws:') + '/api/ws', protocols);
   },
   reconnectDelaysMs: [20, 20],
@@ -278,6 +280,27 @@ try {
     await usb.signOut();
   } finally {
     usb.dispose();
+  }
+  // Version guidance must not affect login, session restore or automatic reconnect.
+  for (const version of ['1.1.1', 'unknown', '']) {
+    serverVersion = version;
+    await prod.signIn(origin, auth.username, password);
+    assert.equal(prod.getSnapshot().state, 'connected');
+    assert.equal(prod.getSnapshot().server?.version, version);
+    prod.dispose();
+    assert(await prod.restoreSession());
+    await until(() => prod.getSnapshot().state === 'connected' && prod.getSnapshot().server?.version === version);
+
+    // A socket constructor throw must not wedge the client or reuse the failed dial's ticket.
+    const beforeRetry = minted.length;
+    socketThrows = 1;
+    closePeer();
+    await until(() => minted.length >= beforeRetry + 2 && prod.getSnapshot().state === 'connected');
+    assert.equal(minted.length, beforeRetry + 2);
+    assert(!redeemed.includes(minted[beforeRetry]));
+    assert.equal(redeemed.at(-1), minted.at(-1));
+    assert.deepEqual(await prod.readRpc('profiles.list'), { profiles: [{ name: 'hermate-test' }] });
+    await prod.signOut();
   }
   console.log('test-client-lifecycle: all assertions passed');
 } finally {

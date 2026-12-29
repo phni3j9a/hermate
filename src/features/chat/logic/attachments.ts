@@ -1,4 +1,4 @@
-// D-ChatRich attachments without React Native: limits, labels, the Hermes v0.23.6 staging flow, and the
+// D-ChatRich attachments without React Native: limits, labels, the Hermes v1.1.2 staging flow, and the
 // attachments a stored user row carries in its text. Device access (pickers, file reads) is injected.
 //
 // The flow (Hermes Desktop parity, gateway/session_images.py + session_ancillary.py + session_ingress_media.py):

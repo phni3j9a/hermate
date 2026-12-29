@@ -1,4 +1,4 @@
-// Connectors (hosted apps through the Nous portal) and MCP servers on the gateway: Hermes v0.23.6 `connectors.*` and
+// Connectors (hosted apps through the Nous portal) and MCP servers on the gateway: Hermes v1.1.2 `connectors.*` and
 // `mcp.*`, plus the two browser sign-in flows (connect an app; MCP OAuth). Pure TS over HermesClient.readRpc/writeRpc,
 // so `bun poc/test-connectors-mcp.ts` drives it with a fake. Every call names its profile; under TEST_PROFILE_ONLY
 // writeRpc refuses any profile but the test one.

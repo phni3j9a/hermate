@@ -15,7 +15,7 @@ import { serverName } from '../connection';
 import { MainButton, Note, PageHead, PageSlab } from '../connectors/parts';
 import { KVList } from './rows';
 import { APP_VERSION, MIN_SERVER_VERSION } from './app-info';
-import { diagnosticsText, versionLabel } from './settings-logic';
+import { diagnosticsText, serverUpdateNotice, versionLabel } from './settings-logic';
 
 const build = Platform.OS === 'android' ? Constants.expoConfig?.android?.versionCode : undefined;
 const version = versionLabel(APP_VERSION, build);
@@ -51,6 +51,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
   const [licOpen, setLicOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const versionNotice = serverUpdateNotice(snap.server?.version);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const copy = () => {
@@ -86,6 +87,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
             { label: '接続中のサーバー', value: serverName(snap) ?? '—' },
             { label: '対応するサーバー', value: `${MIN_SERVER_VERSION} 以上` },
           ]} />
+          {versionNotice ? <Note icon="info" style={{ marginTop: 8 }}>{versionNotice}</Note> : null}
 
           <MainButton label="診断情報をコピー" icon="copy" tone="secondary" height={52}
             accessibilityLabel={copied ? '診断情報をコピー、コピーしました' : '診断情報をコピー'}

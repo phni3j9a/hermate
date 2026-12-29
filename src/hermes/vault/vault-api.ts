@@ -1,4 +1,4 @@
-// The Credential Vault on the gateway: Hermes v0.23.6 `vault.*` (tui_gateway/methods_vault.py). Pure TS over
+// The Credential Vault on the gateway: Hermes v1.1.2 `vault.*` (tui_gateway/methods_vault.py). Pure TS over
 // HermesClient.readRpc/writeRpc, so `bun poc/test-vault-providers.ts` drives it with a fake. Every call names its profile;
 // under TEST_PROFILE_ONLY writeRpc refuses any profile but the test one. vault.list / vault.sources return metadata only;
 // passwords, card fields, addresses and master passwords go out once (vault.add / vault.unlock) and never come back.

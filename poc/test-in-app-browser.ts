@@ -572,9 +572,6 @@ try {
   assert.match(acts[15], /"full":true/); // A failed act didn't deliver the inventory.
   handlePageMessage(tab, answer(lastToken, inventory));
   assert.deepEqual(await resultOf('recover'), inventory);
-  act('recover', 'elements', { session_id: 'unshown' });
-  await until(() => replies.filter(r => r.id === 'recover').length === 2);
-  assert.equal(replies.filter(r => r.id === 'recover')[1].error.code, 4404);
 
   act('failed-send');
   await until(() => acts.length === 17);
@@ -723,6 +720,10 @@ try {
   assert.deepEqual(await resultOf('disconnect-act'), { success: false,
     error: 'The connection dropped while this action was running, so it may already have happened. Call elements to check the page before retrying.' });
   store.show(null);
+  // v1.1.2 deduplicates answered IDs per socket. A new socket can reuse an ID in another session.
+  act('recover', 'elements', { session_id: 'unshown' });
+  await until(() => replies.filter(r => r.id === 'recover').length === 2);
+  assert.equal(replies.filter(r => r.id === 'recover')[1].error.code, 4404);
   for (const id of ['reload', 'click']) {
     const original = await reply(id);
     act(id, id, { ref: 'btn-send' });
@@ -746,9 +747,9 @@ try {
   assert.equal(navigation.length, 3);
   await Bun.sleep(0);
   assert.deepEqual([reads, clears, writes], [1, 0, []]); // demo never touches ownership
-  act('reload', 'reload');
-  await until(() => replies.filter(r => r.id === 'reload').length === 3);
-  assert.equal(replies.filter(r => r.id === 'reload')[2].error.code, 4404); // No replay cache across accounts.
+  act('back', 'back'); // Answered on the previous socket only. No replay cache across accounts.
+  await until(() => replies.filter(r => r.id === 'back').length === 2);
+  assert.equal(replies.filter(r => r.id === 'back')[1].error.code, 4404);
   leave();
   off();
   hideChat();
