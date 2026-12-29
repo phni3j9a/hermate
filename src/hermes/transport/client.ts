@@ -432,13 +432,7 @@ export class HermesClient {
     const endpoint = ticket ?? await this.session!.mintWsTicket(this.guard ? { profile: TEST_PROFILE } : undefined);
     this.check(g);
     this.endpoint = endpoint;
-    try {
-      await rpc.connect(endpoint.url);
-    } catch (e) {
-      // A socket factory that threw leaves the vendor client 'connecting' with no socket; it would never dial again.
-      if (g === this.generation && rpc.connectionState === 'connecting' && this.rpc === rpc) this.createRpc();
-      throw e;
-    }
+    await rpc.connect(endpoint.url);
     this.check(g);
     const runtime = await rpc.request<RuntimeDescribeResult>('runtime.describe');
     this.check(g);
