@@ -1,7 +1,12 @@
 // bun poc/test-onboarding.ts — 初回表示・設定の保存とデモ分離・セットアップ案内・URL 判定
 import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
-import { appEntry, classifyServerInput, setupPrompt, shouldShowOnboarding, shouldShowWelcomeRevisit } from '../src/features/auth/onboarding';
+import {
+  appEntry, authEntry, classifyServerInput, setupPrompt, shouldShowOnboarding, shouldShowWelcomeRevisit,
+} from '../src/features/auth/onboarding';
+import {
+  clearSignInEntryRequest, isSignInEntryRequested, requestAddServer, requestSignInEntry,
+} from '../src/features/auth/add-server';
 import { enterDemoAccount } from '../src/storage/account-data';
 
 const first = { state: 'signed_out', origin: null, onboardingSeen: false, prefsLoaded: true } as const;
@@ -22,6 +27,23 @@ assert.equal(shouldShowWelcomeRevisit({ ...revisit, prefsLoaded: false }), false
 for (const state of ['auth_expired', 'connecting', 'connected', 'reconnecting', 'offline'] as const) {
   assert.equal(shouldShowWelcomeRevisit({ ...revisit, state }), false, state);
 }
+
+// Adding a server or leaving the active server opens the sign-in form, never onboarding / welcome again.
+assert.equal(shouldShowOnboarding({ ...first, addingServer: true }), false);
+assert.equal(shouldShowWelcomeRevisit({ ...revisit, addingServer: true }), false);
+assert.equal(authEntry(first), 'intro');
+assert.equal(authEntry(revisit), 'welcome');
+assert.equal(authEntry({ ...revisit, addingServer: true }), 'signin');
+assert.equal(authEntry({ ...first, addingServer: true }), 'signin');
+assert.equal(authEntry({ state: 'auth_expired', origin: 'https://my-pc.ts.net', onboardingSeen: true, prefsLoaded: true }), 'signin');
+assert.equal(isSignInEntryRequested(), false);
+requestAddServer();
+assert.equal(isSignInEntryRequested(), true);
+clearSignInEntryRequest();
+assert.equal(isSignInEntryRequested(), false);
+requestSignInEntry();
+assert.equal(isSignInEntryRequested(), true);
+clearSignInEntryRequest();
 
 const real = { state: 'connected', demo: false, devAttach: false } as const;
 assert.equal(appEntry('intro', real), 'ready');

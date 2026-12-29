@@ -28,6 +28,8 @@ import { DEFAULT_WORKFLOW, allowedTargets, canCommentAndRequeue, canMove, normal
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
 import { useToast } from '../bots/Toast';
+import { supportsFeature } from '../backend-features';
+import { FeatureUnavailable } from '../FeatureUnavailable';
 import { Markdown } from '../chat/thread/Markdown';
 import { Field, Note, Notice } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
@@ -62,7 +64,15 @@ import { useKanbanSync } from './use-kanban-sync';
 
 type LoadKind = 'loading' | 'ready' | 'unsupported' | 'auth' | 'error';
 
-export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanTask'>) {
+export function KanbanTaskScreen(props: RootScreenProps<'KanbanTask'>) {
+  const snap = useAuthState();
+  if (!supportsFeature(snap, 'kanban')) {
+    return <FeatureUnavailable feature="kanban" onBack={() => props.navigation.goBack()} />;
+  }
+  return <KanbanTaskView {...props} />;
+}
+
+function KanbanTaskView({ navigation, route }: RootScreenProps<'KanbanTask'>) {
   const { taskId, board } = route.params;
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();

@@ -24,6 +24,7 @@ import type {
 } from '../../hermes/kanban/types';
 import { DEFAULT_WORKFLOW, normalizeWorkflow } from '../../hermes/kanban/workflow';
 import { currentAccount } from '../../storage/account-data';
+import { supportsFeature } from '../backend-features';
 import { noteBoardRead } from '../notifications/waiting-store';
 import { describeKanbanFailure } from './kanban-logic';
 import {
@@ -65,6 +66,8 @@ export interface KanbanController {
   refreshing: boolean;
   readOnly: boolean;
   connected: boolean;
+  /** False when a nanoHermes connection does not advertise nanohermes.kanban. */
+  supported: boolean;
   conflict: KanbanConflict | null;
   notice: string | null;
   modelOptions: KanbanModelProvider[] | null;
@@ -117,6 +120,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
 
   const api = useMemo(() => createKanbanApi(client, { board: () => boardRef.current }), [client]);
   useEffect(() => () => api.dispose(), [api]);
+  const backendSupported = supportsFeature(snap, 'kanban');
 
   const initialFilters = (): KanbanFilters => ({
     ...emptyKanbanFilters(), ...(presetAssignee ? { assignee: presetAssignee } : {}),
@@ -132,7 +136,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
   const [profiles, setProfiles] = useState<KanbanProfile[]>([]);
   const [orchestration, setOrchestration] = useState<KanbanOrchestration | null>(null);
   const [filters, setFiltersState] = useState<KanbanFilters>(initialFilters);
-  const [state, setState] = useState<KanbanLoadKind>('loading');
+  const [state, setState] = useState<KanbanLoadKind>(backendSupported ? 'loading' : 'unsupported');
   const [error, setError] = useState<KanbanError | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [guardReadOnly, setGuardReadOnly] = useState(false);
@@ -172,7 +176,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     setFiltersState(nextFilters);
     setBoards([]); setBoardSlug(''); setBoardData(null); setActiveWorkers([]); setWorkflow(DEFAULT_WORKFLOW);
     setAssignees([]); setProfiles([]); setOrchestration(null);
-    setState('loading'); setError(null); setRefreshing(false); setGuardReadOnly(false);
+    setState(supportsFeature(snapRef.current, 'kanban') ? 'loading' : 'unsupported'); setError(null); setRefreshing(false); setGuardReadOnly(false);
     setConflict(null); setNotice(null); setModelOptions(null); setModelOptionsError(null);
   }
 
@@ -180,6 +184,10 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
 
   const load = useCallback(async (isCurrent?: () => boolean) => {
     if (!connected) return;
+    if (!supportsFeature(snapRef.current, 'kanban')) {
+      setState('unsupported');
+      return;
+    }
     const n = ++seq.current;
     const owner = currentAccount();
     const snapshot = snapRef.current;
@@ -543,6 +551,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     refreshing,
     readOnly,
     connected,
+    supported: backendSupported,
     conflict,
     notice,
     modelOptions,

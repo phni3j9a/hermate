@@ -1,6 +1,7 @@
 // Pure presentation logic for the Settings group (Settings, Server, About and Push): wording derived from the
 // real snapshot / PushStatus, never invented values. No React Native imports, so `bun poc/test-settings-*.ts`
 // can check every state without a device.
+import type { BackendKind } from '../../storage/auth-record';
 import { MIN_SERVER_VERSION } from './app-info';
 
 export type NotifyKey = 'reply' | 'ask' | 'routine';
@@ -47,7 +48,31 @@ export function compareServerVersion(version: string | null | undefined): -1 | 0
   return prerelease ? -1 : 0;
 }
 
-export function serverUpdateNotice(version: string | null | undefined): string | null {
+export type ServerNoticeInput =
+  | string
+  | null
+  | undefined
+  | {
+      version?: string | null;
+      kind?: BackendKind;
+      backend?: BackendKind;
+      server?: { version?: string | null; backend?: BackendKind } | null;
+    };
+
+/**
+ * Update advice for older Hermes Agent versions only. A nanoHermes connection is never warned using Hermes Agent's
+ * version floor; legacy inputs keep the exact previous behaviour.
+ */
+export function serverUpdateNotice(input: ServerNoticeInput, kind?: BackendKind): string | null {
+  let version: string | null | undefined;
+  let backend: BackendKind | undefined = kind;
+  if (input && typeof input === 'object') {
+    version = input.server?.version ?? input.version;
+    backend = input.kind ?? input.backend ?? input.server?.backend ?? kind;
+  } else {
+    version = input;
+  }
+  if (backend === 'nanohermes') return null;
   return compareServerVersion(version) === -1
     ? `Hermes Agent v${MIN_SERVER_VERSION} 以上への更新をおすすめします。`
     : null;

@@ -5,6 +5,7 @@ import { apiKeyGroups, keyUse } from '../../hermes/vault/providers-api';
 import { currentAccount } from '../../storage/account-data';
 import { matchAgents, matchGroups, searchAgents } from '../bots/search-logic';
 import { searchAgentChats } from '../bots/search-messages';
+import { supportsFeature } from '../backend-features';
 import { useApps, useMcpServers } from '../connectors/use-connectors';
 import { useGroups } from '../groups/group-parts';
 import { useEnvKeys, useVault, useVaultSources } from '../vault/use-vault';
@@ -35,6 +36,7 @@ const offline = 'サーバーにつながっていません';
 export function useHubSearch(active: boolean, query: string, category: Category) {
   const client = useHermesClient(), auth = useAuthState();
   const connected = auth.state === 'connected';
+  const groupsSupported = supportsFeature(auth, 'groups');
   const groups = useGroups(), profiles = useProfiles();
   const enabled = active && connected && !!query;
   const includeAgents = enabled && (category === 'all' || category === 'agents');
@@ -44,7 +46,7 @@ export function useHubSearch(active: boolean, query: string, category: Category)
     return { data: hits, failed };
   }, [client, agentsList, query]));
 
-  const rooms = useSearchTask(includeAgents, useCallback(async () => ({ data: await groups.list() }), [groups]), 0);
+  const rooms = useSearchTask(includeAgents && groupsSupported, useCallback(async () => ({ data: await groups.list() }), [groups]), 0);
   const agents: Results = {
     data: !query || category === 'connectors' ? [] : [
       ...matchAgents(agentsList, query).map(({ row, name, tag }): Result =>

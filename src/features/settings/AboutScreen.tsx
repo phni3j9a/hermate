@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, HeaderBack, PressableRow, ScreenHeader, useHeaderPad } from '../../components';
 import { PRIVACY_POLICY_URL } from '../../config/release';
 import { useAuthState } from '../../hermes/client-context';
+import { isNanoHermes } from '../../hermes/transport/client';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { serverName } from '../connection';
@@ -52,7 +53,8 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
   const [licOpen, setLicOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const versionNotice = serverUpdateNotice(snap.server?.version);
+  const nano = isNanoHermes(snap);
+  const versionNotice = serverUpdateNotice(snap);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const copy = () => {
@@ -81,12 +83,12 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
           </View>
 
           <Note icon="info" style={{ marginTop: 10 }}>
-            {'自分の Hermes Agent に接続して使う、\n非公式のアプリです。'}
+            {nano ? '自分の nanoHermes に接続して使う、\n非公式のアプリです。' : '自分の Hermes Agent に接続して使う、\n非公式のアプリです。'}
           </Note>
 
           <KVList rows={[
             { label: '接続中のサーバー', value: serverName(snap) ?? '—' },
-            { label: '対応するサーバー', value: `${MIN_SERVER_VERSION} 以上` },
+            { label: '対応するサーバー', value: nano ? 'nanoHermes' : `${MIN_SERVER_VERSION} 以上` },
           ]} />
           {versionNotice ? <Note icon="info" style={{ marginTop: 8 }}>{versionNotice}</Note> : null}
 

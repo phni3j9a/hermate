@@ -16,6 +16,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { agentSurface, fontStyle, useTheme } from '../../theme';
 import { LEAD_FACE_LIGHT, SignInScene, type Point } from '../agent-world';
 import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
+import { SavedServersList } from '../settings/SavedServers';
 import {
   GateBackButton, GateButton, GateDivider, GateField, GateLoading, GateNotice, GateNote, GateRow,
   useGateWorldScene,
@@ -39,7 +40,7 @@ function originOf(text: string): string | null {
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const URL_SAFETY_NOTE = 'ユーザー名・パスワード・会話は、接続先の Hermes に送信されます。信頼できる自分のサーバーにだけ接続してください。サインイン情報は、端末の安全な領域に保存します。';
+const URL_SAFETY_NOTE = 'ユーザー名・パスワード・会話は、接続先のサーバーに送信されます。信頼できる自分のサーバーにだけ接続してください。サインイン情報は、端末の安全な領域に保存します。';
 
 interface Failure { text: string; method: SignInMethod }
 
@@ -99,7 +100,10 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const ready = !!user.trim() && !!password;
   const canOpen = !!options?.nativePkce && !!nativeAuth;
   const showAuth = urlStage === 'up' && options !== null && options.origin === originOf(server);
-  const notice = urlNotice(urlStage, showAuth ? options.server.version : undefined);
+  const restoredKind = showAuth && snap.origin === options.origin ? snap.kind : undefined;
+  const notice = urlNotice(urlStage,
+    showAuth ? options.server.version : undefined,
+    showAuth ? (options.server.backend ?? restoredKind) : undefined);
 
   const serverFieldRef = useRef<React.ComponentRef<typeof View>>(null);
   const userFieldRef = useRef<React.ComponentRef<typeof View>>(null);
@@ -309,6 +313,8 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
             サインイン
           </Text>
 
+          <SavedServersList heading="gate" disabled={busy} />
+
           <View style={{ marginTop: 14 }}>
             <GateField
               label="サーバー" mono value={server} editable={!busy} placeholder={URL_EXAMPLE}
@@ -343,7 +349,7 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 4 }}>
                   <AppIcon name="check" size={18} strokeWidth={2.8} color={good} />
                   <Text style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: good }}>
-                    {serverOptionsLine(options)}
+                    {serverOptionsLine(options, restoredKind)}
                   </Text>
                 </View>
               ) : null}
@@ -439,7 +445,7 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
                     onChangeText={(t) => { setToken(t); clearFailure(); }}
                     onSubmitEditing={() => void submit('token')}
                   >
-                    <Text style={hintStyle}>トークンは接続先の Hermes に送信されます。</Text>
+                    <Text style={hintStyle}>トークンは接続先のサーバーに送信されます。</Text>
                   </GateField>
                   <GateButton
                     label="トークンで接続" quiet disabled={!token.trim() || busy} busy={pending === 'token'}

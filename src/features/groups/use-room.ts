@@ -5,7 +5,7 @@ import type { GroupsStateResult, RoomEvent, GroupsChangedPayload } from '../../h
 import { friendlyError } from '../chat/thread/format';
 import { useGroups } from './group-parts';
 
-export function useRoom(id: string, profile?: string) {
+export function useRoom(id: string, profile?: string, enabled = true) {
   const client = useHermesClient(),
     api = useGroups(profile);
   const [state, setState] = useState<GroupsStateResult>(),
@@ -15,6 +15,7 @@ export function useRoom(id: string, profile?: string) {
   const refresh = useRef<() => void>(() => {});
   useFocusEffect(
     useCallback(() => {
+      if (!enabled) return;
       let active = true,
         reading = false,
         queued = false,
@@ -88,7 +89,7 @@ export function useRoom(id: string, profile?: string) {
         unsubscribe();
         off();
       };
-    }, [client, api, id]),
+    }, [client, api, id, enabled]),
   );
   return { api, state, events, loaded, error, refresh: () => refresh.current() };
 }
