@@ -9,7 +9,7 @@ export function parseStoredAuth(raw: string | null): StoredAuth | null {
   if (!raw) return null;
   try {
     const { origin, username, mode = 'cookie', cookies, provider, issuer, subject,
-      sessionToken, accessToken, refreshToken, expiresAt } = JSON.parse(raw);
+      sessionToken, accessToken, refreshToken, expiresAt, loginId } = JSON.parse(raw);
     if (typeof origin !== 'string' || validateGatewayOrigin(origin).origin !== origin || typeof username !== 'string') return null;
     if (mode === 'cookie') {
       if (!cookies || typeof cookies !== 'object' || Array.isArray(cookies) ||
@@ -24,7 +24,8 @@ export function parseStoredAuth(raw: string | null): StoredAuth | null {
     if (mode === 'session-token' && typeof sessionToken === 'string') return { ...identity, mode, sessionToken };
     if (mode === 'native-bearer' && typeof accessToken === 'string' && typeof refreshToken === 'string' &&
         Number.isFinite(expiresAt) && (accessToken || (!refreshToken && expiresAt === 0))) {
-      return { ...identity, mode, accessToken, refreshToken, expiresAt };
+      if (loginId !== undefined && (typeof loginId !== 'string' || !loginId.trim())) return null;
+      return { ...identity, mode, accessToken, refreshToken, expiresAt, ...(loginId && { loginId }) };
     }
   } catch { /* Invalid JSON or gateway origin. */ }
   return null;

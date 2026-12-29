@@ -472,7 +472,7 @@ export class HermesClient {
   }
   private bearerSession(origin: string, bearer: Bearer) {
     const identity = this.identity;
-    return new GatewaySession(origin, { now: this.options.now, bearer,
+    return new GatewaySession(origin, { now: this.options.now, bearer, nativeLogoutFetch: this.fetchImpl,
       fetchImpl: (url, init) => identity === this.identity ? this.fetchImpl(url, init) : Promise.reject(Error('Cancelled')),
       onRotation: async (tokens, usedRefreshToken) => {
         // /me can itself refresh; persist only after we know the owner.
@@ -559,7 +559,7 @@ export class HermesClient {
       check();
     } catch (e) {
       if (g !== this.generation) {
-        if (session !== this.session) void session?.logout().catch(() => {});
+        if (input.mode === 'cookie' && session !== this.session) void session?.logout().catch(() => {});
         throw Error('cancelled');
       }
       const status = statusOf(e), message = (e as Error)?.message;
@@ -574,7 +574,7 @@ export class HermesClient {
       } else {
         const cleanup = this.reset();
         await this.store(async () => {
-          await session?.logout().catch(() => {});
+          if (input.mode === 'cookie') await session?.logout().catch(() => {});
           await this.options.storage.clear();
         }).catch(() => {});
         if (cleanup === this.generation) this.update({ ...initial(), origin, username, error });
@@ -677,12 +677,14 @@ export class HermesClient {
   }
   async signOut(): Promise<void> {
     if (this.demo) return this.stopDemo();
-    const session = this.session;
+    // Serialize the outgoing credentials before reset. Only cookie logout needs to finish clearing its jar.
+    const logout = this.session?.logout().catch(() => {});
+    const cookieLogout = this.snap.authMode === 'cookie' ? logout : undefined;
     this.reset();
     this.update(initial());
     // Invalidate local work immediately, even when logout is offline or a new sign-in follows.
     const cleanup = this.options.onSignOut?.().catch(() => {});
-    await Promise.all([cleanup, session?.logout().catch(() => {}), this.store(() => this.options.storage.clear())]);
+    await Promise.all([cleanup, cookieLogout, this.store(() => this.options.storage.clear())]);
   }
   async ping(): Promise<ServerStatus> {
     if (!this.snap.origin) throw Error('No gateway');
