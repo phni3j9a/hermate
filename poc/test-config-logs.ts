@@ -1,8 +1,10 @@
 // bun poc/test-config-logs.ts — #293 config/logs data layer: pure key/patch/mask rules,
-// profile-guard/error/nano/stale handling over a fake signed-in client, and the DemoBackend
-// profile-scoped config/schema/issues/raw-YAML/logs endpoints (including js-yaml errors).
+// profile-guard/error/nano/stale handling over a fake signed-in client, the DemoBackend
+// profile-scoped config/schema/issues/raw-YAML/logs endpoints (including js-yaml errors),
+// plus bun-mocked Config/Logs/ApprovalRow screen behaviour for masks, confirmations and stale responses.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mock } from 'bun:test';
 import { HermesClient, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
 import { DemoBackend } from '../src/hermes/demo/backend';
 import { switchAccount } from '../src/storage/account-data';
@@ -16,12 +18,14 @@ import {
   type ConfigLogsClient, type ConfigSchema, type ConfigValues, type RawConfig,
 } from '../src/hermes/config/config-logs-api';
 import {
-  configDraftChanges, configFieldKind, configInputText, configSelectOptions, configValueSource, configValueText,
-  createLatestGate, filterConfigGroups, formatConfigIssue, groupConfigFields, joinLogLines, logsAutoRefreshActive,
-  normalizeLogSearch, LOG_AUTO_REFRESH_MS, LOG_LEVEL_OPTIONS, type ConfigDrafts,
+  configDraftChanges, configFieldKind, configFieldRawOnly, configInputText, configNeedsApprovalOffConfirmation,
+  configRawOnlyText, configSelectOptions, configValueSource, configValueText, createLatestGate, filterConfigGroups,
+  formatConfigIssue, groupConfigFields, isBlankModelValue, joinLogLines, logsAutoRefreshActive, normalizeLogSearch,
+  RAW_SAVE_APPROVAL_RISK, LOG_AUTO_REFRESH_MS, LOG_LEVEL_OPTIONS, type ConfigDrafts,
 } from '../src/features/bots/config-logs-ui';
 
 const eq = assert.equal, deep = assert.deepEqual, match = assert.match, rejects = assert.rejects;
+const settle = async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); await Bun.sleep(0); };
 const httpError = (status: number, detail?: string) =>
   Object.assign(Error(`Gateway HTTP ${status}`), detail === undefined ? { status } : { status, detail });
 const networkError = () => Object.assign(Error('fetch failed'), { name: 'TypeError' });
@@ -843,6 +847,107 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
   eq(formatConfigIssue({ severity: 'info', message: 'x' }).label, '情報');
 }
 
+// ---------------------------------------------------------------- config UI raw-only / approval / model guards
+{
+  const schema: ConfigSchema = {
+    category_order: ['general', 'agent'],
+    fields: {
+      model: { type: 'string', description: 'モデル', category: 'general' },
+      'approvals.mode': { type: 'select', options: ['manual', 'smart', 'off'], description: '承認', category: 'agent' },
+      api_key: { type: 'string', description: 'API キー', category: 'general' },
+      secret_count: { type: 'number', description: '秘密の数', category: 'general' },
+      secret_mode: { type: 'select', options: ['alpha', 'beta'], description: '秘密の選択', category: 'general' },
+      'agent.note': { type: 'string', description: 'メモ', category: 'agent' },
+      'agent.tmpl': { type: 'string', description: 'テンプレート', category: 'agent' },
+      'agent.plain': { type: 'string', description: '平文', category: 'agent' },
+      'extra.items': { type: 'list', description: '項目', category: 'general' },
+      'mixed.items': { type: 'object', options: ['x'], description: '複合', category: 'general' },
+    },
+  };
+  const groups = groupConfigFields(schema);
+  const entries = Object.fromEntries(groups.flatMap((group) => group.fields.map((entry) => [entry.path, entry])));
+  eq(entries.secret_count?.kind, 'number');
+  eq(entries.secret_mode?.kind, 'select');
+  eq(entries['mixed.items']?.kind, 'complex', 'compound types stay Raw even when options are present');
+  const effective: ConfigValues = {
+    model: 'Luna Mini',
+    api_key: 'sk-live-secret-123456',
+    secret_count: 123456789,
+    secret_mode: 'alpha',
+    approvals: { mode: 'smart' },
+    agent: { note: 'Authorization: Bearer abc.def.ghi', tmpl: 'resolved-secret', plain: 'hello' },
+    extra: { items: [1, 2] },
+    mixed: { items: 'x' },
+  };
+  const explicit: ConfigValues = {
+    model: 'Luna Mini',
+    approvals: { mode: 'smart' },
+    agent: { tmpl: '${MY_VAR}', plain: 'hello' },
+  };
+  eq(configFieldRawOnly(entries['extra.items']!, effective, explicit), true);
+  eq(configFieldRawOnly(entries['mixed.items']!, effective, explicit), true);
+  eq(configFieldRawOnly(entries.secret_count!, effective, explicit), true);
+  eq(configFieldRawOnly(entries.secret_mode!, effective, explicit), true);
+  eq(configFieldRawOnly(entries.api_key!, effective, explicit), false);
+  eq(configFieldRawOnly(entries['agent.note']!, effective, explicit), true);
+  eq(configFieldRawOnly(entries['agent.tmpl']!, effective, explicit), true);
+  eq(configFieldRawOnly(entries['agent.plain']!, effective, explicit), false);
+  eq(configFieldRawOnly(entries['approvals.mode']!, effective, explicit), false);
+  eq(configInputText(entries.secret_count!, 123456789, false), '');
+  eq(configInputText(entries.secret_count!, 123456789, true), '');
+  eq(configInputText(entries.api_key!, 'sk-live-secret-123456', false), '');
+  eq(configInputText(entries.api_key!, 'sk-live-secret-123456', true), 'sk-live-secret-123456');
+  const secretOptionLabels = configSelectOptions(entries.secret_mode!.field, true).map((option) => option.label);
+  deep(secretOptionLabels, [SECRET_MASK, SECRET_MASK]);
+  assert(!secretOptionLabels.join('').includes('alpha'));
+  eq(configRawOnlyText(entries.secret_count!, 123456789), SECRET_MASK);
+  eq(configRawOnlyText(entries['agent.note']!, effective.agent && (effective.agent as ConfigValues).note), SECRET_MASK);
+  eq(configRawOnlyText(entries['agent.tmpl']!, 'resolved-secret'), SECRET_MASK);
+  eq(configRawOnlyText(entries['agent.plain']!, undefined), '未設定');
+  eq(configRawOnlyText(entries['extra.items']!, [1, 2]), 'リスト（2件）');
+
+  const guarded = configDraftChanges(groups, effective, {
+    secret_count: { kind: 'text', text: '42' },
+    secret_mode: { kind: 'select', value: 'beta' },
+    'agent.note': { kind: 'text', text: 'changed' },
+    'agent.tmpl': { kind: 'text', text: 'changed' },
+    model: { kind: 'text', text: '   ' },
+  }, explicit);
+  deep(guarded.changes, []);
+  for (const path of ['secret_count', 'secret_mode', 'agent.note', 'agent.tmpl']) {
+    match(guarded.errors[path] ?? '', /Raw YAML/);
+  }
+  match(guarded.errors.model ?? '', /モデル名/);
+  const modelSelect = configDraftChanges(groupConfigFields({
+    ...schema, fields: { ...schema.fields, model: { type: 'select', options: ['Luna Mini', ''], category: 'general' } },
+  }), effective, { model: { kind: 'select', value: '  ' } });
+  deep(modelSelect.changes, []);
+  match(modelSelect.errors.model ?? '', /モデル名/);
+  const plain = configDraftChanges(groups, effective, {
+    'agent.plain': { kind: 'text', text: 'goodbye' },
+    'approvals.mode': { kind: 'select', value: 'off' },
+  }, explicit);
+  deep(Object.fromEntries(plain.changes.map((change) => [change.path, change.value])), {
+    'agent.plain': 'goodbye', 'approvals.mode': 'off',
+  });
+  assert(!JSON.stringify(plain.views).includes('sk-live-secret-123456'));
+
+  for (const value of ['off', ' OFF ', false]) {
+    eq(configNeedsApprovalOffConfirmation(effective, [{ path: 'approvals.mode', value }]), true, String(value));
+  }
+  eq(configNeedsApprovalOffConfirmation({ ...effective, approvals: { mode: 'off' } }, [{ path: 'approvals.mode', value: 'off' }]), false);
+  eq(configNeedsApprovalOffConfirmation({ ...effective, approvals: { mode: false } }, [{ path: 'approvals.mode', value: 'off' }]), false);
+  eq(configNeedsApprovalOffConfirmation(effective, [{ path: 'approvals.mode', value: 'smart' }]), false);
+  eq(configNeedsApprovalOffConfirmation(effective, [{ path: 'approvals.mode', value: 'maybe' }]), false);
+  eq(configNeedsApprovalOffConfirmation(effective, [{ path: 'model', value: 'off' }]), false);
+  assert.match(RAW_SAVE_APPROVAL_RISK, /承認設定/);
+  assert.match(RAW_SAVE_APPROVAL_RISK, /確認なし/);
+  assert.match(RAW_SAVE_APPROVAL_RISK, /危険なコマンド/);
+  eq(isBlankModelValue('model', '   '), true);
+  eq(isBlankModelValue('model', ' Luna '), false);
+  eq(isBlankModelValue('agent.model', ''), false);
+}
+
 // ---------------------------------------------------------------- logs UI helpers + stale response gate
 {
   deep(LOG_LEVEL_OPTIONS.map((option) => option.value), ['ALL', 'ERROR', 'WARNING', 'INFO', 'DEBUG', 'CRITICAL']);
@@ -874,81 +979,891 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
 // ---------------------------------------------------------------- UI navigation + protection invariants
 {
   const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-  const configSrc = read('../src/features/bots/BotConfigScreen.tsx');
-  const logsSrc = read('../src/features/bots/BotLogsScreen.tsx');
   const detailSrc = read('../src/features/bots/BotDetailScreen.tsx');
-  const typesSrc = read('../src/navigation/types.ts');
-  const navSrc = read('../src/navigation/AppNavigator.tsx');
-
-  assert.match(typesSrc, /BotConfig: \{ profile: string; botName\?: string \};/);
-  assert.match(typesSrc, /BotLogs: \{ profile: string; botName\?: string \};/);
-  assert.match(navSrc, /<Stack\.Screen name="BotConfig" component=\{BotConfigScreen\} \/>/);
-  assert.match(navSrc, /<Stack\.Screen name="BotLogs" component=\{BotLogsScreen\} \/>/);
   assert.match(detailSrc, /<PaperHeading>詳細設定<\/PaperHeading>/);
+  assert.match(detailSrc, /label="Config" hint="[^"]*承認[^"]*"/);
+  assert.match(detailSrc, /label="ログ" hint="[^"]*Agent[^"]*Gateway[^"]*"/);
   assert.match(detailSrc, /navigation\.navigate\('BotConfig', \{ profile, botName: bot\.name \}\)/);
   assert.match(detailSrc, /navigation\.navigate\('BotLogs', \{ profile, botName: bot\.name \}\)/);
-
-  for (const src of [configSrc, logsSrc]) {
-    assert.doesNotMatch(src, /AsyncStorage|SecureStore|localStorage|expo-file-system|expo-clipboard/,
+  const typesSrc = read('../src/navigation/types.ts');
+  assert.match(typesSrc, /BotConfig: \{ profile: string; botName\?: string \};/);
+  assert.match(typesSrc, /BotLogs: \{ profile: string; botName\?: string \};/);
+  const navSrc = read('../src/navigation/AppNavigator.tsx');
+  assert.match(navSrc, /<Stack\.Screen name="BotConfig" component=\{BotConfigScreen\} \/>/);
+  assert.match(navSrc, /<Stack\.Screen name="BotLogs" component=\{BotLogsScreen\} \/>/);
+  for (const rel of ['../src/features/bots/BotConfigScreen.tsx', '../src/features/bots/BotLogsScreen.tsx']) {
+    assert.doesNotMatch(read(rel), /AsyncStorage|SecureStore|localStorage|expo-file-system|expo-clipboard/,
       'config/log screens keep no persistent secret storage');
-    assert.doesNotMatch(src, /\bconsole\.(?:log|warn|error)\(/);
-    assert.match(src, /useSyncExternalStore\(onAccountChange, currentAccount\)/);
-    assert.match(src, /useIsFocused\(\)/);
-    assert.match(src, /\{focused \? \(/);
-    assert.match(src, /key=\{`\$\{profile\}:\$\{account\.scope \?\? ''\}:\$\{account\.epoch\}`\}/);
+  }
+}
+
+// ---------------------------------------------------------------- UI behaviour via bun mocks (no native renderer)
+{
+  const noop = () => {};
+  const clone = (value: any): any => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+  const mergeInto = (target: any, patch: any) => {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        if (!target[key] || typeof target[key] !== 'object' || Array.isArray(target[key])) target[key] = {};
+        mergeInto(target[key], value);
+      } else target[key] = clone(value);
+    }
+  };
+
+  // ------------------------------------------------------------ React hook harness
+  let activeHooks: any = null;
+  const changedDeps = (a: unknown[] | undefined, b: unknown[] | undefined) =>
+    !a || !b || a.length !== b.length || a.some((item, index) => !Object.is(item, b[index]));
+  function makeHooks() {
+    const slots: any[] = [];
+    let cursor = 0;
+    let pending: any[] = [];
+    const slot = (index: number, make: () => any) => (slots[index] ??= make());
+    const api: any = {
+      useState(initial: any) {
+        const index = cursor++;
+        const state = slot(index, () => ({ value: typeof initial === 'function' ? initial() : initial }));
+        return [state.value, (next: any) => { state.value = typeof next === 'function' ? next(state.value) : next; }];
+      },
+      useRef(initial: any) {
+        const index = cursor++;
+        return slot(index, () => ({ current: initial }));
+      },
+      useMemo(fn: () => any, deps?: unknown[]) {
+        const index = cursor++;
+        const state = slot(index, () => ({ deps: undefined as unknown[] | undefined, value: undefined as any }));
+        if (changedDeps(state.deps, deps)) { state.deps = deps; state.value = fn(); }
+        return state.value;
+      },
+      useCallback(fn: any, deps?: unknown[]) {
+        const index = cursor++;
+        const state = slot(index, () => ({ deps: undefined as unknown[] | undefined, value: fn }));
+        if (changedDeps(state.deps, deps)) { state.deps = deps; state.value = fn; }
+        return state.value;
+      },
+      effect(fn: () => any, deps?: unknown[]) {
+        const index = cursor++;
+        const state = slot(index, () => ({ deps: undefined as unknown[] | undefined, ran: false, cleanup: undefined as any }));
+        if (!state.ran || !deps || changedDeps(state.deps, deps)) pending.push({ state, fn, deps });
+      },
+      render(fn: () => any) {
+        const prev = activeHooks;
+        activeHooks = api;
+        cursor = 0;
+        pending = [];
+        let tree: any;
+        try { tree = fn(); } finally { activeHooks = prev; }
+        const run = pending;
+        pending = [];
+        activeHooks = api;
+        try {
+          for (const item of run) {
+            if (typeof item.state.cleanup === 'function') {
+              const cleanup = item.state.cleanup;
+              item.state.cleanup = undefined;
+              cleanup();
+            }
+            item.state.ran = true;
+            item.state.deps = item.deps;
+            const cleanup = item.fn();
+            if (typeof cleanup === 'function') item.state.cleanup = cleanup;
+          }
+        } finally { activeHooks = prev; }
+        return tree;
+      },
+      unmount() {
+        const prev = activeHooks;
+        activeHooks = api;
+        for (const state of slots) {
+          if (state && typeof state.cleanup === 'function') {
+            const cleanup = state.cleanup;
+            state.cleanup = undefined;
+            cleanup();
+          }
+        }
+        slots.length = 0;
+        activeHooks = prev;
+      },
+    };
+    return api;
   }
 
-  assert.match(configSrc, /useStepUp\(profile, 'raw'\)/);
-  assert.match(configSrc, /api\.fetchRaw\(profile, true\)/);
-  eq((configSrc.match(/fetchRaw\(/g) ?? []).length, 1, 'raw data is only fetched after step-up');
-  assert.match(configSrc, /saveRaw\(profile, \{ expected, yamlText: text, stepUp: true, confirmed: true \}\)/);
-  assert.match(configSrc, /title="Raw YAML を保存しますか？"/);
-  assert.match(configSrc, /usePreventRemove/);
-  assert.match(configSrc, /ファイル全体を置き換えます。コメントと書式は保持されません/);
-  assert.match(configSrc, /Raw YAML で編集/);
-  assert.match(configSrc, /saveConfigPatch\(profile, draftResult\.changes, \{ baseline: effective \}\)/);
-  assert.match(configSrc, /canWriteProfile\(profile\)/);
-  assert.match(configSrc, /TEST_MODE_NOTICE/);
-  assert.match(configSrc, /formatConfigIssue/);
-  assert.match(configSrc, /AppState\.addEventListener\('change'/);
-  assert.match(configSrc, /next !== 'background'/);
-  assert.match(configSrc, /setMaskEpoch/);
-  assert.match(configSrc, /setRawHidden\(true\)/);
-  assert.match(configSrc, /setRaw\(null\)/);
-  assert.match(configSrc, /setDrafts\(\{\}\)/);
-  assert.match(configSrc, /configLogsErrorMessage/);
-  assert.doesNotMatch(configSrc, /\b(?:error|err|failure|e)\.message\b/, 'server details are never rendered directly');
-  assert.match(configSrc, /未保存の変更/);
-  assert.match(configSrc, /openCats/);
-  assert.match(configSrc, /discardAsk/);
+  // ------------------------------------------------------------ controlled modules
+  const react = await import('react');
+  mock.module('react', () => ({
+    ...react,
+    useState: (...args: any[]) => activeHooks.useState(...args),
+    useRef: (...args: any[]) => activeHooks.useRef(...args),
+    useMemo: (...args: any[]) => activeHooks.useMemo(...args),
+    useCallback: (...args: any[]) => activeHooks.useCallback(...args),
+    useEffect: (...args: any[]) => activeHooks.effect(...args),
+    useLayoutEffect: (...args: any[]) => activeHooks.effect(...args),
+    useSyncExternalStore: (_subscribe: any, get: any) => get(),
+  }));
 
-  assert.match(logsSrc, /useStepUp\(profile, 'logs'\)/);
-  const revealFn = logsSrc.slice(logsSrc.indexOf('const revealLogs'), logsSrc.indexOf('const hideReveal'));
-  assert.match(revealFn, /await authorize\('ログの秘密情報を表示する', stillHere\)/);
-  assert.ok(revealFn.indexOf('await authorize') < revealFn.indexOf('runFetch(true, true, token)'),
-    'logs are only fetched unmasked after step-up succeeds');
-  assert.match(logsSrc, /api\.fetchLogs\(profile, queryRef\.current, unmasked\)/);
-  assert.match(logsSrc, /maskLogLines\(raw\)/);
-  assert.match(logsSrc, /maskLogLines\(result\.lines\)/);
-  assert.match(logsSrc, /AppState\.addEventListener\('change'/);
-  assert.match(logsSrc, /next === 'background'/);
-  assert.match(logsSrc, /remaskRef\.current\(\)/);
-  assert.match(logsSrc, /createLatestGate/);
-  assert.match(logsSrc, /gate\.isCurrent\(token\)/);
-  assert.match(logsSrc, /logsAutoRefreshActive/);
-  assert.match(logsSrc, /setInterval/);
-  assert.match(logsSrc, /clearInterval/);
-  assert.match(logsSrc, /LOG_SEARCH_DEBOUNCE_MS/);
-  assert.match(logsSrc, /onSubmitEditing=\{submitSearch\}/);
-  assert.match(logsSrc, /LOG_FILE_OPTIONS/);
-  assert.match(logsSrc, /LOG_LINE_OPTIONS/);
-  assert.match(logsSrc, /LOG_LEVEL_OPTIONS/);
-  assert.match(logsSrc, /行を折り返す/);
-  assert.match(logsSrc, /joinLogLines/);
-  assert.match(logsSrc, /fontStyle\('400', true\)/);
-  assert.match(logsSrc, /title="ログがありません"/);
-  assert.match(logsSrc, /setLogLines\(next\)/);
-  assert.match(logsSrc, /revealedRef\.current/);
+  const appState = { currentState: 'active', listeners: new Set<(state: string) => void>() };
+  const emitAppState = (state: string) => {
+    appState.currentState = state;
+    for (const listener of [...appState.listeners]) listener(state);
+  };
+  mock.module('react-native', () => ({
+    View: 'View', Text: 'Text', TextInput: 'TextInput', ScrollView: 'ScrollView',
+    AppState: {
+      get currentState() { return appState.currentState; },
+      addEventListener: (_type: string, fn: (state: string) => void) => {
+        appState.listeners.add(fn);
+        return { remove: () => appState.listeners.delete(fn) };
+      },
+    },
+    Keyboard: { dismiss: noop },
+    useWindowDimensions: () => ({ width: 390, height: 844 }),
+  }));
+
+  let screenFocused = true;
+  let activeNavigation: any = { goBack: noop, dispatch: noop, navigate: noop, isFocused: () => true };
+  mock.module('@react-navigation/native', () => ({
+    useIsFocused: () => screenFocused,
+    useFocusEffect: (effect: any) => {
+      const focused = screenFocused;
+      activeHooks.effect(() => (focused ? effect() : undefined), [effect, focused]);
+    },
+    usePreventRemove: noop,
+    CommonActions: { goBack: () => ({ type: 'GO_BACK' }) },
+  }));
+
+  const authCalls: { target: unknown[]; message: string }[] = [];
+  let authHandler: (message: string, target: unknown[]) => boolean | Promise<boolean> = () => true;
+  mock.module('../src/features/lock/use-step-up', () => ({
+    useStepUp: (...target: unknown[]) => async (message: string, valid?: () => boolean) => {
+      authCalls.push({ target, message });
+      if (valid && valid() === false) return false;
+      const ok = await authHandler(message, target);
+      if (!ok) return false;
+      if (valid && valid() === false) return false;
+      return true;
+    },
+  }));
+
+  const theme = {
+    bg: '#fff', surface: '#fff', fill: '#eee', fill2: '#ddd', line: '#ccc', fg: '#111', fg2: '#555',
+    inv: '#000', invfg: '#fff', codebg: '#f4f4f4', warn: '#b00', red: '#b00', green: '#080', blue: '#06c',
+    badge: '#ccf', elevSoft: {}, elev: {}, elev2: {}, scrim: '#000', bg0: 'transparent', warnbg: '#fee',
+    warnfg: '#b00', dockActive: '#222',
+  };
+  mock.module('../src/theme', () => ({
+    useTheme: () => ({ theme }), fontStyle: () => ({}), TABULAR_NUMS: {},
+  }));
+  mock.module('../src/components', () => ({
+    AppIcon: 'AppIcon', AppSwitch: 'AppSwitch', BottomSheet: 'BottomSheet', ConfirmDialog: 'ConfirmDialog',
+    EmptyState: 'EmptyState', FieldNote: 'FieldNote', MockPage: 'MockPage', PillButton: 'PillButton',
+    PillRow: 'PillRow', PrimaryButton: 'PrimaryButton', PressableRow: 'PressableRow',
+    SegmentedControl: 'SegmentedControl', Spinner: 'Spinner', SwitchRow: 'SwitchRow', Tap: 'Tap',
+    TextField: 'TextField',
+  }));
+  mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: 'BotIcon' }));
+  mock.module('../src/features/bots/bot-parts', () => ({ NoticeBar: 'NoticeBar', CardRow: 'CardRow' }));
+  mock.module('../src/features/groups/group-parts', () => ({ SheetRow: 'SheetRow' }));
+  const toasts: string[] = [];
+  mock.module('../src/features/bots/Toast', () => ({
+    useToast: () => ({ show: (message: string) => { toasts.push(message); }, node: null }),
+  }));
+  mock.module('../src/features/bots/use-bot', () => ({
+    useBot: (profile: string) => ({
+      row: { name: profile, path: '' }, meta: {}, name: 'ルナ', tag: '', face: '',
+    }),
+  }));
+  let activeClient: any = null;
+  mock.module('../src/hermes/client-context', () => ({ useHermesClient: () => activeClient }));
+
+  // ------------------------------------------------------------ fake clients
+  const DEFAULT_SCHEMA: ConfigSchema = {
+    category_order: ['general', 'agent'],
+    fields: {
+      model: { type: 'string', description: '使用するモデル', category: 'general' },
+      'approvals.mode': { type: 'select', options: ['manual', 'smart', 'off'], description: '危険なコマンドの承認モード', category: 'agent' },
+      api_key: { type: 'string', description: 'API キー', category: 'general' },
+      secret_count: { type: 'number', description: '秘密の数', category: 'general' },
+      secret_mode: { type: 'select', options: ['alpha', 'beta'], description: '秘密の選択', category: 'general' },
+      'agent.note': { type: 'string', description: 'メモ', category: 'agent' },
+      'agent.tmpl': { type: 'string', description: 'テンプレート', category: 'agent' },
+      'agent.plain': { type: 'string', description: '平文', category: 'agent' },
+      'extra.items': { type: 'list', description: '項目', category: 'general' },
+    },
+  };
+  const DEFAULT_EFFECTIVE: ConfigValues = {
+    model: 'Luna Mini',
+    api_key: 'sk-secret-abcdefghijklmnop',
+    secret_count: 123456789,
+    secret_mode: 'alpha',
+    approvals: { mode: 'smart' },
+    agent: { note: 'Authorization: Bearer abc.def.ghi', tmpl: 'resolved-secret', plain: 'hello' },
+    extra: { items: [1, 2] },
+  };
+  const DEFAULT_EXPLICIT: ConfigValues = {
+    model: 'Luna Mini',
+    approvals: { mode: 'smart' },
+    agent: { tmpl: '${MY_VAR}', plain: 'hello' },
+  };
+
+  function makeConfigBackend(over: any = {}) {
+    const backend: any = {
+      calls: [] as { method: string; path: string; body: any }[],
+      effective: clone(over.effective ?? DEFAULT_EFFECTIVE),
+      explicit: clone(over.explicit ?? DEFAULT_EXPLICIT),
+      raw: clone(over.raw ?? { yaml: 'model: Luna Mini\nagent:\n  plain: hello\n', path: 'profiles/default/config.yaml' }),
+      failSchema: false,
+      deferSchema: null as Promise<void> | null,
+      deferNextRawGet: null as Promise<void> | null,
+    };
+    backend.client = {
+      getSnapshot: () => ({ server: { version: 'v1.1.2' } }),
+      requestJson: async (path: string, init?: RequestInit) => {
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+        backend.calls.push({ method, path, body });
+        if (method === 'GET' && path.startsWith('/api/config/raw?')) {
+          if (backend.deferNextRawGet) {
+            const wait = backend.deferNextRawGet;
+            backend.deferNextRawGet = null;
+            await wait;
+          }
+          return clone(backend.raw);
+        }
+        if (method === 'GET' && path.startsWith('/api/config/schema?')) {
+          if (backend.failSchema) throw networkError();
+          if (backend.deferSchema) {
+            const wait = backend.deferSchema;
+            backend.deferSchema = null;
+            await wait;
+          }
+          return clone(DEFAULT_SCHEMA);
+        }
+        if (method === 'GET' && path.startsWith('/api/config/issues?')) return { issues: [] };
+        if (method === 'GET' && path.includes('/api/config?')) {
+          return clone(path.includes('include_defaults=false') ? backend.explicit : backend.effective);
+        }
+        if (method === 'PUT' && path.startsWith('/api/config/raw?')) {
+          backend.raw.yaml = body.yaml_text;
+          return { ok: true };
+        }
+        if (method === 'PUT' && path.includes('/api/config?')) {
+          mergeInto(backend.effective, body.config);
+          mergeInto(backend.explicit, body.config);
+          return { ok: true };
+        }
+        throw httpError(404);
+      },
+    };
+    return backend;
+  }
+
+  // ------------------------------------------------------------ tree + mount helpers
+  function rawFind(node: any, pred: (el: any) => boolean): any {
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const found = rawFind(item, pred);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (!node || typeof node !== 'object' || !node.props) return undefined;
+    if (pred(node)) return node;
+    return rawFind(node.props.children, pred);
+  }
+  const LOCAL_COMPONENTS = new Set(['ConfigTextField', 'BooleanConfigRow', 'SelectConfigRow']);
+  function createRenderer() {
+    const hooks = makeHooks();
+    return { render: (fn: () => any) => hooks.render(fn), unmount: () => hooks.unmount() };
+  }
+  function collect(node: any, ctx: any, out: any[] = [], path = 'root'): any[] {
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => collect(item, ctx, out, `${path}.${index}`));
+      return out;
+    }
+    if (!node || typeof node !== 'object' || !node.props) return out;
+    out.push(node);
+    if (typeof node.type === 'function' && LOCAL_COMPONENTS.has(node.type.name)) {
+      const key = `${node.type.name}:${node.props.entry?.path ?? path}`;
+      ctx.visited.add(key);
+      let child = ctx.children.get(key);
+      if (!child) {
+        child = createRenderer();
+        ctx.children.set(key, child);
+      }
+      collect(child.render(() => node.type(node.props)), ctx, out, key);
+      return out;
+    }
+    if (node.props.children !== undefined) collect(node.props.children, ctx, out, `${path}.children`);
+    return out;
+  }
+  function mountScreen(Component: any, bodyName: string, params: any) {
+    let localFocused = true;
+    const outer = createRenderer();
+    let body: any = null;
+    let children: any = { children: new Map(), visited: new Set<string>() };
+    activeNavigation = { goBack: noop, dispatch: noop, navigate: noop, isFocused: () => true };
+    const cleanupChildren = () => {
+      for (const renderer of children.children.values()) renderer.unmount();
+      children = { children: new Map(), visited: new Set<string>() };
+    };
+    const draw = () => {
+      screenFocused = localFocused;
+      const screen = outer.render(() => Component({ navigation: activeNavigation, route: { params } }));
+      const bodyEl = rawFind(screen, (el: any) => typeof el.type === 'function' && el.type.name === bodyName);
+      if (bodyEl) {
+        if (!body) {
+          body = createRenderer();
+          children = { children: new Map(), visited: new Set<string>() };
+        }
+        const tree = body.render(() => bodyEl.type(bodyEl.props));
+        children.visited = new Set();
+        const out = collect(tree, children, [], bodyName);
+        for (const [key, renderer] of [...children.children]) {
+          if (!children.visited.has(key)) {
+            renderer.unmount();
+            children.children.delete(key);
+          }
+        }
+        return out;
+      }
+      if (body) { body.unmount(); body = null; }
+      cleanupChildren();
+      return collect(screen, { children: new Map(), visited: new Set<string>() }, [], 'screen');
+    };
+    return {
+      draw,
+      setFocused(next: boolean) { localFocused = next; return draw(); },
+      unmount() { if (body) { body.unmount(); body = null; } cleanupChildren(); outer.unmount(); },
+    };
+  }
+  const renderedStrings = (els: any[]) => {
+    const parts: string[] = [];
+    const add = (value: any) => {
+      if (value == null || typeof value === 'boolean') return;
+      if (typeof value === 'string' || typeof value === 'number') parts.push(String(value));
+      else if (Array.isArray(value)) value.forEach(add);
+      else if (typeof value === 'object' && value.props) add(value.props.children);
+    };
+    for (const el of els) {
+      if (typeof el.type !== 'string') continue;
+      add(el.props.children);
+      for (const key of ['value', 'label', 'title', 'body', 'text', 'placeholder', 'accessibilityLabel', 'accessibilityHint']) {
+        add(el.props[key]);
+      }
+    }
+    return parts.join('\n');
+  };
+  const findType = (els: any[], type: string, pred: (el: any) => boolean = () => true) =>
+    els.find((el: any) => el.type === type && pred(el));
+  const findField = (els: any[], label: string) =>
+    findType(els, 'TextField', (el) => el.props.label === label);
+  const findRow = (els: any[], path: string) =>
+    findType(els, 'PressableRow', (el) => String(el.props.accessibilityLabel ?? '').includes(`、${path}、`));
+  const findDialog = (els: any[], title: string) =>
+    findType(els, 'ConfirmDialog', (el) => el.props.visible && el.props.title === title);
+  const findPage = (els: any[]) => findType(els, 'MockPage');
+  const findRawInput = (els: any[]) =>
+    findType(els, 'TextInput', (el) => String(el.props.accessibilityLabel ?? '').includes('Raw YAML'));
+  const waitFor = async (pred: () => boolean) => {
+    for (let i = 0; i < 300; i += 1) {
+      if (pred()) return;
+      await Bun.sleep(1);
+    }
+    throw Error('waitFor timeout');
+  };
+  const openAllGroups = (screen: ReturnType<typeof mountScreen>) => {
+    for (let i = 0; i < 5; i += 1) {
+      const els = screen.draw();
+      const collapsed = els.find((el: any) => el.type === 'Tap' && el.props.accessibilityRole === 'button'
+        && el.props.accessibilityState?.expanded === false);
+      if (!collapsed) return els;
+      collapsed.props.onPress();
+    }
+    return screen.draw();
+  };
+  const mountConfigLoaded = async (backend: any) => {
+    activeClient = backend.client;
+    authHandler = () => true;
+    const screen = mountScreen(BotConfigScreen, 'ConfigBody', { profile: 'default', botName: 'ルナ' });
+    screen.draw();
+    await waitFor(() => findField(screen.draw(), '使用するモデル') !== undefined);
+    return screen;
+  };
+  const openRaw = async (screen: ReturnType<typeof mountScreen>) => {
+    let els = screen.draw();
+    if (findType(els, 'SegmentedControl')?.props.value !== 'raw') {
+      findType(els, 'SegmentedControl').props.onChange('raw');
+      els = screen.draw();
+    }
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    await waitFor(() => findRawInput(screen.draw()) !== undefined);
+    return screen.draw();
+  };
+
+  const { BotConfigScreen } = await import('../src/features/bots/BotConfigScreen');
+  const { BotLogsScreen } = await import('../src/features/bots/BotLogsScreen');
+  const { ApprovalRow } = await import('../src/features/bots/ApprovalRow');
+
+  // ------------------------------------------------------------ Config: load, masking, Raw-only rows, model error, focus leave
+  {
+    const backend = makeConfigBackend();
+    authCalls.length = 0;
+    const screen = await mountConfigLoaded(backend);
+    let els = openAllGroups(screen);
+    const page = findPage(els);
+    eq(page.props.title, 'Config');
+    match(page.props.subtitle, /プロファイル default/);
+    const visible = renderedStrings(els);
+    for (const secret of ['123456789', 'alpha', 'resolved-secret', '${MY_VAR}', 'abc.def.ghi', 'sk-secret-abcdefghijklmnop']) {
+      assert(!visible.includes(secret), `leaked ${secret}`);
+    }
+    for (const path of ['secret_count', 'secret_mode', 'agent.note', 'agent.tmpl', 'extra.items']) {
+      const row = findRow(els, path);
+      assert(row, `${path} is a Raw-only row`);
+      match(row.props.accessibilityHint, /Raw YAML/);
+      if (path !== 'extra.items') {
+        assert(row.props.accessibilityLabel.includes(SECRET_MASK), `${path} value is masked`);
+      }
+      if (path === 'secret_count') assert(!row.props.accessibilityLabel.includes('123456789'));
+    }
+    const apiField = findField(els, 'API キー');
+    assert(apiField);
+    eq(apiField.props.value, '');
+    eq(apiField.props.secureTextEntry, true);
+    const modelInput = findField(els, '使用するモデル');
+    eq(modelInput.props.value, 'Luna Mini');
+    modelInput.props.onChangeText('   ');
+    els = screen.draw();
+    eq(findField(els, '使用するモデル').props.value, '   ');
+    eq(findPage(els).props.act.disabled, true);
+    match(renderedStrings(els), /モデル名を入力してください/);
+    findField(els, '使用するモデル').props.onChangeText('Luna Plus');
+    els = screen.draw();
+    eq(findPage(els).props.act.disabled, false);
+    // Blur unmounts the body: the draft and any loaded values are discarded; returning reloads fresh.
+    screen.setFocused(false);
+    screen.setFocused(true);
+    await waitFor(() => findField(screen.draw(), '使用するモデル')?.props.value === 'Luna Mini');
+    els = screen.draw();
+    eq(findField(els, '使用するモデル').props.value, 'Luna Mini');
+    assert(!renderedStrings(els).includes('未保存の変更'));
+    screen.unmount();
+  }
+
+  // ------------------------------------------------------------ Config: approvals off uses warning + step-up, failure keeps draft
+  {
+    const backend = makeConfigBackend();
+    authCalls.length = 0;
+    const screen = await mountConfigLoaded(backend);
+    let els = openAllGroups(screen);
+    findRow(els, 'approvals.mode').props.onPress();
+    els = screen.draw();
+    eq(findType(els, 'BottomSheet').props.visible, true);
+    findType(els, 'SheetRow', (el) => el.props.title === 'off').props.onPress();
+    els = screen.draw();
+    eq(findType(els, 'BottomSheet').props.visible, false);
+    assert(renderedStrings(els).includes('未保存の変更 1件'));
+    eq(findPage(els).props.act.disabled, false);
+    authCalls.length = 0;
+    authHandler = async () => false;
+    const putsBefore = backend.calls.filter((call) => call.method === 'PUT' && call.path.includes('/api/config?')).length;
+    findPage(els).props.act.onPress();
+    els = screen.draw();
+    let dialog = findDialog(els, '確認なしで実行しますか？');
+    assert(dialog, 'approval-off warning is shown before step-up');
+    match(dialog.props.body, /確認なしでコマンドが実行されます/);
+    eq(authCalls.length, 0, 'confirmation comes before step-up');
+    dialog.props.onCancel();
+    els = screen.draw();
+    eq(findDialog(els, '確認なしで実行しますか？'), undefined);
+    assert(renderedStrings(els).includes('未保存の変更 1件'));
+    findPage(els).props.act.onPress();
+    dialog = findDialog(screen.draw(), '確認なしで実行しますか？');
+    dialog.props.onConfirm();
+    await settle();
+    els = screen.draw();
+    eq(authCalls.at(-1)?.message, 'ルナのコマンドの承認をオフにする');
+    deep(authCalls.at(-1)?.target, ['default', 'form']);
+    eq(backend.calls.filter((call) => call.method === 'PUT' && call.path.includes('/api/config?')).length, putsBefore,
+      'failed step-up blocks saving approvals off');
+    assert(renderedStrings(els).includes('未保存の変更 1件'));
+    eq(findPage(els).props.act.disabled, false);
+    authHandler = async () => true;
+    findPage(els).props.act.onPress();
+    dialog = findDialog(screen.draw(), '確認なしで実行しますか？');
+    dialog.props.onConfirm();
+    await waitFor(() => backend.calls.filter((call) => call.method === 'PUT' && call.path.includes('/api/config?')).length === putsBefore + 1);
+    await waitFor(() => findPage(screen.draw()).props.act.disabled === true);
+    els = screen.draw();
+    const puts = backend.calls.filter((call) => call.method === 'PUT' && call.path.includes('/api/config?'));
+    eq(puts.length, putsBefore + 1);
+    deep(puts.at(-1)?.body, { config: { approvals: { mode: 'off' } } });
+    eq(backend.effective.approvals.mode, 'off');
+    eq(findRow(els, 'approvals.mode').props.accessibilityLabel.includes('off'), true);
+    screen.unmount();
+  }
+
+  // ------------------------------------------------------------ Config: post-save reload locks editing and never wipes new input
+  {
+    const backend = makeConfigBackend();
+    const screen = await mountConfigLoaded(backend);
+    let els = screen.draw();
+    findField(els, '使用するモデル').props.onChangeText('Luna Plus');
+    els = screen.draw();
+    eq(findPage(els).props.act.disabled, false);
+    const hold = deferred<void>();
+    backend.deferSchema = hold.promise;
+    findPage(els).props.act.onPress();
+    await waitFor(() => findPage(screen.draw()).props.act.busy === true);
+    els = screen.draw();
+    const locked = findField(els, '使用するモデル');
+    eq(locked.props.editable, false, 'form stays locked while reload after save is in flight');
+    locked.props.onChangeText('誤入力');
+    hold.resolve(undefined);
+    await waitFor(() => findField(screen.draw(), '使用するモデル')?.props.editable === true);
+    els = screen.draw();
+    eq(findField(els, '使用するモデル').props.value, 'Luna Plus');
+    assert(!renderedStrings(els).includes('誤入力'));
+    assert(!renderedStrings(els).includes('未保存の変更'));
+    screen.unmount();
+  }
+
+  // ------------------------------------------------------------ Config: form-to-Raw discard, Raw step-up, autofill, dialog risk, background
+  {
+    const backend = makeConfigBackend();
+    authCalls.length = 0;
+    const screen = await mountConfigLoaded(backend);
+    let els = screen.draw();
+    findField(els, '使用するモデル').props.onChangeText('Draft Name');
+    els = screen.draw();
+    findType(els, 'SegmentedControl').props.onChange('raw');
+    els = screen.draw();
+    let dialog = findDialog(els, '変更を破棄しますか？');
+    assert(dialog);
+    match(dialog.props.body, /設定の変更/);
+    dialog.props.onCancel();
+    els = screen.draw();
+    eq(findType(els, 'SegmentedControl').props.value, 'form');
+    eq(findField(els, '使用するモデル').props.value, 'Draft Name');
+    findType(els, 'SegmentedControl').props.onChange('raw');
+    findDialog(screen.draw(), '変更を破棄しますか？').props.onConfirm();
+    els = screen.draw();
+    eq(findType(els, 'SegmentedControl').props.value, 'raw');
+    const rawGets = () => backend.calls.filter((call) => call.method === 'GET' && call.path.startsWith('/api/config/raw')).length;
+    const getsBefore = rawGets();
+    authHandler = async () => false;
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    await settle();
+    els = screen.draw();
+    eq(authCalls.at(-1)?.message, '生の設定（Raw YAML）を表示する');
+    eq(authCalls.at(-1)?.target[1], 'raw');
+    eq(rawGets(), getsBefore, 'Raw is never fetched without step-up');
+    eq(findRawInput(els), undefined);
+    authHandler = async () => true;
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    await waitFor(() => findRawInput(screen.draw()) !== undefined);
+    els = screen.draw();
+    let rawInput = findRawInput(els);
+    eq(rawInput.props.value, backend.raw.yaml);
+    eq(rawInput.props.autoComplete, 'off');
+    eq(rawInput.props.importantForAutofill, 'no');
+    eq(rawInput.props.textContentType, 'none');
+    rawInput.props.onChangeText('model: Edited\n');
+    els = screen.draw();
+    emitAppState('inactive');
+    els = screen.draw();
+    assert(findRawInput(els), 'inactive (OS auth) does not hide Raw');
+    emitAppState('active');
+    els = screen.draw();
+    findPage(els).props.act.onPress();
+    await waitFor(() => findDialog(screen.draw(), 'Raw YAML を保存しますか？') !== undefined);
+    els = screen.draw();
+    eq(authCalls.at(-1)?.message, '生の設定（Raw YAML）を保存する');
+    let rawDialog = findDialog(els, 'Raw YAML を保存しますか？');
+    assert(rawDialog.props.body.includes(RAW_SAVE_APPROVAL_RISK));
+    match(rawDialog.props.body, /ファイル全体/);
+    emitAppState('background');
+    els = screen.draw();
+    eq(findDialog(els, 'Raw YAML を保存しますか？'), undefined);
+    eq(findRawInput(els), undefined);
+    assert(findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示'));
+    emitAppState('active');
+    els = screen.draw();
+    assert(findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示'),
+      'Raw stays hidden after returning to foreground');
+    findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示').props.onPress();
+    await waitFor(() => findRawInput(screen.draw()) !== undefined);
+    eq(findRawInput(screen.draw()).props.value, 'model: Edited\n');
+    screen.unmount();
+  }
+
+  // ------------------------------------------------------------ Config: background cancels in-flight Raw auth/read/confirm and stale reveal
+  {
+    const backend = makeConfigBackend();
+    const screen = await mountConfigLoaded(backend);
+    let els = screen.draw();
+    const authDeferred = deferred<boolean>();
+    authHandler = () => authDeferred.promise;
+    const rawGets = () => backend.calls.filter((call) => call.method === 'GET' && call.path.startsWith('/api/config/raw')).length;
+    findType(els, 'SegmentedControl').props.onChange('raw');
+    els = screen.draw();
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    await settle();
+    emitAppState('background');
+    els = screen.draw();
+    emitAppState('active');
+    els = screen.draw();
+    authDeferred.resolve(true);
+    await settle();
+    els = screen.draw();
+    eq(rawGets(), 0, 'background cancels the pending Raw auth before any fetch');
+    eq(findRawInput(els), undefined);
+
+    // Pending Raw read: its late response must not reveal after returning to the foreground.
+    authHandler = () => true;
+    const readHold = deferred<void>();
+    backend.deferNextRawGet = readHold.promise;
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    await waitFor(() => backend.deferNextRawGet === null);
+    emitAppState('background');
+    els = screen.draw();
+    emitAppState('active');
+    readHold.resolve(undefined);
+    await settle();
+    els = screen.draw();
+    eq(findRawInput(els), undefined, 'stale Raw response is ignored');
+    assert(!renderedStrings(els).includes('model: Luna Mini'));
+
+    // Pending Raw save: background during the pre-save re-GET stops before PUT and keeps the edit.
+    findRawInput; // no raw yet
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    await waitFor(() => findRawInput(screen.draw()) !== undefined);
+    els = screen.draw();
+    findRawInput(els).props.onChangeText('model: Kept\n');
+    els = screen.draw();
+    findPage(els).props.act.onPress();
+    await waitFor(() => findDialog(screen.draw(), 'Raw YAML を保存しますか？') !== undefined);
+    const saveHold = deferred<void>();
+    backend.deferNextRawGet = saveHold.promise;
+    findDialog(screen.draw(), 'Raw YAML を保存しますか？').props.onConfirm();
+    await waitFor(() => backend.deferNextRawGet === null);
+    emitAppState('background');
+    saveHold.resolve(undefined);
+    await settle();
+    els = screen.draw();
+    eq(backend.calls.filter((call) => call.method === 'PUT' && call.path.startsWith('/api/config/raw')).length, 0,
+      'background during pre-save re-GET stops the Raw PUT');
+    emitAppState('active');
+    els = screen.draw();
+    assert(findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示'));
+    findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示').props.onPress();
+    await waitFor(() => findRawInput(screen.draw()) !== undefined);
+    eq(findRawInput(screen.draw()).props.value, 'model: Kept\n');
+    screen.unmount();
+
+    // A secret field's stale reveal authorization must not unmask after background/resume.
+    const b2 = makeConfigBackend();
+    const s2 = await mountConfigLoaded(b2);
+    const revealDeferred = deferred<boolean>();
+    authHandler = () => revealDeferred.promise;
+    let e2 = s2.draw();
+    const keyField = findField(e2, 'API キー');
+    eq(keyField.props.value, '');
+    keyField.props.right.props.onPress();
+    await settle();
+    emitAppState('background');
+    s2.draw();
+    emitAppState('active');
+    revealDeferred.resolve(true);
+    await settle();
+    e2 = s2.draw();
+    eq(findField(e2, 'API キー').props.value, '', 'stale reveal authorization keeps the secret masked');
+    eq(findField(e2, 'API キー').props.secureTextEntry, true);
+    s2.unmount();
+  }
+
+  // ------------------------------------------------------------ Config: Raw conflict preserves edits and allows reload via form
+  {
+    const backend = makeConfigBackend();
+    const screen = await mountConfigLoaded(backend);
+    let els = await openRaw(screen);
+    findRawInput(els).props.onChangeText('model: Edited\n');
+    els = screen.draw();
+    findPage(els).props.act.onPress();
+    await waitFor(() => findDialog(screen.draw(), 'Raw YAML を保存しますか？') !== undefined);
+    backend.raw.yaml += '# remote\n';
+    findDialog(screen.draw(), 'Raw YAML を保存しますか？').props.onConfirm();
+    await waitFor(() => findType(screen.draw(), 'NoticeBar', (el) => el.props.action === 'フォームへ') !== undefined);
+    els = screen.draw();
+    eq(backend.calls.filter((call) => call.method === 'PUT' && call.path.startsWith('/api/config/raw')).length, 0);
+    eq(findRawInput(els).props.value, 'model: Edited\n', 'conflict keeps the edited Raw text');
+    eq(findPage(els).props.act.disabled, true);
+    findRawInput(els).props.onChangeText('model: Edited again\n');
+    els = screen.draw();
+    eq(findRawInput(els).props.value, 'model: Edited again\n');
+    eq(findPage(els).props.act.disabled, true, 'conflict keeps Raw save disabled until reload');
+    const conflictNotice = findType(els, 'NoticeBar', (el) => el.props.action === 'フォームへ');
+    assert(conflictNotice, 'conflict notice stays visible while editing');
+    match(conflictNotice.props.text, /別の場所で設定が変更されました/);
+    conflictNotice.props.onAction();
+    els = screen.draw();
+    const discard = findDialog(els, '変更を破棄しますか？');
+    assert(discard);
+    match(discard.props.body, /Raw YAML/);
+    discard.props.onConfirm();
+    els = screen.draw();
+    eq(findType(els, 'SegmentedControl').props.value, 'form');
+    findType(els, 'SegmentedControl').props.onChange('raw');
+    els = screen.draw();
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    await waitFor(() => findRawInput(screen.draw())?.props.value.includes('# remote') === true);
+    screen.unmount();
+  }
+
+  // ------------------------------------------------------------ Config: Raw save reload failure locks old form values until reload succeeds
+  {
+    const backend = makeConfigBackend();
+    const screen = await mountConfigLoaded(backend);
+    let els = await openRaw(screen);
+    findRawInput(els).props.onChangeText('model: Saved\n');
+    els = screen.draw();
+    findPage(els).props.act.onPress();
+    await waitFor(() => findDialog(screen.draw(), 'Raw YAML を保存しますか？') !== undefined);
+    backend.failSchema = true;
+    findDialog(screen.draw(), 'Raw YAML を保存しますか？').props.onConfirm();
+    await waitFor(() => findType(screen.draw(), 'NoticeBar', (el) => el.props.action === '再読み込み') !== undefined);
+    els = screen.draw();
+    eq(backend.calls.filter((call) => call.method === 'PUT' && call.path.startsWith('/api/config/raw')).length, 1);
+    eq(findType(els, 'SegmentedControl').props.value, 'form');
+    eq(findPage(els).props.act.disabled, true);
+    eq(findField(els, '使用するモデル').props.editable, false, 'old form values stay locked after failed reload');
+    const retry = findType(els, 'NoticeBar', (el) => el.props.action === '再読み込み');
+    assert(retry);
+    match(retry.props.text, /編集できません/);
+    backend.failSchema = false;
+    retry.props.onAction();
+    await waitFor(() => findField(screen.draw(), '使用するモデル')?.props.editable === true);
+    els = screen.draw();
+    eq(findType(els, 'NoticeBar', (el) => el.props.action === '再読み込み'), undefined);
+    eq(findField(els, '使用するモデル').props.value, 'Luna Mini');
+    screen.unmount();
+  }
+
+  // ------------------------------------------------------------ ApprovalRow reloads on returning to the detail screen
+  {
+    let mode = 'smart';
+    let reads = 0;
+    activeClient = {
+      readRpc: async (method: string) => {
+        if (method !== 'config.get') throw Error('unexpected');
+        reads += 1;
+        return { value: mode };
+      },
+      writeRpc: async () => ({}),
+      requestJson: async () => ({ approvals: { mode } }),
+      requestHttp: async () => {},
+      getSnapshot: () => ({}),
+    };
+    const renderer = createRenderer();
+    screenFocused = true;
+    const row = () => {
+      const tree = renderer.render(() => ApprovalRow({
+        profile: 'default', agentName: 'ルナ', connected: true, notify: noop,
+      }));
+      return findType(collect(tree, { children: new Map(), visited: new Set() }, [], 'approval'), 'CardRow');
+    };
+    await waitFor(() => row()?.props.value === '必要なときだけ');
+    eq(reads, 1);
+    mode = 'off';
+    screenFocused = false;
+    row();
+    screenFocused = true;
+    row();
+    await waitFor(() => row()?.props.value === '確認しない');
+    eq(reads, 2, 'returning to the detail screen reads approvals.mode again');
+    renderer.unmount();
+  }
+
+  // ------------------------------------------------------------ Logs: step-up gate, background/focus remask, stale unmasked response
+  {
+    const logLines = [
+      '2026-01-01 ERROR gateway: Authorization: Bearer hidden-token-123\n',
+      '2026-01-01 INFO gateway: ok\n',
+    ];
+    const logCalls: string[] = [];
+    let holdLogs: Promise<void> | null = null;
+    activeClient = {
+      getSnapshot: () => ({ server: { version: 'v1.1.2' } }),
+      requestJson: async (path: string) => {
+        logCalls.push(path);
+        if (!path.startsWith('/api/logs?')) throw httpError(404);
+        if (holdLogs) {
+          const wait = holdLogs;
+          holdLogs = null;
+          await wait;
+        }
+        return { file: path.includes('file=gateway') ? 'gateway' : 'agent', lines: logLines };
+      },
+    };
+    authCalls.length = 0;
+    authHandler = () => true;
+    const screen = mountScreen(BotLogsScreen, 'LogsBody', { profile: 'default', botName: 'ルナ' });
+    screen.draw();
+    const logText = () => {
+      const el = findType(screen.draw(), 'Text', (item) => item.props.accessibilityLabel === 'ログの内容');
+      return String(el?.props.children ?? '');
+    };
+    await waitFor(() => logText().includes('ok'));
+    assert(logText().includes(SECRET_MASK) && !logText().includes('hidden-token-123'), 'logs start masked');
+
+    const revealButton = () => findType(screen.draw(), 'PillButton', (el) => el.props.label === '秘密情報を表示する');
+    const callsBefore = logCalls.length;
+    authHandler = async () => false;
+    revealButton().props.onPress();
+    await settle();
+    eq(logCalls.length, callsBefore, 'no unmasked fetch without step-up');
+    eq(authCalls.at(-1)?.message, 'ログの秘密情報を表示する');
+    assert(!logText().includes('hidden-token-123'));
+
+    authHandler = async () => true;
+    revealButton().props.onPress();
+    await waitFor(() => logText().includes('hidden-token-123'));
+    emitAppState('inactive');
+    screen.draw();
+    assert(logText().includes('hidden-token-123'), 'inactive (OS auth) does not remask logs');
+    emitAppState('active');
+    screen.draw();
+    assert(logText().includes('hidden-token-123'));
+    emitAppState('background');
+    screen.draw();
+    emitAppState('active');
+    screen.draw();
+    assert(!logText().includes('hidden-token-123') && logText().includes(SECRET_MASK), 'background remasks logs');
+
+    // An in-flight unmasked response arriving after background must not restore the reveal.
+    const hold = deferred<void>();
+    holdLogs = hold.promise;
+    revealButton().props.onPress();
+    await waitFor(() => holdLogs === null);
+    emitAppState('background');
+    screen.draw();
+    emitAppState('active');
+    hold.resolve(undefined);
+    await settle();
+    screen.draw();
+    assert(!logText().includes('hidden-token-123') && logText().includes(SECRET_MASK));
+
+    // Leaving focus unmounts the body; returning starts masked again.
+    authHandler = async () => true;
+    revealButton().props.onPress();
+    await waitFor(() => logText().includes('hidden-token-123'));
+    screen.setFocused(false);
+    screen.setFocused(true);
+    await waitFor(() => logText().includes(SECRET_MASK));
+    assert(!logText().includes('hidden-token-123'));
+    screen.unmount();
+    eq(appState.listeners.size, 0, 'background listeners are removed on unmount');
+  }
 }
 
 console.log('config logs: URLs/profile guard, key/patch/mask rules, errors, fake client, demo config/raw/logs, UI protection OK');

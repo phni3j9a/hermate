@@ -4,6 +4,7 @@ import {
   configPathSegments, configValueAt, isMaskedText, isSecretConfigKey, maskSensitiveText, SECRET_MASK,
   type ConfigField, type ConfigIssue, type ConfigLogLevel, type ConfigSchema, type ConfigValues,
 } from '../../hermes/config/config-logs-api';
+import { needsOffConfirmation, normalizeApprovalMode } from '../chat/logic/model-controls';
 
 export const CONFIG_CATEGORY_LABELS: Record<string, string> = {
   general: '一般',
@@ -69,10 +70,10 @@ export interface ConfigOptionView {
 
 export function configFieldKind(field: ConfigField): ConfigFieldKind {
   const type = typeof field.type === 'string' ? field.type.trim().toLowerCase() : '';
+  if (type === 'list' || type === 'array' || type === 'object' || type === 'dict' || type === 'mapping' || type === 'map' || type === 'json') return 'complex';
   if (Array.isArray(field.options) && field.options.length > 0) return 'select';
   if (type === 'boolean' || type === 'bool') return 'boolean';
   if (type === 'number' || type === 'integer' || type === 'int' || type === 'float' || type === 'double') return 'number';
-  if (type === 'list' || type === 'array' || type === 'object' || type === 'dict' || type === 'mapping' || type === 'map' || type === 'json') return 'complex';
   if (type === 'string' || type === 'str' || type === 'text' || type === 'path' || type === 'select' || type === 'enum' || type === 'choice' || type === '') return 'string';
   return 'complex';
 }
@@ -172,13 +173,14 @@ export function configValueText(value: unknown, secret = false): string {
 
 /** Text shown in a non-revealed input; secret fields start blank so the server value is never resent by accident. */
 export function configInputText(entry: ConfigFieldEntry, value: unknown, revealed = false): string {
+  if (entry.secret && entry.kind !== 'string') return '';
+  if (entry.secret && !revealed) return '';
   if (entry.kind === 'number') {
     if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-    if (typeof value === 'string') return maskSensitiveText(value);
+    if (typeof value === 'string') return revealed && entry.secret ? value : maskSensitiveText(value);
     return '';
   }
   if (entry.kind === 'string') {
-    if (entry.secret && !revealed) return '';
     if (typeof value === 'string') return revealed && entry.secret ? value : maskSensitiveText(value);
     if (value === undefined || value === null) return '';
     return maskSensitiveText(String(value));
@@ -186,9 +188,10 @@ export function configInputText(entry: ConfigFieldEntry, value: unknown, reveale
   return '';
 }
 
-export function configSelectOptions(field: ConfigField): ConfigOptionView[] {
+export function configSelectOptions(field: ConfigField, secret = false): ConfigOptionView[] {
   if (!Array.isArray(field.options)) return [];
   return field.options.map((option) => {
+    if (secret) return { value: option, label: SECRET_MASK };
     let label: string;
     if (typeof option === 'string') label = option === '' ? '（空）' : maskSensitiveText(option);
     else if (typeof option === 'boolean') label = option ? 'オン' : 'オフ';
@@ -197,6 +200,50 @@ export function configSelectOptions(field: ConfigField): ConfigOptionView[] {
     return { value: option, label };
   });
 }
+
+/** A field whose displayed/edited value is unsafe in the typed form; the UI keeps it read-only and points to Raw. */
+export function configFieldRawOnly(entry: ConfigFieldEntry, effective: ConfigValues, explicit: ConfigValues): boolean {
+  if (entry.kind === 'complex') return true;
+  const effectiveValue = configValueAt(effective, entry.path);
+  if (entry.secret) {
+    if (entry.kind !== 'string') return true;
+    if (hasConfigValue(explicit, entry.path)) {
+      return !Object.is(configValueAt(explicit, entry.path), effectiveValue);
+    }
+    return false;
+  }
+  if (hasConfigValue(explicit, entry.path)) {
+    if (!Object.is(configValueAt(explicit, entry.path), effectiveValue)) return true;
+  }
+  if (typeof effectiveValue === 'string') {
+    return maskSensitiveText(effectiveValue) !== effectiveValue || isMaskedText(effectiveValue);
+  }
+  return effectiveValue !== undefined && effectiveValue !== null
+    && typeof effectiveValue !== 'number' && typeof effectiveValue !== 'boolean';
+}
+
+/** Safe summary for a Raw-only row: compound values keep their shape, everything else never shows the effective value. */
+export function configRawOnlyText(entry: ConfigFieldEntry, value: unknown): string {
+  if (entry.kind === 'complex') return configValueText(value, entry.secret);
+  return value === undefined || value === null ? '未設定' : SECRET_MASK;
+}
+
+export function isBlankModelValue(path: string, value: unknown): boolean {
+  return path === 'model' && (value === null || value === undefined
+    || (typeof value === 'string' && value.trim() === ''));
+}
+
+/** Whether saving these form changes turns approvals.mode off and therefore needs ApprovalRow's confirmation. */
+export function configNeedsApprovalOffConfirmation(
+  effective: ConfigValues,
+  changes: readonly { path: string; value: unknown }[],
+): boolean {
+  const change = changes.find((item) => item.path === 'approvals.mode');
+  if (!change || normalizeApprovalMode(change.value) !== 'off') return false;
+  return needsOffConfirmation(normalizeApprovalMode(configValueAt(effective, 'approvals.mode')), 'off');
+}
+
+export const RAW_SAVE_APPROVAL_RISK = 'コマンドの承認設定も置き換わります。確認なしで危険なコマンドが実行される可能性があります。';
 
 export function isMaskedInput(value: string): boolean {
   return isMaskedText(value);
@@ -207,6 +254,7 @@ export function configDraftChanges(
   groups: readonly ConfigGroup[],
   effective: ConfigValues,
   drafts: ConfigDrafts,
+  explicit: ConfigValues = {},
 ): ConfigDraftResult {
   const changes: { path: string; value: unknown }[] = [];
   const views: ConfigChangeView[] = [];
@@ -228,8 +276,10 @@ export function configDraftChanges(
           secret: entry.secret,
         });
       };
-      if (entry.kind === 'complex') {
-        fail('複合値は Raw YAML から編集してください。');
+      if (configFieldRawOnly(entry, effective, explicit)) {
+        fail(entry.kind === 'complex'
+          ? '複合値は Raw YAML から編集してください。'
+          : 'この項目は Raw YAML から編集してください。');
         continue;
       }
       if (entry.kind === 'boolean') {
@@ -240,6 +290,10 @@ export function configDraftChanges(
       }
       if (entry.kind === 'select') {
         if (draft.kind !== 'select') { fail('入力内容が正しくありません。'); continue; }
+        if (isBlankModelValue(entry.path, draft.value)) {
+          fail('モデル名を入力してください。');
+          continue;
+        }
         const options = Array.isArray(entry.field.options) ? entry.field.options : [];
         if (options.length > 0 && !options.some((option) => Object.is(option, draft.value))) {
           fail('選択肢にない値です。');
@@ -251,6 +305,10 @@ export function configDraftChanges(
       }
       if (draft.kind !== 'text') { fail('入力内容が正しくありません。'); continue; }
       const text = draft.text;
+      if (isBlankModelValue(entry.path, text)) {
+        fail('モデル名を入力してください。');
+        continue;
+      }
       if (isMaskedInput(text)) {
         fail('伏せ字の値は保存できません。元の値を入力してください。');
         continue;

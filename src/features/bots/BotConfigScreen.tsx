@@ -1,7 +1,9 @@
 // Bot Config (#293): schema-driven settings with search, typed fields, issues diagnostics, an unsaved diff
-// (secrets masked) and a separate Raw YAML tab that is only fetched/shown after useStepUp. Raw saves re-run
-// useStepUp, ask for explicit confirmation, and leave conflict detection to saveRaw's re-GET. Secret fields start
-// masked/blank, reveal only through useStepUp, and re-mask in the background. The whole body unmounts on blur,
+// (secrets masked) and a separate Raw YAML tab that is only fetched/shown after useStepUp. Turning approvals off
+// from the form uses the same warning + step-up as ApprovalRow, and Raw saves warn that approvals are replaced.
+// Raw saves re-run useStepUp, ask for explicit confirmation, and leave conflict detection to saveRaw's re-GET.
+// Secret fields start masked/blank, reveal only through useStepUp, and re-mask in the background; fields whose
+// effective value would leak or was expanded from explicit config stay Raw-only. The whole body unmounts on blur,
 // account change or profile change so fetched effective values, raw YAML and typed secrets are discarded.
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, ScrollView, Text, TextInput, View } from 'react-native';
@@ -21,13 +23,15 @@ import type { RootScreenProps } from '../../navigation/types';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { fontStyle, useTheme } from '../../theme';
 import { SheetRow } from '../groups/group-parts';
+import { approvalOffBody, approvalOffTitle } from '../chat/logic/model-controls';
 import { useStepUp } from '../lock/use-step-up';
 import { BotIcon } from './bot-icons';
 import { NoticeBar } from './bot-parts';
 import { canWriteProfile, TEST_MODE_NOTICE } from './guard-message';
 import {
-  configDraftChanges, configInputText, configSelectOptions, configValueSource, configValueText,
-  createLatestGate, filterConfigGroups, formatConfigIssue, groupConfigFields,
+  configDraftChanges, configFieldRawOnly, configInputText, configNeedsApprovalOffConfirmation,
+  configRawOnlyText, configSelectOptions, configValueSource, configValueText, createLatestGate, filterConfigGroups,
+  formatConfigIssue, groupConfigFields, RAW_SAVE_APPROVAL_RISK,
   type ConfigDraft, type ConfigDraftResult, type ConfigDrafts, type ConfigFieldEntry, type ConfigGroup,
 } from './config-logs-ui';
 import { useToast } from './Toast';
@@ -51,7 +55,14 @@ function ConfigTextField({ entry, rawValue, draft, error, disabled, sourceText, 
   const [revealed, setRevealed] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const authRef = useRef(false);
+  const mountedRef = useRef(true);
+  const epochRef = useRef(maskEpoch);
+  epochRef.current = maskEpoch;
   useEffect(() => { setRevealed(false); }, [maskEpoch]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const draftText = draft?.kind === 'text' ? draft.text : null;
   const value = draftText !== null ? draftText : configInputText(entry, rawValue, revealed);
   const hasRaw = rawValue !== undefined && rawValue !== null && !(typeof rawValue === 'string' && rawValue === '');
@@ -62,12 +73,16 @@ function ConfigTextField({ entry, rawValue, draft, error, disabled, sourceText, 
     if (revealed) { setRevealed(false); return; }
     authRef.current = true;
     setAuthBusy(true);
+    const started = epochRef.current;
     try {
-      const ok = await authorize(`${entry.title}を表示する`);
-      if (ok && AppState.currentState === 'active') setRevealed(true);
+      const ok = await authorize(`${entry.title}を表示する`,
+        () => AppState.currentState !== 'background' && epochRef.current === started);
+      if (ok && AppState.currentState === 'active' && epochRef.current === started && mountedRef.current) {
+        setRevealed(true);
+      }
     } finally {
       authRef.current = false;
-      setAuthBusy(false);
+      if (mountedRef.current) setAuthBusy(false);
     }
   };
   return (
@@ -182,24 +197,33 @@ function ConfigBody({ navigation, profile, botName }: {
   const bot = useBot(profile);
   const toast = useToast();
   const authorizeRaw = useStepUp(profile, 'raw');
+  const authorizeForm = useStepUp(profile, 'form');
   const displayName = botName?.trim() || bot.name || profile;
-  const canWrite = canWriteProfile(profile);
 
   const aliveRef = useRef(true);
   const focusedRef = useRef(true);
+  const foregroundRef = useRef(AppState.currentState !== 'background');
   const profileRef = useRef(profile);
   profileRef.current = profile;
-  const authBusyRef = useRef(false);
   const loadGate = useRef(createLatestGate()).current;
   const rawGate = useRef(createLatestGate()).current;
   const stillHere = useCallback(
     () => aliveRef.current && focusedRef.current && profileRef.current === profile,
     [profile],
   );
+  const stillHereForeground = useCallback(
+    () => stillHere() && foregroundRef.current,
+    [stillHere],
+  );
   const api = useMemo(
     () => createConfigLogsApi(client, { isAlive: () => stillHere() }),
     [client, stillHere],
   );
+  const rawApi = useMemo(
+    () => createConfigLogsApi(client, { isAlive: () => stillHereForeground() }),
+    [client, stillHereForeground],
+  );
+  const canWrite = api.writesAllowed && canWriteProfile(profile);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -217,6 +241,10 @@ function ConfigBody({ navigation, profile, botName }: {
   const [actionError, setActionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const [reloading, setReloading] = useState(false);
+  const reloadingRef = useRef(false);
+  const [staleAfterSave, setStaleAfterSave] = useState(false);
+  const [confirmApprovalOff, setConfirmApprovalOff] = useState(false);
 
   const [raw, setRaw] = useState<RawConfig | null>(null);
   const [yamlText, setYamlText] = useState('');
@@ -226,10 +254,11 @@ function ConfigBody({ navigation, profile, botName }: {
   const rawRef = useRef<RawConfig | null>(null);
   rawRef.current = raw;
   const [rawError, setRawError] = useState<string | null>(null);
+  const [rawConflict, setRawConflict] = useState(false);
   const [savingRaw, setSavingRaw] = useState(false);
   const savingRawRef = useRef(false);
   const [confirmRaw, setConfirmRaw] = useState(false);
-  const [discardAsk, setDiscardAsk] = useState<'leave' | 'tab' | null>(null);
+  const [discardAsk, setDiscardAsk] = useState<'leave' | 'form-to-raw' | 'raw-to-form' | null>(null);
   const pendingActionRef = useRef<NavigationAction | null>(null);
   const [allowLeave, setAllowLeave] = useState(false);
   const [maskEpoch, setMaskEpoch] = useState(0);
@@ -248,19 +277,14 @@ function ConfigBody({ navigation, profile, botName }: {
   }, []));
 
   const authorized = useCallback(async (message: string) => {
-    authBusyRef.current = true;
-    try {
-      return await authorizeRaw(message, stillHere);
-    } finally {
-      authBusyRef.current = false;
-    }
-  }, [authorizeRaw, stillHere]);
+    return authorizeRaw(message, stillHereForeground);
+  }, [authorizeRaw, stillHereForeground]);
 
   const groups = useMemo<ConfigGroup[]>(() => (schema ? groupConfigFields(schema) : []), [schema]);
   const visibleGroups = useMemo(() => filterConfigGroups(groups, search), [groups, search]);
   const draftResult = useMemo<ConfigDraftResult>(
-    () => (effective ? configDraftChanges(groups, effective, drafts) : { changes: [], views: [], errors: {} }),
-    [groups, effective, drafts],
+    () => (effective ? configDraftChanges(groups, effective, drafts, explicit) : { changes: [], views: [], errors: {} }),
+    [groups, effective, explicit, drafts],
   );
   const invalidCount = Object.keys(draftResult.errors).length;
   const draftCount = draftResult.changes.length + invalidCount;
@@ -273,9 +297,10 @@ function ConfigBody({ navigation, profile, botName }: {
   const searchActive = search.trim().length > 0;
   const totalFields = groups.reduce((count, group) => count + group.fields.length, 0);
   const visibleFields = visibleGroups.reduce((count, group) => count + group.fields.length, 0);
-  const busy = saving || savingRaw || rawBusy;
+  const busy = saving || savingRaw || rawBusy || reloading;
+  const formLocked = saving || savingRaw || reloading || staleAfterSave;
 
-  const loadAll = useCallback(async (mode: 'initial' | 'after-save' | 'refresh') => {
+  const loadAll = useCallback(async (mode: 'initial' | 'after-save' | 'refresh'): Promise<boolean> => {
     const token = loadGate.next();
     if (mode === 'initial') {
       setLoading(true);
@@ -284,7 +309,7 @@ function ConfigBody({ navigation, profile, botName }: {
     }
     try {
       const support = await api.fetchSupport();
-      if (!stillHere() || !loadGate.isCurrent(token)) return;
+      if (!stillHere() || !loadGate.isCurrent(token)) return false;
       if (!support.supported) {
         if (mode === 'initial') {
           setUnsupported(true);
@@ -293,14 +318,14 @@ function ConfigBody({ navigation, profile, botName }: {
         } else {
           setActionError('このサーバーは設定とログの表示に対応していません。');
         }
-        return;
+        return false;
       }
       const [nextSchema, snapshot, nextIssues]: [ConfigSchema, ConfigSnapshot, ConfigIssue[]] = await Promise.all([
         api.fetchSchema(profile),
         api.fetchConfig(profile),
         api.fetchIssues(profile),
       ]);
-      if (!stillHere() || !loadGate.isCurrent(token)) return;
+      if (!stillHere() || !loadGate.isCurrent(token)) return false;
       setSchema(nextSchema);
       setEffective(snapshot.effective);
       setExplicit(snapshot.explicit);
@@ -313,8 +338,9 @@ function ConfigBody({ navigation, profile, botName }: {
         setDrafts({});
         setActionError(null);
       }
+      return true;
     } catch (error) {
-      if (!stillHere() || !loadGate.isCurrent(token)) return;
+      if (!stillHere() || !loadGate.isCurrent(token)) return false;
       const mapped = toConfigLogsError(error);
       const message = configLogsErrorMessage(mapped);
       if (mode === 'initial') {
@@ -324,6 +350,7 @@ function ConfigBody({ navigation, profile, botName }: {
       } else {
         setActionError(message);
       }
+      return false;
     }
   }, [api, loadGate, profile, stillHere]);
 
@@ -332,17 +359,41 @@ function ConfigBody({ navigation, profile, botName }: {
     return () => { loadGate.invalidate(); };
   }, [loadAll, reloadNonce, loadGate]);
 
-  // Background: re-mask revealed fields and cover Raw YAML until step-up again. `inactive` during the OS
-  // authentication prompt is deliberately ignored; only a real background transition masks.
+  const reloadAfterSave = useCallback(async (requireFresh: boolean): Promise<boolean> => {
+    if (reloadingRef.current) return false;
+    reloadingRef.current = true;
+    if (aliveRef.current) setReloading(true);
+    try {
+      const ok = await loadAll('after-save');
+      if (requireFresh && aliveRef.current && stillHere()) setStaleAfterSave(!ok);
+      return ok;
+    } finally {
+      reloadingRef.current = false;
+      if (aliveRef.current) setReloading(false);
+    }
+  }, [loadAll, stillHere]);
+
+  // Background: cancel unfinished Raw reads/auth/confirmations, re-mask revealed fields and cover Raw YAML until
+  // step-up again. `inactive` during the OS authentication prompt is deliberately ignored; only real background.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
-      if (next !== 'background' || authBusyRef.current) return;
+      if (next !== 'background') {
+        if (next === 'active' || next === 'inactive') foregroundRef.current = true;
+        return;
+      }
+      foregroundRef.current = false;
+      rawGate.invalidate();
+      rawBusyRef.current = false;
+      setRawBusy(false);
+      setConfirmRaw(false);
+      setConfirmApprovalOff(false);
+      setDiscardAsk(null);
+      pendingActionRef.current = null;
       setMaskEpoch((value) => value + 1);
       if (rawRef.current) setRawHidden(true);
-      setConfirmRaw(false);
     });
     return () => sub.remove();
-  }, []);
+  }, [rawGate]);
 
   const discardRaw = useCallback(() => {
     rawGate.invalidate();
@@ -352,6 +403,7 @@ function ConfigBody({ navigation, profile, botName }: {
     setYamlText('');
     setRawHidden(false);
     setRawError(null);
+    setRawConflict(false);
     setConfirmRaw(false);
   }, [rawGate]);
 
@@ -365,17 +417,21 @@ function ConfigBody({ navigation, profile, botName }: {
 
   const requestTab = (next: Tab) => {
     if (next === tab || busy || savingRef.current || savingRawRef.current || rawBusyRef.current) return;
-    if (next === 'form') {
-      if (raw && yamlText !== raw.yaml) {
-        setDiscardAsk('tab');
+    if (next === 'raw') {
+      if (draftCount > 0) {
+        setDiscardAsk('form-to-raw');
         return;
       }
-      discardRaw();
-      setTab('form');
+      setActionError(null);
+      setTab('raw');
       return;
     }
-    setActionError(null);
-    setTab('raw');
+    if (raw && yamlText !== raw.yaml) {
+      setDiscardAsk('raw-to-form');
+      return;
+    }
+    discardRaw();
+    setTab('form');
   };
 
   const requestBack = () => {
@@ -403,16 +459,22 @@ function ConfigBody({ navigation, profile, botName }: {
   const confirmDiscard = () => {
     const kind = discardAsk;
     setDiscardAsk(null);
-    if (kind === 'tab') {
+    if (kind === 'raw-to-form') {
       discardRaw();
       setTab('form');
+      return;
+    }
+    if (kind === 'form-to-raw') {
+      setDrafts({});
+      setActionError(null);
+      setTab('raw');
       return;
     }
     if (kind === 'leave') setAllowLeave(true);
   };
 
   const setTextDraft = (entry: ConfigFieldEntry, text: string) => {
-    if (!effective) return;
+    if (!effective || formLocked) return;
     const rawValue = configValueAt(effective, entry.path);
     const baseline = entry.secret
       ? (rawValue === undefined || rawValue === null ? '' : typeof rawValue === 'string' ? rawValue : String(rawValue))
@@ -427,7 +489,7 @@ function ConfigBody({ navigation, profile, botName }: {
   };
 
   const setBooleanDraft = (entry: ConfigFieldEntry, value: boolean) => {
-    if (!effective) return;
+    if (!effective || formLocked) return;
     const rawValue = configValueAt(effective, entry.path);
     setDrafts((prev) => {
       const next = { ...prev };
@@ -439,7 +501,7 @@ function ConfigBody({ navigation, profile, botName }: {
   };
 
   const setSelectDraft = (entry: ConfigFieldEntry, value: unknown) => {
-    if (!effective) return;
+    if (!effective || formLocked) return;
     const rawValue = configValueAt(effective, entry.path);
     setDrafts((prev) => {
       const next = { ...prev };
@@ -450,8 +512,21 @@ function ConfigBody({ navigation, profile, botName }: {
     if (actionError) setActionError(null);
   };
 
+  const requestSaveForm = () => {
+    if (savingRef.current || loading || !effective || !canWrite || formLocked) {
+      if (!canWrite) toast.show(TEST_MODE_NOTICE);
+      return;
+    }
+    if (invalidCount > 0 || draftResult.changes.length === 0 || !stillHere()) return;
+    if (configNeedsApprovalOffConfirmation(effective, draftResult.changes)) {
+      setConfirmApprovalOff(true);
+      return;
+    }
+    void saveForm();
+  };
+
   const saveForm = async () => {
-    if (savingRef.current || saving || loading || !effective || !canWrite) {
+    if (savingRef.current || loading || !effective || !canWrite || formLocked) {
       if (!canWrite) toast.show(TEST_MODE_NOTICE);
       return;
     }
@@ -460,12 +535,16 @@ function ConfigBody({ navigation, profile, botName }: {
     setSaving(true);
     setActionError(null);
     try {
+      if (configNeedsApprovalOffConfirmation(effective, draftResult.changes)) {
+        const ok = await authorizeForm(`${displayName}のコマンドの承認をオフにする`, stillHereForeground);
+        if (!ok || !stillHere()) return;
+      }
       const result = await api.saveConfigPatch(profile, draftResult.changes, { baseline: effective });
       if (!stillHere()) return;
       setEffective(result.effective);
       setDrafts({});
       toast.show('保存しました');
-      void loadAll('after-save');
+      await loadAll('after-save');
     } catch (error) {
       if (!stillHere()) return;
       const mapped = toConfigLogsError(error);
@@ -486,30 +565,33 @@ function ConfigBody({ navigation, profile, botName }: {
   };
 
   const readRaw = async () => {
-    if (rawBusyRef.current || !stillHere()) return;
+    if (rawBusyRef.current || !stillHereForeground()) return;
     rawBusyRef.current = true;
     setRawBusy(true);
     setRawError(null);
     const token = rawGate.next();
     try {
       const ok = await authorized('生の設定（Raw YAML）を表示する');
-      if (!ok || !stillHere() || !rawGate.isCurrent(token)) return;
-      const result = await api.fetchRaw(profile, true);
-      if (!stillHere() || !rawGate.isCurrent(token)) return;
+      if (!ok || !stillHereForeground() || !rawGate.isCurrent(token)) return;
+      const result = await rawApi.fetchRaw(profile, true);
+      if (!stillHereForeground() || !rawGate.isCurrent(token)) return;
       setRaw(result);
       setYamlText(result.yaml);
       setRawHidden(AppState.currentState !== 'active');
       setRawError(null);
+      setRawConflict(false);
     } catch (error) {
       if (stillHere() && rawGate.isCurrent(token)) setRawError(configLogsErrorMessage(error));
     } finally {
-      rawBusyRef.current = false;
-      if (aliveRef.current) setRawBusy(false);
+      if (rawGate.isCurrent(token)) {
+        rawBusyRef.current = false;
+        if (aliveRef.current) setRawBusy(false);
+      }
     }
   };
 
   const revealRaw = async () => {
-    if (rawBusyRef.current || !stillHere()) return;
+    if (rawBusyRef.current || !stillHereForeground()) return;
     if (!rawRef.current) {
       await readRaw();
       return;
@@ -519,58 +601,61 @@ function ConfigBody({ navigation, profile, botName }: {
     const token = rawGate.next();
     try {
       const ok = await authorized('生の設定（Raw YAML）を再表示する');
-      if (ok && stillHere() && rawGate.isCurrent(token)) {
+      if (ok && stillHereForeground() && rawGate.isCurrent(token)) {
         setRawHidden(AppState.currentState !== 'active');
       }
     } finally {
-      rawBusyRef.current = false;
-      if (aliveRef.current) setRawBusy(false);
+      if (rawGate.isCurrent(token)) {
+        rawBusyRef.current = false;
+        if (aliveRef.current) setRawBusy(false);
+      }
     }
   };
 
   const requestSaveRaw = async () => {
-    if (!raw || rawHidden || rawBusyRef.current || savingRawRef.current || !canWrite || !stillHere()) return;
+    if (!raw || rawHidden || rawConflict || rawBusyRef.current || savingRawRef.current || !canWrite
+      || !stillHereForeground()) return;
     if (yamlText === raw.yaml) return;
+    const token = rawGate.next();
     rawBusyRef.current = true;
     setRawBusy(true);
     setRawError(null);
     try {
       const ok = await authorized('生の設定（Raw YAML）を保存する');
-      if (!ok || !stillHere() || rawHidden || AppState.currentState !== 'active') return;
+      if (!ok || !stillHereForeground() || !rawGate.isCurrent(token) || rawHidden
+        || AppState.currentState !== 'active') return;
       setConfirmRaw(true);
     } finally {
-      rawBusyRef.current = false;
-      if (aliveRef.current) setRawBusy(false);
+      if (rawGate.isCurrent(token)) {
+        rawBusyRef.current = false;
+        if (aliveRef.current) setRawBusy(false);
+      }
     }
   };
 
   const confirmSaveRaw = async () => {
     setConfirmRaw(false);
-    if (!raw || savingRawRef.current || !canWrite || !stillHere()) return;
+    if (!raw || rawHidden || savingRawRef.current || !canWrite || !stillHereForeground()) return;
     const expected = raw;
     const text = yamlText;
     savingRawRef.current = true;
     setSavingRaw(true);
     setRawError(null);
     try {
-      await api.saveRaw(profile, { expected, yamlText: text, stepUp: true, confirmed: true });
+      await rawApi.saveRaw(profile, { expected, yamlText: text, stepUp: true, confirmed: true });
       if (!stillHere()) return;
       discardRaw();
       setTab('form');
       setDrafts({});
       setActionError(null);
       toast.show('保存しました');
-      void loadAll('after-save');
+      await reloadAfterSave(true);
     } catch (error) {
       if (!stillHere()) return;
       const mapped = toConfigLogsError(error);
       const message = configLogsErrorMessage(mapped);
-      if (mapped.kind === 'conflict') {
-        discardRaw();
-        setRawError(message);
-      } else {
-        setRawError(message);
-      }
+      setRawError(message);
+      if (mapped.kind === 'conflict') setRawConflict(true);
     } finally {
       savingRawRef.current = false;
       if (aliveRef.current) setSavingRaw(false);
@@ -578,32 +663,38 @@ function ConfigBody({ navigation, profile, botName }: {
   };
 
   const selectText = (entry: ConfigFieldEntry, value: unknown) => {
-    const option = configSelectOptions(entry.field).find((item) => Object.is(item.value, value));
+    const option = configSelectOptions(entry.field, entry.secret).find((item) => Object.is(item.value, value));
     return option ? option.label : configValueText(value, entry.secret);
   };
 
   const action = tab === 'form'
     ? {
       label: '保存',
-      onPress: () => { void saveForm(); },
-      disabled: !canWrite || saving || loading || invalidCount > 0 || draftResult.changes.length === 0,
-      busy: saving,
+      onPress: requestSaveForm,
+      disabled: !canWrite || loading || formLocked || invalidCount > 0 || draftResult.changes.length === 0,
+      busy: saving || reloading,
     }
     : raw && !rawHidden
       ? {
         label: '保存',
         onPress: () => { void requestSaveRaw(); },
-        disabled: !canWrite || savingRaw || rawBusy || rawHidden || !rawDirty || saving,
+        disabled: !canWrite || savingRaw || rawBusy || reloading || rawHidden || rawConflict || !rawDirty || saving,
         busy: rawBusy || savingRaw,
       }
       : null;
 
   const yamlHeight = Math.min(520, Math.max(240, yamlText.split('\n').length * 21 + 30));
+  const rawErrorNotice = rawError ? (
+    <NoticeBar icon="circle-alert" tone="warn"
+      text={rawConflict ? `${rawError} フォームに戻って Raw YAML を開き直すと、最新の内容を読み込めます。` : rawError}
+      action={rawConflict && !rawBusy && !savingRaw ? 'フォームへ' : undefined}
+      onAction={rawConflict ? () => requestTab('form') : undefined} />
+  ) : null;
 
   return (
     <MockPage
-      title="設定"
-      subtitle={`${displayName}の設定・プロファイル ${profile}`}
+      title="Config"
+      subtitle={`${displayName}の設定（プロファイル ${profile}）`}
       who={bot.row}
       onBack={requestBack}
       backLabel="戻る"
@@ -637,7 +728,16 @@ function ConfigBody({ navigation, profile, botName }: {
         ) : schema && effective ? (
           <>
             {!canWrite ? <NoticeBar icon="lock" text={TEST_MODE_NOTICE} style={{ marginTop: 12 }} /> : null}
-            {actionError ? <NoticeBar icon="circle-alert" tone="warn" text={actionError} style={{ marginTop: 12 }} /> : null}
+            {staleAfterSave ? (
+              <NoticeBar icon="circle-alert" tone="warn" style={{ marginTop: 12 }}
+                text={reloading
+                  ? '最新の設定を再読み込みしています…'
+                  : `${actionError ?? '最新の設定を読み込めませんでした。'} 読み込み直すまで編集できません。`}
+                action={!reloading ? '再読み込み' : undefined}
+                onAction={() => { void reloadAfterSave(true); }} />
+            ) : actionError ? (
+              <NoticeBar icon="circle-alert" tone="warn" text={actionError} style={{ marginTop: 12 }} />
+            ) : null}
             {loadError ? <NoticeBar icon="circle-alert" tone="warn" text={loadError} style={{ marginTop: 12 }} /> : null}
 
             <View style={{ marginTop: 16 }}>
@@ -733,12 +833,20 @@ function ConfigBody({ navigation, profile, botName }: {
                     const source = configValueSource(effective, explicit, entry.path).text;
                     const draft = drafts[entry.path];
                     const error = draftResult.errors[entry.path];
-                    const disabled = !canWrite || saving;
+                    const disabled = !canWrite || formLocked;
+                    const rawOnly = configFieldRawOnly(entry, effective, explicit);
                     const first = index === 0;
                     const border = first ? null : { borderTopWidth: 1 as const, borderTopColor: theme.line };
                     return (
                       <View key={entry.path} style={border}>
-                        {entry.kind === 'boolean' ? (
+                        {rawOnly ? (
+                          <SelectConfigRow entry={entry} sourceText={`${source}・Raw YAML で編集`} disabled={busy}
+                            valueText={configRawOnlyText(entry, rawValue)}
+                            hint={entry.kind === 'complex'
+                              ? 'Raw YAML のタブでファイル全体を編集します'
+                              : 'この項目は Raw YAML のタブで編集します'}
+                            onPress={() => requestTab('raw')} />
+                        ) : entry.kind === 'boolean' ? (
                           <>
                             <BooleanConfigRow entry={entry} sourceText={source} disabled={disabled}
                               value={draft?.kind === 'boolean' ? draft.value : rawValue === true}
@@ -753,11 +861,6 @@ function ConfigBody({ navigation, profile, botName }: {
                               onPress={() => setSelectEntry(entry)} />
                             {error ? <View style={{ paddingBottom: 8 }}><FieldNote alert>{error}</FieldNote></View> : null}
                           </>
-                        ) : entry.kind === 'complex' ? (
-                          <SelectConfigRow entry={entry} sourceText={`${source}・Raw YAML で編集`} disabled={busy}
-                            valueText={configValueText(rawValue, entry.secret)}
-                            hint="Raw YAML のタブでファイル全体を編集します"
-                            onPress={() => requestTab('raw')} />
                         ) : (
                           <ConfigTextField
                             entry={entry}
@@ -786,7 +889,7 @@ function ConfigBody({ navigation, profile, botName }: {
               <NoticeBar icon="triangle-alert" tone="warn"
                 text={`${maskRawPath(raw.path)} のファイル全体を置き換えます。コメントと書式は保持されません。`} />
               {!canWrite ? <NoticeBar icon="lock" text={TEST_MODE_NOTICE} /> : null}
-              {rawError ? <NoticeBar icon="circle-alert" tone="warn" text={rawError} /> : null}
+              {rawErrorNotice}
               <View style={{ gap: 6 }}>
                 <Text selectable style={{ ...fontStyle('400', true), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
                   {maskRawPath(raw.path)}
@@ -794,12 +897,18 @@ function ConfigBody({ navigation, profile, botName }: {
                 <View style={{ borderRadius: 18, backgroundColor: theme.codebg, padding: 14 }}>
                   <TextInput
                     multiline
-                    editable={canWrite && !savingRaw && !rawBusy}
+                    editable={canWrite && !savingRaw && !rawBusy && !staleAfterSave}
                     value={yamlText}
-                    onChangeText={(text) => { setYamlText(text); if (rawError) setRawError(null); }}
+                    onChangeText={(text) => {
+                      setYamlText(text);
+                      if (rawError && !rawConflict) setRawError(null);
+                    }}
                     accessibilityLabel={`${displayName}の Raw YAML`}
                     autoCapitalize="none"
                     autoCorrect={false}
+                    autoComplete="off"
+                    importantForAutofill="no"
+                    textContentType="none"
                     spellCheck={false}
                     textAlignVertical="top"
                     style={{ height: yamlHeight, padding: 0, ...fontStyle('400', true), fontSize: 13, lineHeight: 21, color: theme.fg }}
@@ -814,7 +923,7 @@ function ConfigBody({ navigation, profile, botName }: {
             <>
               <NoticeBar icon="triangle-alert" tone="warn"
                 text="Raw YAML は設定ファイル全体を置き換えます。コメントと書式は保持されません。編集前からこの点に注意してください。" />
-              {rawError ? <NoticeBar icon="circle-alert" tone="warn" text={rawError} /> : null}
+              {rawErrorNotice}
               <View style={{ alignItems: 'flex-start' }}>
                 <PrimaryButton
                   label={rawBusy ? '本人確認しています…' : raw && rawHidden ? '本人確認して再表示' : '本人確認して読み込む'}
@@ -839,7 +948,7 @@ function ConfigBody({ navigation, profile, botName }: {
               {`${selectEntry.path}・${configValueSource(effective, explicit, selectEntry.path).text}`}
             </Text>
             <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              {configSelectOptions(selectEntry.field).map((option, index) => {
+              {configSelectOptions(selectEntry.field, selectEntry.secret).map((option, index) => {
                 const rawValue = configValueAt(effective, selectEntry.path);
                 const draft = drafts[selectEntry.path];
                 const current = draft?.kind === 'select' ? draft.value : rawValue;
@@ -865,16 +974,27 @@ function ConfigBody({ navigation, profile, botName }: {
       <ConfirmDialog
         visible={confirmRaw}
         title="Raw YAML を保存しますか？"
-        body={`${raw ? maskRawPath(raw.path) : ''} のファイル全体を置き換えます。\nコメントと書式は保持されません。\nこの操作は元に戻せません。`}
+        body={`${raw ? maskRawPath(raw.path) : ''} のファイル全体を置き換えます。\nコメントと書式は保持されません。\n${RAW_SAVE_APPROVAL_RISK}\nこの操作は元に戻せません。`}
         confirmLabel="保存"
         confirmIcon="check"
         onCancel={() => setConfirmRaw(false)}
         onConfirm={() => { void confirmSaveRaw(); }}
       />
       <ConfirmDialog
+        visible={confirmApprovalOff}
+        title={approvalOffTitle()}
+        body={approvalOffBody(displayName)}
+        confirmLabel="確認しない"
+        confirmIcon="shield-ban"
+        onCancel={() => setConfirmApprovalOff(false)}
+        onConfirm={() => { setConfirmApprovalOff(false); void saveForm(); }}
+      />
+      <ConfirmDialog
         visible={discardAsk !== null}
         title="変更を破棄しますか？"
-        body={discardAsk === 'tab' ? '保存していない Raw YAML の変更は失われます。' : '保存していない設定の変更は失われます。'}
+        body={discardAsk === 'raw-to-form' || (discardAsk === 'leave' && rawDirty && draftCount === 0)
+          ? '保存していない Raw YAML の変更は失われます。'
+          : '保存していない設定の変更は失われます。'}
         confirmLabel="破棄する"
         confirmIcon="trash-2"
         onCancel={() => { setDiscardAsk(null); pendingActionRef.current = null; }}

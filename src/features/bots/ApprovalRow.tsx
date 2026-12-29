@@ -1,7 +1,8 @@
 // コマンドの承認 (design/mock agent.js 「できること」): one agent's approvals.mode, used by all of its conversations.
 // Turning the check off always asks first, then runs the existing device check and refuses a changed target.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { AppIcon, BottomSheet, ConfirmDialog, PressableRow } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { fontStyle, useTheme } from '../../theme';
@@ -63,6 +64,17 @@ export function ApprovalRow({ profile, agentName, connected, disabled, first, no
     if (connected) void load();
     else ++seq.current;
   }, [connected, profile]);
+
+  // Returning from another screen (for example Config after changing approvals.mode) reads the value again.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const connectedRef = useRef(connected);
+  connectedRef.current = connected;
+  const leftOnce = useRef(false);
+  useFocusEffect(useCallback(() => {
+    if (leftOnce.current && connectedRef.current) void loadRef.current();
+    return () => { leftOnce.current = true; };
+  }, []));
 
   const state = resolveApprovalState({ connected, loading: status === 'loading', error: status === 'error' ? true : null, mode });
   const ready = state.kind === 'ready';
