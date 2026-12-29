@@ -39,7 +39,7 @@ function sift() {
   for (const m of mates) { const was = m.away; m.away = none || m.hidden || (!asking() && F !== 'all' && (F === 'fav' ? !m.fav : F === 'group' ? !m.members : m.folder !== F)); if (was && !m.away) { m.R.set(4); m.r.fill(6); m.rv.fill(0); m.x = world.W / 2 + Math.random() * 120 - 60; m.y = world.H * .5 + Math.random() * 120 - 60; } if (m.lab) m.lab.hidden = m.away; }
 }
 const home = {
-  region() { const bottom = $('#hits').hidden ? world.H - dock.offsetHeight - 20 : $('#hits').offsetTop - 8; return { x0: 7, y0: homeTop, x1: world.W - 7, y1: bottom }; },
+  region() { const bottom = $('#hits').hidden ? world.H - dock.offsetHeight - (slip.classList.contains('on') ? 58 : 20) : $('#hits').offsetTop - 8; return { x0: 7, y0: homeTop, x1: world.W - 7, y1: bottom }; },
   enter() { drawHome(); homeTop = $('#s-home .top').offsetHeight + 12; },
   top() { $('#homeList').scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }); },
   tick(dt) {
@@ -98,18 +98,17 @@ function labels() {
   $('#labels').replaceChildren(...mates.map((m) => { const b = el('<button class="lab"><b></b><span></span><em></em></button>'); m.lab = b; b.real = {}; b.bad = {}; labSize.observe(b); b.onclick = () => tapMate(m); return b; })); sift();
 }
 /* ---------- 見出しと一覧 ---------- */
-const waiting = () => INBOX.filter((q) => ['ask', 'q', 'secret'].includes(q.k) && !q.gone), unread = () => INBOX.filter((q) => q.k === 'res' && q.un);
 const headline = () => {
   if (asking()) return S.pick ? `${S.pick.name}に依頼します` : '誰に依頼しますか？'; if (S.view === 'load') return '読み込んでいます'; if (S.view === 'off') return '接続していません'; if (S.view === 'empty') return 'エージェントがいません'; if (S.view === 'err') return '読み込めませんでした';
-  const L = shown().filter((m) => !m.members), n = (s) => L.filter((m) => m.state === s), w = n('wait'), f = n('news'), k = n('work');
-  return w.length > 1 ? `${w.length}人が返信を待っています` : w.length ? `${w[0].name}が返信を待っています` : f.length ? `${f[0].name}から新着があります` : k.length ? `対応待ちはありません。${k.length}人が作業中です` : '全員が待機中です';
+  const L = shown().filter((m) => !m.members), n = (s) => L.filter((m) => m.state === s), w = mates.filter((m) => !m.members && !m.hidden && owes(m)), f = n('news'), k = n('work');
+  return w.length > 1 ? `${w.length}人が待っています` : w.length ? `${w[0].name}が待っています` : f.length ? `${f[0].name}から新着があります` : k.length ? `対応待ちはありません。${k.length}人が作業中です` : '全員が待機中です';
 };
-/** ホームに出す一行。承認待ちはその内容、作業中は「作業中」だけ、ほかは最後の返信。 */
-const lineOf = (m) => ['off', 'load'].includes(S.view) ? '' : m.state === 'work' && !m.doing ? '作業中' : m.line;
+/** ホームに出す一行。対応待ちはその内容、作業中は「作業中」だけ、ほかは最後の返信。 */
+const lineOf = (m) => ['off', 'load'].includes(S.view) ? '' : m.state !== 'wait' && owes(m) ? '対応待ち' : m.state === 'work' && !m.doing ? '作業中' : m.line;
 const sideNews = (m) => m.threads.some((t, i) => i && !t.archived && (t.unread || t.state === 'work'));
-const statusOf = (m) => m.state === 'wait' ? `<b class="st wait">返信待ち</b>` : m.state === 'work' ? '<b class="st">作業中</b>' : m.state === 'news' ? '<b class="st">新着</b>' : '';
+const statusOf = (m) => owes(m) ? `<b class="st wait">対応待ち</b>` : m.state === 'work' ? '<b class="st">作業中</b>' : m.state === 'news' ? '<b class="st">新着</b>' : '';
 function drawHome() {
-  sift(); const n = ['empty', 'err'].includes(S.view) ? 0 : waiting().length + unread().length; $('#h-inbox').innerHTML = ico(I.inbox, 24) + (n ? `<sup>${n}</sup>` : ''); $('#h-inbox').setAttribute('aria-label', `受信トレイ、${n}件`); $('#h-list').innerHTML = ico(listing() ? I.mates : I.list, 24); $('#h-list').setAttribute('aria-label', listing() ? '全体表示に戻す' : 'リスト表示'); $('#h-list').setAttribute('aria-pressed', listing());
+  sift(); $('#h-list').innerHTML = ico(listing() ? I.mates : I.list, 24); $('#h-list').setAttribute('aria-label', listing() ? '全体表示に戻す' : 'リスト表示'); $('#h-list').setAttribute('aria-pressed', listing());
   const many = mates.length > 9, P = $('#homePills'), show = (many || listing() || V.folder !== 'all') && !asking() && S.view === 'ok'; P.hidden = !show;
   if (show) P.innerHTML = pills('folder', [['all', 'すべて'], ['fav', 'お気に入り'], ...FOLDERS.map((f) => [f, f]), ['group', 'グループ']], V.folder, 'フォルダ');
   $('#s-home').classList.toggle('listed', listing()); const B = $('#homeBlank'); B.hidden = !['empty', 'err'].includes(S.view);
@@ -121,7 +120,7 @@ function drawHome() {
   H.replaceChildren(); for (const m of mates) m.rowEl = null;
   for (const [k, t, L] of sec) {
     const shut = V[`fold.${k}`]; H.append(el(`<button class="fold" data-do="fold" data-x="${esc(k)}" aria-expanded="${!shut}"><span>${esc(t)}</span><small>${L.length}</small>${ico(shut ? I.go : I.dn, 17, 2.8)}</button>`)); if (shut) continue;
-    for (const m of [...L].sort((a, b) => rank(b) - rank(a))) { const r = el(`<div class="mrow"><button class="mb" data-do="open" data-x="${m.id}"><span class="av"></span><span class="tx"><b>${esc(m.name)}${m.mute ? ico(I.belloff, 15) : ''}</b><small>${statusOf(m)}${esc(lineOf(m) === '作業中' ? sideTitle(m) : lineOf(m))}</small></span><time>${esc(m.threads[0].when)}</time></button><button class="mm" data-do="menu" data-x="${m.id}" aria-label="${esc(m.name)}のメニュー">${ico(I.more, 22)}</button></div>`); m.rowEl = r; H.append(r); if (sideNews(m)) $('time', r).classList.add('dot'); }
+    for (const m of [...L].sort((a, b) => rank(b) - rank(a))) { const r = el(`<div class="mrow"><button class="mb" data-do="open" data-x="${m.id}"><span class="av"></span><span class="tx"><b>${esc(m.name)}${m.mute ? ico(I.belloff, 15) : ''}</b><small>${statusOf(m)}${esc((m.state === 'work' && !m.doing ? sideTitle(m) || '作業中です' : m.line) || '')}</small></span><time>${esc(m.threads[0].when)}</time></button><button class="mm" data-do="menu" data-x="${m.id}" aria-label="${esc(m.name)}のメニュー">${ico(I.more, 22)}</button></div>`); m.rowEl = r; H.append(r); if (sideNews(m)) $('time', r).classList.add('dot'); }
   }
   const hid = [...mates.filter((m) => m.hidden), ...MATES.filter((d) => d.hidden && !by(d.id))]; if (hid.length && F === 'all') { const shut = V['fold.hid'] !== false; H.append(el(`<button class="fold" data-do="fold" data-x="hid" aria-expanded="${!shut}"><span>非表示</span><small>${hid.length}</small>${ico(shut ? I.go : I.dn, 17, 2.8)}</button>`)); if (!shut) for (const m of hid) H.append(el(`<div class="mrow"><button class="mb" data-do="unhide" data-x="${m.id}"><span class="av">${faceOf(m.id, 48, 'sleep')}</span><span class="tx"><b>${esc(m.name)}</b><small>タップで一覧に戻す</small></span></button></div>`)); }
   H.scrollTop = y;
@@ -131,7 +130,7 @@ wire($('#s-home'), () => ({ v: {}, redraw() { drawHome(); refresh(); }, on: {
   fold: (k) => { V[`fold.${k}`] = k === 'hid' ? V['fold.hid'] === false : !V[`fold.${k}`]; if (k !== 'hid') { /* たたんだ人の本体は小さくなって消える */ } drawHome(); }, open: (id) => openChat(by(id)), menu: (id) => mateMenu(by(id)), new: () => openNew(), reconnect: () => reconnect(),
   unhide: (id) => { let m = by(id); if (!m) m = join(MATES.find((q) => q.id === id)); m.hidden = false; labels(); drawHome(); say(`${m.name}を一覧に戻しました`); },
 } }));
-$('#h-inbox').onclick = () => goTo('inbox'); $('#h-list').onclick = () => { V.home = V.home === 'list' ? 'body' : 'list'; buzz(8); drawHome(); refresh(); mates.forEach((m) => m.boing(90)); };
+$('#h-list').onclick = () => { V.home = V.home === 'list' ? 'body' : 'list'; buzz(8); drawHome(); refresh(); mates.forEach((m) => m.boing(90)); };
 $('#b-new').innerHTML = ico(I.plus, 26); $('#b-new').onclick = () => menu('追加', [['エージェントを作成', 'mates', () => openNew(), { s: '形と色を選んで、名前と役割を決める' }], ['グループを作成', 'users', () => goTo('roomnew'), { s: '2〜6人で1つの会話をする' }]]);
 /** エージェントを画面に加える。 */
 function join(d) { const m = new Mate({ ...d, th: 0 }); const a = mates.length * 2.4; m.x = world.W / 2 + Math.cos(a) * 110; m.y = world.H / 2 + Math.sin(a) * 190; mates.push(m); return m; }
@@ -139,9 +138,12 @@ function setCrowd(on) { S.crowd = on; if (on) MATES.filter((d) => d.crowd && !by
 
 function refresh() {
   const d = new Date(); $('#date').textContent = `${fmtDay(d)} ${WD[d.getDay()]}曜日`; put($('#headline'), headline());
-  for (const m of mates) if (m.lab) { const [b, s, e] = m.lab.children, l = asking() ? m.role : lineOf(m); b.textContent = m.name; put(s, l || ''); e.textContent = '返信する'; e.style.display = m.state === 'wait' && !asking() && S.view === 'ok' ? '' : 'none'; m.lab.setAttribute('aria-label', `${m.name}、${m.state === 'wait' ? '返信待ち、' : m.state === 'news' ? '新着、' : ''}${l}`); m.lab.classList.toggle('side', sideNews(m) && !asking()); }
+  for (const m of mates) if (m.lab) { const [b, s, e] = m.lab.children, l = asking() ? m.role : lineOf(m); b.textContent = m.name; put(s, l || ''); e.textContent = doOf(m); e.style.display = m.state === 'wait' && !asking() && S.view === 'ok' ? '' : 'none'; m.lab.setAttribute('aria-label', `${m.name}、${m.state === 'wait' ? '対応待ち、' : m.state === 'news' && !owes(m) ? '新着、' : ''}${l}`); m.lab.classList.toggle('side', sideNews(m) && !asking()); }
   if (S.scr === 'home') { homeTop = $('#s-home .top').offsetHeight + 12; if (listing()) drawHome(); paint(); }
+  syncTray();
 }
+/** 大きい相手に出すボタン。何をすれば進むかを、そのまま言う。 */
+const doOf = (m) => m.threads.some((t) => t.msgs.some((q) => q.q)) && !m.threads.some((t) => t.msgs.some((q) => q.ask)) ? '回答する' : '確認する';
 function hitMate(x, y) { let best = null, bd = 1; for (const m of shown()) { const d = Math.hypot(x - m.x, y - m.y) / (m.R.x * 1.08); if (d < bd) { bd = d; best = m; } } return best; }
 { const h = $('#s-home'); let hold;
   h.addEventListener('pointerdown', (e) => {
@@ -157,8 +159,8 @@ function tapMate(m) {
   if (asking()) { S.pick = m; S.pickedByHand = true; m.boing(200); m.smile(.7); askFace(); refresh(); findHits(askT.value.trim()); return; }
   if (S.view === 'off') { openGate('offline'); return; } openAtWait(m);
 }
-/** 本体に触れるとメインチャット。返信待ちがサイドチャットにあるときだけ、その会話を開く。 */
-function openAtWait(m) { const i = m.state === 'wait' ? m.threads.findIndex((t) => t.msgs.some((q) => q.ask || q.q)) : 0; m.th = Math.max(0, i); openChat(m); }
+/** 本体に触れるとメインチャット。対応待ちがサイドチャットにあるときだけ、その会話を開く。 */
+function openAtWait(m) { const i = m.threads.findIndex((t) => !t.archived && t.msgs.some((q) => q.ask || q.q || q.gact?.kind === 'approval')); m.th = Math.max(0, i); openChat(m); }
 addEventListener('pointermove', (e) => { const [x, y] = at(e); world.ptr = { x, y, t: world.t }; }, { passive: true });
 addEventListener('pointerdown', (e) => { const [x, y] = at(e); world.ptr = { x, y, t: world.t }; }, { passive: true });
 
@@ -187,12 +189,12 @@ function endAsk() { S.pick = null; askT.value = ''; askT.blur(); size(); setDock
 function askFace() { const m = S.pick || by('luna') || mates[0]; $('#askS').innerHTML = faceSVG(m, 50, 'idle'); $('#askS').setAttribute('aria-label', `${m.name}に送る`); }
 const size = () => { askT.style.height = 'auto'; askT.style.height = Math.min(104, askT.scrollHeight) + 'px'; };
 // 設定や機能も、名前で探せる
-const PLACES = [['受信トレイ', 'inbox', '通知 承認 届いた'], ['すべてのルーティン', 'routines', '定期実行 予定 毎朝'], ['連携', 'connect', 'コネクタ アプリ MCP'], ['保管庫', 'vault', 'パスワード ログイン カード 住所 保管庫'], ['外部パスワード管理', 'managers', '1Password Bitwarden'], ['API キー', 'keys', '環境変数'], ['利用枠', 'limits', 'レート制限 使用状況 残り'], ['AI プロバイダー', 'providers', 'モデル サインイン'], ['モデルの表示とお気に入り', 'models', 'モデル管理'], ['設定', 'setup', 'テーマ 夜 アプリロック'], ['プッシュ通知', 'push', '通知 お知らせ'], ['接続先', 'server', 'サーバー'], ['タブの並べ替え', 'tabs', 'ピン留め'], ['このアプリについて', 'about', 'バージョン ライセンス']];
+const PLACES = [['受信トレイ', 'inbox', '通知 承認 届いた'], ['すべてのルーティン', 'routines', '定期実行 予定 毎朝'], ['連携', 'connect', 'コネクタ アプリ MCP'], ['保管庫', 'vault', 'パスワード ログイン カード 住所 保管庫'], ['外部パスワード管理', 'managers', '1Password Bitwarden'], ['API キー', 'keys', '環境変数'], ['利用枠', 'limits', 'レート制限 使用状況 残り'], ['AI プロバイダー', 'providers', 'モデル サインイン'], ['既定のモデル', 'model', 'モデル', 'app:'], ['モデルの表示とお気に入り', 'models', 'モデル管理'], ['テーマ', 'tools', '設定 外観 ダーク ライト 夜 表示', 'look'], ['作業の画面を自動で開く', 'tools', '設定 表示', 'look'], ['プッシュ通知', 'push', '設定 通知 お知らせ'], ['ロックと本人確認', 'locks', '設定 アプリロック 生体認証 PIN'], ['接続先', 'server', '設定 サーバー サインアウト ログアウト'], ['このアプリについて', 'about', 'バージョン ライセンス']];
 const plain = (q) => (q.me || q.a || '').replace(/\*\*/g, '');
 function searchAll(v, cat = 'all') {
   const key = v.replace(/[をにはのがでと、。？?！!]/g, ' ').split(/\s+/).filter((k) => k.length > 1 || v.trim().length === 1), out = { people: [], talk: [], arc: [], link: [], place: [] }; if (!key.length) return out; const has = (t) => key.find((k) => t.toLowerCase().includes(k.toLowerCase()));
   for (const m of mates) { if (has(m.name + m.role)) out.people.push({ m }); m.threads.forEach((t, i) => { const txt = t.msgs.map(plain).join(' '), k = has(`${titleOf(m, i)} ${txt}`); if (!k) return; const p = Math.max(0, txt.indexOf(k) - 6); (t.archived ? out.arc : out.talk).push({ m, i, t, k, s: txt.slice(p, p + 40) }); }); }
-  for (const a of APPS) if (has(BRANDS[a.b].name + (a.d || ''))) out.link.push({ t: BRANDS[a.b].name, b: a.b, s: a.on ? '接続済み' : a.d, go: 'appd', arg: a.b }); for (const q of MCPS) if (has(q.id)) out.link.push({ t: q.id, s: 'MCP サーバー', go: 'mcp', arg: q.id }); for (const [t, go, w] of PLACES) if (has(t + w)) out.place.push({ t, go }); return out;
+  for (const a of APPS) if (has(BRANDS[a.b].name + (a.d || ''))) out.link.push({ t: BRANDS[a.b].name, b: a.b, s: a.on ? '接続済み' : a.d, go: 'appd', arg: a.b }); for (const q of MCPS) if (has(q.id)) out.link.push({ t: q.id, s: 'MCP サーバー', go: 'mcp', arg: q.id }); for (const [t, go, w, arg] of PLACES) if (has(t + w)) out.place.push({ t, go, arg }); return out;
 }
 const markHit = (s, k) => k ? esc(s).split(esc(k)).join(`<mark>${esc(k)}</mark>`) : esc(s);
 function findHits(v) {
@@ -232,7 +234,7 @@ PAGES.search = {
     const q = (c.v.q || '').trim(), cat = c.v.cat || 'all', o = searchAll(q), n = Object.values(o).reduce((a, b) => a + b.length, 0);
     const conv = (L) => rows(L.map((h) => row(titleOf(h.m, h.i), { lead: faceSVG(h.m, 40), sh: `${esc(h.m.name)}　${markHit(h.s, h.k)}`, do: 'talk', x: `${h.m.id}:${h.i}` })));
     return seek('q', '会話、エージェント、連携、設定を検索') + pills('cat', [['all', 'すべて'], ['mate', 'エージェント'], ['link', '連携'], ['place', '設定'], ['arc', 'アーカイブ']], cat, '検索範囲') + (!q ? sect('最近の検索', mini('削除', { do: 'wipe' })) + rows(RECENT.map((r) => row(r, { i: 'clock', do: 're', x: r }))) : !n ? blank('見つかりませんでした', `「${esc(q)}」に一致する項目はありません。`) :
-      (['all', 'mate'].includes(cat) && o.people.length ? sect('エージェントとグループ') + rows(o.people.map((h) => row(h.m.name, { lead: faceSVG(h.m, 40), s: h.m.role, do: 'talk', x: `${h.m.id}:0` }))) : '') + (['all', 'mate'].includes(cat) && o.talk.length ? sect('会話') + conv(o.talk) : '') + (['all', 'link'].includes(cat) && o.link.length ? sect('連携') + rows(o.link.map((h) => row(h.t, { lead: tile(h.b ? brand(h.b, 21) : ico(I.server, 21)), s: h.s, go: h.go, arg: h.arg }))) : '') + (['all', 'place'].includes(cat) && o.place.length ? sect('設定と機能') + rows(o.place.map((h) => row(h.t, { lead: tile(ico(I.gear, 21)), go: h.go }))) : '') + (['all', 'arc'].includes(cat) && o.arc.length ? sect('アーカイブ') + conv(o.arc) : ''));
+      (['all', 'mate'].includes(cat) && o.people.length ? sect('エージェントとグループ') + rows(o.people.map((h) => row(h.m.name, { lead: faceSVG(h.m, 40), s: h.m.role, do: 'talk', x: `${h.m.id}:0` }))) : '') + (['all', 'mate'].includes(cat) && o.talk.length ? sect('会話') + conv(o.talk) : '') + (['all', 'link'].includes(cat) && o.link.length ? sect('連携') + rows(o.link.map((h) => row(h.t, { lead: tile(h.b ? brand(h.b, 21) : ico(I.server, 21)), s: h.s, go: h.go, arg: h.arg }))) : '') + (['all', 'place'].includes(cat) && o.place.length ? sect('設定と機能') + rows(o.place.map((h) => row(h.t, { lead: tile(ico(I.gear, 21)), go: h.go, arg: h.arg }))) : '') + (['all', 'arc'].includes(cat) && o.arc.length ? sect('アーカイブ') + conv(o.arc) : ''));
   },
   on: { '~q': () => drawPage(), re: (r, c) => { c.v.q = r; drawPage(); }, wipe: () => { RECENT = []; drawPage(); }, talk: (x) => { const [id, i] = x.split(':'), m = by(id); m.th = +i; openChat(m); } },
 };

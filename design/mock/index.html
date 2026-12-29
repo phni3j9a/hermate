@@ -35,7 +35,7 @@
 
     <section class="scr" id="s-home" aria-label="エージェント">
       <header class="top"><p id="date"></p><h2 id="headline"></h2><div id="homePills" hidden></div></header>
-      <div class="hbtns"><button class="round hbtn" id="h-list"></button><button class="round hbtn" id="h-inbox"></button><button class="round hbtn" id="b-new" aria-label="追加"></button></div>
+      <div class="hbtns"><button class="round hbtn" id="h-list"></button><button class="round hbtn" id="b-new" aria-label="追加"></button></div>
       <div id="labels"></div>
       <div id="homeList" class="scroll" hidden></div>
       <div id="homeBlank" hidden></div>
@@ -61,7 +61,7 @@
 
     <section class="scr" id="s-tools" aria-label="管理">
       <div class="scroll" id="toolScroll">
-        <header class="top"><h2>管理</h2><p>共有</p></header>
+        <header class="top"><h2>管理</h2><p>利用枠、連携、モデル、設定</p></header>
         <div class="paper slab" id="toolSlab"></div>
       </div>
     </section>
@@ -140,6 +140,7 @@
       <div class="paper slab scroll" id="gateSlab" hidden></div>
     </section>
 
+    <button id="slip" aria-haspopup="dialog"></button>
     <div id="dock" data-mode="tabs">
       <nav class="tabs" aria-label="メイン"></nav>
       <form class="ask"><button type="button" id="askL"></button><div class="fld"><div id="chips"></div><textarea id="askT" rows="1" aria-label="メッセージ" enterkeyhint="send"></textarea></div><button type="submit" id="askS" aria-label="送る"></button></form>
@@ -150,6 +151,7 @@
     </div>
     <div id="shade"></div>
     <aside id="side" class="paper" role="dialog" aria-modal="true" aria-label="会話の一覧" hidden></aside>
+    <aside id="tray" role="dialog" aria-modal="true" aria-label="受信トレイ" hidden><header><h2>受信トレイ</h2><button class="round" data-do="close" aria-label="受信トレイを閉じる"></button></header><div id="trayB" class="scroll"></div></aside>
     <div id="sheet" class="paper" role="dialog" aria-modal="true" hidden></div>
     <button id="tip" hidden></button>
     <div id="say" role="status"></div>
@@ -170,6 +172,7 @@
 <script src="js/agent.js"></script>
 <script src="js/create.js"></script>
 <script src="js/daily.js"></script>
+<script src="js/inbox.js"></script>
 <script src="js/hub.js"></script>
 <script src="js/gate.js"></script>
 <script src="js/intro.js"></script>

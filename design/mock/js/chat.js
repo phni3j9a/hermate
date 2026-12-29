@@ -194,7 +194,7 @@ function attachSheet() {
 /* ---------- この会話：モデル・使用率・圧縮 ---------- */
 function hereSheet(m) {
   const t = thread(m), c = ctxIn(m), g = !!m.members; sheet(() => { const c = ctxIn(m); return `<h2>${esc(titleOf(m))}</h2><p class="sub">${esc(m.name)}</p>
-    ${g ? '' : rows(row('モデル', { i: 'brain', rh: `<code>${esc(modelIn(m))}</code>`, go: 'model', arg: `chat:${m.id}` }), row('思考の深さ', { i: 'gauge', r: THINK[t.think ?? m.think][0], go: 'model', arg: `chat:${m.id}` }))}
+    ${g ? '' : rows(row('モデル', { i: 'brain', s: t.model ? 'この会話だけ' : `${m.name}の既定`, rh: `<code>${esc(modelIn(m))}</code>`, go: 'model', arg: `chat:${m.id}` }), row('思考の深さ', { i: 'gauge', r: THINK[t.think ?? m.think][0], go: 'model', arg: `chat:${m.id}` }))}
     <h3>この会話の長さ</h3><div class="tank" style="--v:${c}%;--c:${c > 85 ? 'var(--low)' : skin(m.color)}">${twice(`<span>使用率<b>${c}%</b></span><small>${(c * 2).toFixed(0)}k / 200k</small>`)}</div>${c > 60 ? note(c > 85 ? 'ほぼ上限です。圧縮すると続けられます。' : '上限に近づいています。') : ''}
     <div class="split">${[['会話', c * .52], ['ツールの結果', c * .27], ['記憶とルール', c * .13], ['添付', c * .08]].map(([n, v]) => `<div><span>${n}</span><i style="width:${Math.max(3, v / c * 100)}%"></i><b>${(v * 2).toFixed(1)}k</b></div>`).join('')}</div>${note('内訳は文字数からの推定です。')}
     ${kv([['入力トークン', '412k'], ['出力トークン', '38k'], ['キャッシュヒット', '71%'], ['費用', '$0.84'], ['5時間枠の残り', '62%']])}
@@ -243,15 +243,26 @@ function pressHold(b, m, ok) {
   const off = () => { if (!on || h.done) return; on = false; t0 = 0; b.classList.remove('go'); word('長押しで許可'); }; for (const k of ['pointerup', 'pointercancel']) b.addEventListener(k, off);
   b.addEventListener('contextmenu', (e) => e.preventDefault()); b.addEventListener('click', (e) => { if (e.detail === 0 && !h.done) { h.done = true; ok(); } }); return h;
 }
-/** 出せるのは、説明とコマンドと、サーバーが許した選択肢だけ。 */
-function askCard(m, q) {
-  const A = q.ask; q.scope ||= 'once'; const n = el(`<article class="paper askc" aria-label="承認の依頼"><small class="ey">許可を待っています</small><h3>${phrase(A.title)}</h3><pre class="term" tabindex="0" aria-label="実行されるコマンド"></pre>
-    <div class="seg" role="radiogroup" aria-label="許可の範囲">${SCOPES.filter(([k]) => A.choices.includes(k)).map(([k, t]) => `<button type="button" role="radio" data-k="${k}" aria-checked="${k === q.scope}">${t}</button>`).join('')}</div>
-    <div class="acts"><button type="button" class="obtn no">拒否</button><button type="button" class="hold" data-t="長押しで許可"><span>長押しで許可</span></button></div><button type="button" class="tapok">長押しせずに許可する</button></article>`);
+/** 回答を送れないときは、理由を出して止める。 */
+const cant = () => { const t = S.test ? 'テストモードでは回答できません' : S.view === 'off' ? '接続していません。再接続してから回答してください' : ''; if (t) say(t); return !!t; };
+const scopeN = (q) => q.scope ? `（${SCOPES.find((s) => s[0] === q.scope)[1]}）` : '';
+/**
+ * 承認の中身。会話、グループ、受信トレイのどこで開いても、同じものを同じ操作で許可する。
+ * 出せるのは、コマンドと、サーバーが許した選択肢だけ。A: { title, cmd, choices }
+ */
+function allowBox(n, m, q, A, yes, no) {
+  const L = SCOPES.filter(([k]) => A.choices?.includes(k)); if (L.length) q.scope ||= 'once';
+  n.insertAdjacentHTML('beforeend', `<pre class="term" tabindex="0" aria-label="実行されるコマンド"></pre>
+    ${L.length ? `<div class="seg" role="radiogroup" aria-label="許可の範囲">${L.map(([k, t]) => `<button type="button" role="radio" data-k="${k}" aria-checked="${k === q.scope}">${t}</button>`).join('')}</div>` : ''}
+    <div class="acts"><button type="button" class="obtn no">拒否</button><button type="button" class="hold" data-t="長押しで許可"><span>長押しで許可</span></button></div><button type="button" class="tapok">長押しせずに許可する</button>`);
   $('pre', n).textContent = A.cmd; const segs = $$('.seg button', n); segs.forEach((b) => { b.onclick = () => { q.scope = b.dataset.k; segs.forEach((x) => x.setAttribute('aria-checked', x === b)); m.stuck = q.scope === 'always'; setTimeout(() => { m.stuck = false; }, 1100); buzz(5); }; });
-  const allow = () => { const fin = () => eat(m, n, () => settle(m, q, true)); if (q.scope === 'always' && V.bio) { h.reset(); verify('今後、このコマンドを確認なしで実行します。', () => { h.done = true; fin(); }); } else fin(); }, h = pressHold($('.hold', n), m, allow);
-  $('.tapok', n).onclick = () => { if (!h.done) sure('この操作を許可しますか？', `<b>${esc(A.title)}</b><br>範囲: ${SCOPES.find((s) => s[0] === q.scope)[1]}`, '許可する', () => { h.done = true; allow(); }, { danger: false }); };
-  $('.no', n).onclick = async () => { if (h.done) return; h.done = true; await toss(n); settle(m, q, false); }; return n;
+  const allow = () => { if (cant()) { h.reset(); return; } if (q.scope === 'always' && V.bio) { h.reset(); verify('今後、このコマンドを確認なしで実行します。', () => { h.done = true; yes(); }); } else yes(); }, h = pressHold($('.hold', n), m, allow);
+  $('.tapok', n).onclick = () => { if (!h.done && !cant()) sure('この操作を許可しますか？', `<b>${esc(A.title)}</b>${q.scope ? `<br>範囲: ${SCOPES.find((s) => s[0] === q.scope)[1]}` : ''}`, '許可する', () => { h.done = true; allow(); }, { danger: false }); };
+  $('.no', n).onclick = () => { if (h.done || cant()) return; h.done = true; no(); };
+}
+function askCard(m, q) {
+  const n = el(`<article class="paper askc" aria-label="承認の依頼"><small class="ey">許可を待っています</small><h3>${phrase(q.ask.title)}</h3></article>`);
+  allowBox(n, m, q, q.ask, () => eat(m, n, () => settle(m, q, true)), async () => { await toss(n); settle(m, q, false); }); return n;
 }
 const toss = async (n) => { await n.animate([{ transform: 'none' }, { transform: 'translate(40px,-14px) rotate(4deg)', offset: .25 }, { transform: 'translate(-120%,60px) rotate(-24deg)', opacity: .2 }], { duration: calm.matches ? 1 : 520, easing: 'cubic-bezier(.5,0,.7,1)', fill: 'forwards' }).finished.catch(() => {}); n.remove(); };
 async function eat(m, n, done, box = $('#s-chat')) {
@@ -263,22 +274,30 @@ async function eat(m, n, done, box = $('#s-chat')) {
 }
 const clearInbox = (m, k) => { INBOX.forEach((x) => { if (x.m === m.id && x.k === k && !x.room) x.gone = 1; }); };
 function settle(m, q, yes) {
-  const t = m.threads.find((x) => x.msgs.includes(q)); if (!t) return; const i = t.msgs.indexOf(q), ok = { ok: yes ? `許可しました（${SCOPES.find((s) => s[0] === q.scope)[1]}）` : '拒否しました' }; t.msgs.splice(i, 1, ok); if (live(m) && thread(m) === t) addMsg(m, ok); clearInbox(m, 'ask'); m.state = 'idle';
+  const t = m.threads.find((x) => x.msgs.includes(q)); if (!t) return; const i = t.msgs.indexOf(q), ok = { ok: yes ? `許可しました${scopeN(q)}` : '拒否しました' }; t.msgs.splice(i, 1, ok); if (live(m) && thread(m) === t) addMsg(m, ok); clearInbox(m, 'ask'); m.state = 'idle';
   answer(m, '', m.id === 'luna' ? yes ? `ありがとうございます。${FRI}の19時に「観測会」を登録し、24人に招待を送信しました。\n\n出欠の回答は、今日の21時にまとめてお知らせします。` : '承知しました。予定には登録しません。日時を変更する場合はお知らせください。' : yes ? 'ありがとうございます。続けます。' : '承知しました。実行しません。', t);
+}
+/** 質問に答えたあとの続き。同じ用件のタスクも、いっしょに進む。 */
+function quizDone(m, q, txt) {
+  const Q = q.q, t = m.threads.find((x) => x.msgs.includes(q)), a = { me: txt, ts: hm(nowH()) }; if (!t) return; t.msgs.splice(t.msgs.indexOf(q), 1, a); if (live(m) && thread(m) === t) addMsg(m, a); clearInbox(m, 'q'); const k = TASKS.find((x) => x.id === 'k2'); if (m.id === 'letter' && !Q.multi && k?.stage === 'blocked') setStage(k, 'done', true);
+  answer(m, '', m.id === 'luna' ? { '注文する': '注文しました。ランタン3つで4,440円です。明日の午前に届きます。', '数量を変更': '数量を教えてください。' }[txt] || '承知しました。カートに残したまま、注文はしません。' : txt === 'スキップ' ? '承知しました。後ほど決めましょう。' : txt.includes('送らない') ? '承知しました。今日の申し送りは送信せず、記録だけ残します。' : Q.multi ? `${txt}を含めて作成します。` : `${txt}に送信します。17時に、担当者名を添えてまとめます。`, t);
 }
 function quizCard(m, q) {
   const Q = q.q; q.sel ||= new Set(); const n = el(`<article class="paper quiz"><small class="ey">質問${Q.step ? ` ${Q.step}` : ''}</small><h3>${phrase(Q.text)}</h3>${Q.multi ? '<p class="note1">当てはまるものをすべて選べます</p>' : ''}<div class="opts">${Q.opts.map((o, i) => `<button type="button" ${Q.multi ? `role="checkbox" aria-checked="${q.sel.has(o)}"` : ''} data-i="${i}">${Q.multi ? `<i class="ck">${ico(I.ok, 15, 3.4)}</i>` : ''}<span>${esc(o)}</span>${Q.rec === i ? '<small>おすすめ</small>' : ''}</button>`).join('')}</div><form class="addn"><input class="oth" placeholder="その他（回答を書く）" aria-label="その他の回答" autocomplete="off" id="oth${++tagN}">${Q.multi ? '' : '<button class="ibtn">回答する</button>'}</form><div class="acts"><button type="button" class="obtn skip">${Q.step === '2/2' ? '戻る' : 'スキップ'}</button>${Q.multi ? `<button type="button" class="ibtn next" style="flex:1">${Q.step === '1/2' ? '次へ' : '確定して続行'}</button>` : ''}</div></article>`);
-  const done = (txt) => { if (n.dataset.done) return; n.dataset.done = 1; buzz(10); setTimeout(() => eat(m, n, () => { const t = m.threads.find((x) => x.msgs.includes(q)), a = { me: txt, ts: hm(nowH()) }; if (!t) return; t.msgs.splice(t.msgs.indexOf(q), 1, a); addMsg(m, a); clearInbox(m, 'q'); const k = TASKS.find((x) => x.id === 'k2'); if (m.id === 'letter' && !Q.multi && k.stage === 'blocked') setStage(k, 'done', true); answer(m, '', m.id === 'luna' ? { '注文する': '注文しました。ランタン3つで4,440円です。明日の午前に届きます。', '数量を変更': '数量を教えてください。' }[txt] || '承知しました。カートに残したまま、注文はしません。' : txt === 'スキップ' ? '承知しました。後ほど決めましょう。' : txt.includes('送らない') ? '承知しました。今日の申し送りは送信せず、記録だけ残します。' : Q.multi ? `${txt}を含めて作成します。` : `${txt}に送信します。17時に、担当者名を添えてまとめます。`, t); }), 240); };
+  const done = (txt) => { if (n.dataset.done) return; n.dataset.done = 1; buzz(10); setTimeout(() => eat(m, n, () => quizDone(m, q, txt)), 240); };
   $$('.opts button', n).forEach((b) => { b.onclick = () => { const o = Q.opts[b.dataset.i]; if (Q.multi) { q.sel.has(o) ? q.sel.delete(o) : q.sel.add(o); b.setAttribute('aria-checked', q.sel.has(o)); buzz(6); } else { b.classList.add('on'); done(o); } }; });
   $('form', n).onsubmit = (e) => { e.preventDefault(); const v = $('.oth', n).value.trim(); if (v) { if (Q.multi) { q.sel.add(v); say(`「${v}」を追加しました`); $('.oth', n).value = ''; } else done(v); } else say('回答を入力してください'); };
   $('.skip', n).onclick = () => done('スキップ'); $('.next', n)?.addEventListener('click', () => { const v = $('.oth', n).value.trim(); if (v) q.sel.add(v); if (!q.sel.size) { say('1つ以上選んでください'); return; } if (Q.step === '1/2') { q.first = [...q.sel]; const nq = { q: { text: 'どの文体で書きますか？', opts: ['親しみやすく', 'フォーマルに', 'カジュアルに'], multi: true, step: '2/2' }, first: q.first }, t = thread(m); t.msgs.splice(t.msgs.indexOf(q), 1, nq); const k = quizCard(m, nq); k.q = nq; n.replaceWith(k); toEnd(); } else done([...(q.first || []), ...q.sel].join('、')); }); return n;
 }
 
 /* ---------- グループの会話 ---------- */
+const roomAsk = (m) => INBOX.find((x) => x.room === m.id) || { t: '承認が必要です' };
+/** グループの用件が片づいたとき。開いていないグループでも、記録は残る。 */
+function roomDone(m, q, ok, at) { const t = m.threads.find((x) => x.msgs.includes(q)), o = { ok }; if (!t) return; t.msgs.splice(t.msgs.indexOf(q), 1, o); if (live(m) && thread(m) === t) { const n = addMsg(m, o); if (at?.isConnected) at.before(n); } if (q.gact.kind === 'approval') INBOX.forEach((x) => { if (x.room === m.id) x.gone = 1; }); if (ok === '許可しました') m.smile(1.6); refresh(); }
 function roomCard(m, q) {
-  const A = q.gact, p = A.by && by(A.by), n = el(A.kind === 'approval' ? `<article class="paper askc"><div class="by">${faceSVG(p, 30, 'idle')}<b>${esc(p.name)}</b></div><h3>承認が必要です</h3><pre class="term"></pre><div class="acts"><button type="button" class="obtn no">拒否</button><button type="button" class="ibtn yes" style="flex:1.4">許可</button></div></article>` : `<article class="paper askc"><h3>${A.kind === 'continue' ? '会話を続けますか？' : '応答を生成できませんでした'}</h3><p class="d">${A.kind === 'continue' ? '設定した回数に達しました。続けると、もう一巡します。' : '時間内に終わりませんでした。'}</p><div class="acts">${A.kind === 'continue' ? '<button type="button" class="ibtn yes" style="flex:1">続ける</button>' : '<button type="button" class="obtn no">破棄</button><button type="button" class="ibtn yes" style="flex:1.4">再試行</button>'}</div></article>`);
-  if (A.cmd) $('pre', n).textContent = A.cmd; const fin = (ok) => { const t = thread(m), o = { ok }; t.msgs.splice(t.msgs.indexOf(q), 1, o); n.remove(); addMsg(m, o); INBOX.forEach((x) => { if (x.room === m.id) x.gone = 1; }); };
-  $('.yes', n).onclick = () => { if (A.kind === 'approval') { fin('許可しました'); m.smile(1.6); } else { fin(A.kind === 'continue' ? '続けます' : '再試行します'); answer(m, '', '当日の進行を決めましょう。18時に望遠鏡、18時半に椅子、19時に開始でいかがですか。'); } }; $('.no', n)?.addEventListener('click', () => A.kind === 'approval' ? fin('拒否しました') : sure('この応答を破棄しますか？', 'この試行は元に戻せません。', '破棄する', () => fin('破棄しました'))); return n;
+  const A = q.gact, p = A.by && by(A.by), n = el(A.kind === 'approval' ? `<article class="paper askc"><div class="by">${faceSVG(p, 30, 'idle')}<b>${esc(p.name)}</b></div><h3>${phrase(roomAsk(m).t)}</h3></article>` : `<article class="paper askc"><h3>${A.kind === 'continue' ? '会話を続けますか？' : '応答を生成できませんでした'}</h3><p class="d">${A.kind === 'continue' ? '設定した回数に達しました。続けると、もう一巡します。' : '時間内に終わりませんでした。'}</p><div class="acts">${A.kind === 'continue' ? '<button type="button" class="ibtn yes" style="flex:1">続ける</button>' : '<button type="button" class="obtn no">破棄</button><button type="button" class="ibtn yes" style="flex:1.4">再試行</button>'}</div></article>`);
+  if (A.kind === 'approval') { allowBox(n, m, q, { ...A, title: roomAsk(m).t }, () => { const at = n.nextElementSibling; eat(m, n, () => roomDone(m, q, '許可しました', at)); }, async () => { const at = n.nextElementSibling; await toss(n); roomDone(m, q, '拒否しました', at); }); return n; }
+  const fin = (ok) => { const at = n.nextElementSibling; n.remove(); roomDone(m, q, ok, at); }; $('.yes', n).onclick = () => { fin(A.kind === 'continue' ? '続けます' : '再試行します'); answer(m, '', '当日の進行を決めましょう。18時に望遠鏡、18時半に椅子、19時に開始でいかがですか。'); }; $('.no', n)?.addEventListener('click', () => sure('この応答を破棄しますか？', 'この試行は元に戻せません。', '破棄する', () => fin('破棄しました'))); return n;
 }
 /** 誰に答えてほしいか。帯の中に、宛先の小さなしるしを出す。 */
 function roomTo() {

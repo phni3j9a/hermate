@@ -35,12 +35,13 @@ const INBOX = [
 ];
 
 /* ---------- タスク（Kanban） ---------- */
+// サーバーでの名前: triage, todo, scheduled, ready, running, review, blocked, done, archived
 const STAGES = {
-  triage: ['トリアージ', '仕様化を待っています'], todo: ['Todo', '先行タスクの完了か、担当の決定待ちです'], scheduled: ['スケジュール', '開始時刻を待っています'], ready: ['Ready', '担当がいれば、順番に開始します'],
-  running: ['実行中', '実行中です'], review: ['レビュー', 'レビュー担当が確認中です'], blocked: ['ブロック', '返信を待っています'], done: ['完了', '終了したタスクです'], archived: ['アーカイブ', 'アーカイブ済み'],
+  triage: ['下書き', '内容を整理すると始められます'], todo: ['先行待ち', '先行タスクの完了か、担当の決定を待っています'], scheduled: ['予約', '開始時刻を待っています'], ready: ['開始待ち', '担当がいれば、順番に開始します'],
+  running: ['実行中', '実行中です'], review: ['レビュー中', 'レビュー担当が確認しています'], blocked: ['対応待ち', 'あなたの返信を待っています'], done: ['完了', '終了したタスクです'], archived: ['アーカイブ', 'アーカイブ済み'],
 };
 const PILES = [
-  { id: 'wait', name: '確認待ち', hint: '返信すると再開します', stages: ['blocked'] },
+  { id: 'wait', name: '対応待ち', hint: '返信すると再開します', stages: ['blocked'] },
   { id: 'run', name: '進行中', hint: '実行中です', stages: ['running', 'review'] },
   { id: 'todo', name: '未着手', hint: '順番待ちです', stages: ['ready', 'scheduled', 'todo', 'triage'] },
   { id: 'done', name: '完了', hint: '直近1週間に完了', stages: ['done', 'archived'] },
@@ -72,7 +73,7 @@ const BOARDS = [
 const RUNLOG = ['[09:31:02] worker started  pid=48213  profile=mech', '[09:31:04] read SOUL.md, telescope-cooling/SKILL.md', '[09:31:09] fan: 1180 rpm (base 1150±60) ok', '[09:31:15] sensor A −41.2C  B −41.0C  C −41.3C', '[09:31:18] heartbeat', '[09:31:22] checking mirror for condensation …'];
 const DIAG = [
   { lv: '重大', t: '心拍が2分以上届いていません', d: 'ワーカーが止まっている可能性があります。', k: 'k1', a: [['実行権を回収', 'reclaim'], ['再割当', 'reassign']] },
-  { lv: '注意', t: '担当がいないまま6時間たっています', d: 'Ready にありますが、既定の担当も決まっていません。', k: 'k5', a: [['担当を選ぶ', 'reassign']] },
+  { lv: '注意', t: '担当がいないまま6時間たっています', d: '開始待ちですが、既定の担当も決まっていません。', k: 'k5', a: [['担当を選ぶ', 'reassign']] },
 ];
 
 /* ---------- 連携 ---------- */
@@ -104,7 +105,7 @@ const VAULT = [
   { id: 'v4', k: 'card', n: '図書館の備品用', s: '末尾 4242', who: 'luna', w: '2か月前' },
   { id: 'v5', k: 'addr', n: '月面図書館', s: '静かの海 1-2-3', who: 'luna', w: '1年前' },
 ];
-const VKIND = { login: ['ログイン', 'key', 'ログインするときに、ここから直接ページに入力します。パスワードは Agent にもアプリにも見えません。', 'パスワード', 'Agent はこのサイトにログインできなくなります。'], card: ['カード', 'card', 'カードを使うときは、毎回あなたに確認します。登録したサイトでだけ使われ、番号はこのアプリに表示されません。', 'カード情報', 'Agent はこのカードを使えなくなります。'], addr: ['住所', 'house', '登録したサイトの送信先や申し込みフォームの入力に使います。確認はありません。', '住所', 'Agent はこの住所を入力できなくなります。'] };
+const VKIND = { login: ['ログイン', 'key', 'ログインするときに、ここから直接ページに入力します。パスワードはエージェントにもアプリにも見えません。', 'パスワード', 'エージェントはこのサイトにログインできなくなります。'], card: ['カード', 'card', 'カードを使うときは、毎回あなたに確認します。登録したサイトでだけ使われ、番号はこのアプリに表示されません。', 'カード情報', 'エージェントはこのカードを使えなくなります。'], addr: ['住所', 'house', '登録したサイトの送信先や申し込みフォームの入力に使います。確認はありません。', '住所', 'エージェントはこの住所を入力できなくなります。'] };
 const MANAGERS = [{ b: 'onepassword', n: '1Password', st: 'locked' }, { b: 'bitwarden', n: 'Bitwarden', st: 'open' }];
 const KEYS = [['WEATHER_API_KEY', '天気の取得', '••••7f2a'], ['MAPS_TOKEN', '地図と経路', '••••c901'], ['SPEECH_KEY', '音声の文字起こし', '••••11de']];
 

@@ -65,16 +65,17 @@ addEventListener('keydown', (e) => {
   if (document.body.classList.contains('mapped')) { document.body.classList.remove('mapped'); return; }
   if (sh.classList.contains('on')) { closeSheet(); return; }
   if (sd.classList.contains('on')) { closeSide(); return; }
+  if (trayOn()) { closeTray(); return; }
   if (asking()) { endAsk(); return; }
   if (dock.dataset.mode === 'find') { finding(false); return; }
   if (BD.sel) { BD.sel = null; drawBoard(); return; }
   if (S.scr === 'mem') { closeMem(); return; }
   if (hist.length && S.scr !== 'gate') goBack(); else if (S.scr === 'intro') inBack(); else if (S.scr === 'gate') gateBack();
 });
-// シートが開いている間は、Tab キーを中にとどめる
-sh.addEventListener('keydown', (e) => {
+// シートや受信トレイが開いている間は、Tab キーを中にとどめる
+for (const box of [sh, tray]) box.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return;
-  const L = $$('button:not(:disabled),input:not(:disabled),textarea,[tabindex="0"]', sh).filter((n) => n.offsetParent);
+  const L = $$('button:not(:disabled),input:not(:disabled),textarea,[tabindex="0"]', box).filter((n) => n.offsetParent);
   if (!L.length) return;
   const i = L.indexOf(document.activeElement);
   if (e.shiftKey ? i <= 0 : i === L.length - 1) { e.preventDefault(); L[e.shiftKey ? L.length - 1 : 0].focus(); }
@@ -115,4 +116,4 @@ function start(saved) {
 // 入れ替わっても、見ていた場所と書きかけの文は残す
 window.claude?.hot?.snapshot?.(() => ({ hash: location.hash, text: ['chat', 'ask'].includes(dock.dataset.mode) ? askT.value : '', seen: [...visited] }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.hermate = { S, V, BD, world, mates, desk, shop, by, td, Mem, GROUPS, TOUR, FIRST, MOVED, ALLE, intro, gate, STATES, visit, setView, setDark, themeOn, toRoot, goTo, goBack, openChat, setCrowd, setTest, setDemo, PAGES, SC, hist };
+window.hermate = { S, V, TR, openTray, closeTray, trayOn, waiting, REWORK, BD, world, mates, desk, shop, by, td, Mem, GROUPS, TOUR, FIRST, MOVED, ALLE, intro, gate, STATES, visit, setView, setDark, themeOn, toRoot, goTo, goBack, openChat, setCrowd, setTest, setDemo, PAGES, SC, hist };
