@@ -31,7 +31,7 @@ import { ChatScene } from '../agent-world/chat-scene';
 import { agentLook } from './team-model';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { branchSession, compressSession, createChat, detachChat, effortLabels, getProfileReasoning, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, detachChat, effortLabels, getProfileReasoning, mutateSession, readChatSnapshot, retainChatLease, resumeChat, resumeQueue, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
 import { answerBranchTarget, branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { buildConversationItems, approvalChoiceAllowed, type StepsRow } from '../chat/logic/conversation-content';
 import type { Point } from '../chat/logic/chat-motion';
@@ -74,7 +74,7 @@ import { useCopy } from '../chat/thread/hooks';
 import { clearSessionModelSwitch, setSessionModelSwitch, setSessionReasoningSwitch } from '../chat/session-model-handoff';
 import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
-import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
+import { advancesQueueHold, completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, switchSessionTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend, type QuickSend } from './quick-send';
 import { applyStreamFrames, DeltaBatcher, isStreamDelta, type StreamFrame } from './stream-batch';
 import { BotAvatar } from './BotAvatar';
@@ -595,6 +595,10 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
   const [contextEpoch, setContextEpoch] = useState(0);
   const [{ busy, generation }, setBusyState] = useState<{ busy: boolean; generation: number | null }>({ busy: false, generation: null });
   const [pending, setPending] = useState<CanonicalPendingAdmission[]>([]);
+  // The owner's queue hold after a person's Stop (`session.interrupt hold_queue`); released with `prompt.resume_queue`.
+  const [queueHeld, setQueueHeld] = useState(false);
+  const [resumingQueue, setResumingQueue] = useState(false);
+  const queueHoldRev = useRef(0);
   const [sending, setSending] = useState(false);
   const sendLock = useRef(false);
   const [compacting, setCompacting] = useState(false);
@@ -934,12 +938,14 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         }
         // The gateway streams the session before it answers the resume: frames newer than the snapshot
         // (last_sequence) already told what ran or ended since, so its running / pending do not undo them.
-        const { idle, list, started, revision, generation } = resumeState(snap, marks.current.get(snap.session_id));
+        const { idle, list, started, revision, generation, queueHeld: heldQueue } = resumeState(snap, marks.current.get(snap.session_id));
         const over = (admission?: string) => !!admission && (ended.current.has(admission) || stuck.current.has(admission));
         const runtimeId = snap.session_id || targetStored;
         if (!runtimeId) throw Error('セッション情報が不正です');
+        const nextStoredId = snap.stored_session_id || targetStored;
+        const sameSession = sid.current === runtimeId && storedSid.current === nextStoredId;
         id = runtimeId;
-        storedId = snap.stored_session_id || targetStored;
+        storedId = nextStoredId;
         sessionWatermark.current = {
           sid: runtimeId,
           epoch: typeof snap.replay_epoch === 'string' ? snap.replay_epoch : null,
@@ -948,6 +954,8 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         if (initialKind !== 'main') setSessionTitle(snapshotTitle(snap) ?? null);
         snapped.current = true;
         setCards(snap.prompts ?? []);
+        setQueueHeld(heldQueue);
+        if (!heldQueue) setResumingQueue(false);
         fence.current = { revision: revision ?? null, generation: generation ?? null };
         setBusy(!idle);
         setProvider(snap.info?.provider ?? null);
@@ -957,7 +965,8 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
         // A reconnect snapshot must settle pending text too, not resurrect it 40ms later.
         streamQueue.current?.flush();
-        setTail((t) => resumeTail(t, seen, idle, started, list, checked));
+        // A reconnect snapshot keeps this session's unsaved reply and warnings; another session's never carries over.
+        setTail((t) => resumeTail(sameSession ? t : switchSessionTail(t), seen, idle, started, list, checked));
         const cur = ownRef.current;
         if (cur && cur.submission !== o?.submission) { /* sent during this open: its own answer settles it */ }
         else if (idle) setOwn(null);
@@ -996,7 +1005,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         storedSid.current = owner;
         setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
         setLiveStoredId(owner);
-        setTail((t) => t.filter((x) => x.t !== 'live' && x.t !== 'sent'));
+        setTail((t) => switchSessionTail(t));
       }
       if (id) await load(id, true);
       if (g === openSeq.current) setPhase('ready');
@@ -1068,8 +1077,9 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     // The newest seq observed before this frame (for the live-panel auto-open freshness check).
     const beforeMark = e.session_id ? marks.current.get(e.session_id) : undefined;
     // Mark before the session check: the first open's frames may beat the answer naming its session.
+    let mark: ResumeMark | undefined;
     if (e.session_id) {
-      const mark = markFrame(marks.current.get(e.session_id), e);
+      mark = markFrame(beforeMark, e);
       if (mark) marks.current.set(e.session_id, mark);
     }
     if (!sid.current || e.session_id !== sid.current) return;
@@ -1113,6 +1123,13 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       if (typeof p.running === 'boolean' && !(p.running && e.seq === undefined)) setBusy(p.running);
       else if (busyRef.current && typeof p.execution_generation === 'number') setBusy(true);
       if (Array.isArray(p.pending)) publishPending(sid.current, p.pending, e.seq !== undefined && p.running !== false);
+      // A stale/replayed info behind a newer sequence or the resume snapshot must not paint an older queue hold.
+      if (typeof p.queue_held === 'boolean' && advancesQueueHold(e, beforeMark, mark,
+        sessionWatermark.current?.sid === sid.current ? sessionWatermark.current : null)) {
+        queueHoldRev.current += 1;
+        setQueueHeld(p.queue_held);
+        if (!p.queue_held) setResumingQueue(false);
+      }
     }
     if (streaming) {
       if (id && ended.current.has(id)) return;
@@ -1130,7 +1147,8 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
           setBusy(true);
         }
         const ts = Date.now() / 1000;
-        setTail((t) => frameTail(t, id, type, p, ts));
+        const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
+        setTail((t) => frameTail(t, id, type, p, ts, after));
         break;
       }
       case 'message.complete':
@@ -1335,6 +1353,25 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       toast(e instanceof Error && e.message === 'Test authority required' ? guardMessage(e) : '停止できませんでした');
     }
   }, [client, profile, setOwn, toast, writable, vaultViewer]);
+
+  /** Release the owner's queue hold after a Stop (`session.interrupt hold_queue`), through prompt.resume_queue. */
+  const resumeHeldQueue = useCallback(async () => {
+    const id = sid.current;
+    if (!writable || !online || phase !== 'ready' || !id || resumingQueue || !queueHeld) return;
+    const rev = queueHoldRev.current;
+    setResumingQueue(true);
+    try {
+      await resumeQueue(client, id, profile);
+      if (!alive.current || sid.current !== id) return;
+      // The owner's pending fanout normally clears the hold; clear only when no newer hold report arrived.
+      if (queueHoldRev.current === rev) setQueueHeld(false);
+    } catch (e) {
+      if (!alive.current || sid.current !== id) return;
+      toast(e instanceof Error && e.message === 'Test authority required' ? guardMessage(e) : '予約を再開できませんでした');
+    } finally {
+      if (alive.current && sid.current === id) setResumingQueue(false);
+    }
+  }, [writable, online, phase, resumingQueue, queueHeld, client, profile, toast]);
 
   const authorize = useStepUp(profile, client);
   const respond = useCallback(async (card: Prompt, value: string, visual?: ApprovalCardVisual): Promise<boolean> => {
@@ -1696,6 +1733,10 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     let olderCommands = 0;
     for (const x of tail) {
       if (x.t === 'mine' && x.reserved) continue;
+      if (x.t === 'notice') {
+        list.push({ kind: 'notice', key: 'notice:' + x.key, text: x.text, ...(x.tone === 'warn' && { warn: true }) });
+        continue;
+      }
       if (x.t === 'sent') {
         const i = list.findIndex((v) => v.kind === 'user' && v.key === x.key);
         const row = list[i];
@@ -1811,7 +1852,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
           onOpenActions={openActions}
           canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' || !here ? () => dropMine(sub) : undefined} />;
       }
-      case 'notice': return <Notice text={item.text} />;
+      case 'notice': return <Notice text={item.text} warn={item.warn} />;
       case 'command': return <CommandRow item={item.item} onDismiss={dismissCommand} />;
       case 'ghost': return <CardCollapseGhost height={item.height} />;
       case 'card': return item.card.kind === 'approval'
@@ -1930,6 +1971,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     ?? (selection?.target?.editText == null ? '本文をテキストで復元できません' : draft.dictating ? '音声入力中' : null);
   const branchRowReason = selectionBaseReason ?? (branching ? '分岐しています…' : null);
   const stoppable = writable && online && own?.gen != null && !own.stopping;
+  const canResumeQueue = writable && online && phase === 'ready' && !!runtimeSessionId && !resumingQueue;
   const restoreArchived = useCallback(async () => {
     if (restoring || conversation.kind !== 'session') return;
     setRestoring(true);
@@ -2146,6 +2188,20 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${withAlpha(pageBg, 0)} 0px, ${pageBg} 34px)` }}>
+        {!search && queueHeld && phase === 'ready' ? (
+          <View accessibilityLiveRegion="polite"
+            style={{ marginTop: 6, marginHorizontal: 12, paddingLeft: 14, paddingRight: 4, minHeight: 44, borderRadius: 22,
+              backgroundColor: theme.surface, boxShadow: theme.elevSoft, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <AppIcon name="pause" size={16} strokeWidth={2.2} color={theme.fg2} />
+            <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>停止したため、予約したメッセージを一時停止しています</Text>
+            <Tap accessibilityRole="button" accessibilityLabel={resumingQueue ? '予約を再開しています' : '予約を再開'}
+              accessibilityState={{ disabled: !canResumeQueue, busy: resumingQueue }} disabled={!canResumeQueue}
+              onPress={() => void resumeHeldQueue()}
+              style={{ minHeight: 44, minWidth: 56, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', opacity: canResumeQueue ? 1 : 0.5 }}>
+              {resumingQueue ? <Spinner size={16} /> : <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg, textDecorationLine: 'underline' }}>再開</Text>}
+            </Tap>
+          </View>
+        ) : null}
         {!search && writable && !edit && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={normalCanSend}
           onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
         {!search && writable && edit ? (

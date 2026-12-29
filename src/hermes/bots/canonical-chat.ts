@@ -57,8 +57,8 @@ export interface TurnProgress { count: number; answerStart: number; seconds?: nu
 export type ChatItem =
   | { kind: 'day'; key: string; label: string }
   | { kind: 'user'; key: string; text: string; ts?: number; attachments?: Attachment[]; /** shown as its invocation (`/work …`) */ skill?: true }
-  | { kind: 'bot'; key: string; ts?: number; text: string; progress?: TurnProgress; routine?: RoutineDelivery; live?: boolean; status?: string; previews?: PreviewRef[] }
-  | { kind: 'notice'; key: string; text: string; ts?: number };
+  | { kind: 'bot'; key: string; ts?: number; text: string; progress?: TurnProgress; routine?: RoutineDelivery; live?: boolean; status?: string; previews?: PreviewRef[]; warning?: string; unsaved?: string }
+  | { kind: 'notice'; key: string; text: string; ts?: number; warn?: boolean };
 function rowText(r: TranscriptMessage): string {
   return r.text ?? (typeof r.content === 'string' ? r.content : Array.isArray(r.content)
     ? r.content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '');

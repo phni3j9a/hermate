@@ -13,6 +13,16 @@ export interface Live {
   tools: Tool[]; generating?: string; compacting?: boolean; subagents: { id: string; text?: string }[];
   /** Preview tool calls of this turn (URL/label only), kept through message.complete until history replaces it. */
   previews: PreviewRef[];
+  /** message.complete.warning (history-commit note, restart notice, unsaved notice), kept through history reload. */
+  warning?: string;
+  /** message.complete.unsaved storage cause (e.g. `disk`) or `disk_full` for that unsaved end; `finalRowId` retires it. */
+  unsaved?: string;
+  /** message.complete.persisted_turn.final_assistant_row_id: the stored row that proves an unsaved reply is now history. */
+  finalRowId?: number;
+  /** message.start deferred its stored prompt (quote header / queue batch / oversized): reconcile at settle. */
+  promptDeferred?: boolean;
+  /** message.start's deferred prompt is a compiled queue batch joining several sends. */
+  promptBatch?: boolean;
 }
 export interface Loose {
   text?: unknown; turn_id?: string | null; segment?: number | null; offset?: number | null; already_streamed?: boolean;
@@ -21,6 +31,12 @@ export interface Loose {
   subagent_id?: string | null; delegation_id?: string | null; task_index?: number;
   prompt_id?: string; execution_generation?: number; choices?: string[]; command?: string; description?: string; question?: string; multi_select?: boolean;
   running?: boolean; revision?: number; pending?: unknown; usage?: unknown; provider?: string | null; model?: string | null;
+  display_kind?: string | null; display_text?: string | null; notification_category?: string | null;
+  warning?: string | null; unsaved?: string | null; failure_reason?: string | null;
+  persisted_turn?: { final_assistant_row_id?: unknown } | null;
+  user_text?: string | null; user_attachment_refs?: unknown; user_submission_id?: string | null;
+  user_prompt_deferred?: boolean | null; user_prompt_batch?: boolean | null;
+  queue_held?: boolean | null;
 }
 
 export const newLive = (id: string, ts: number): Live => ({ id, ts, text: '', started: false, done: false,
@@ -58,6 +74,11 @@ function reply(l: Live, p: Loose, interim: boolean): Live {
   return { ...l, text, turnId, segment, segStart, offset: start + p.text.length, paragraph: false };
 }
 
+function finalRowIdOf(persisted: Loose['persisted_turn']): number | undefined {
+  const id = persisted && typeof persisted === 'object' ? persisted.final_assistant_row_id : undefined;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
 export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
   if (l.done) return l;
   if (type === 'status.update') {
@@ -67,10 +88,14 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
   if (l.compacting) l = { ...l, compacting: false };
   if (l.generating && type.startsWith('message.')) l = { ...l, generating: undefined };
   switch (type) {
-    case 'message.start':
+    case 'message.start': {
+      const promptDeferred = p.user_prompt_deferred === true || p.user_prompt_batch === true;
+      const promptBatch = p.user_prompt_batch === true;
+      const prompt = { ...(promptDeferred && { promptDeferred }), ...(promptBatch && { promptBatch }) };
       // a replayed start of a turn already joined (e.g. via its interim) keeps the sealed segments
-      if (p.turn_id && p.turn_id === l.turnId) return l.started ? l : { ...l, started: true };
-      return { ...l, started: true, turnId: p.turn_id ?? undefined, segment: 0, segStart: l.text.length, offset: 0, paragraph: true };
+      if (p.turn_id && p.turn_id === l.turnId) return l.started ? l : { ...l, started: true, ...prompt };
+      return { ...l, started: true, turnId: p.turn_id ?? undefined, segment: 0, segStart: l.text.length, offset: 0, paragraph: true, ...prompt };
+    }
     case 'reasoning.delta': case 'thinking.delta': return l;
     case 'message.interim': case 'message.delta':
       return reply(l, p, type === 'message.interim');
@@ -114,12 +139,18 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
       let { text } = l;
       const progress = p.status === 'error' || p.status === 'interrupted' ? undefined : l.progress;
       // A late join can miss all the final deltas. The complete may carry the answer alone or the full reply.
-      if (progress && !text.slice(progress.answerStart).trim() && typeof p.text === 'string' && p.text.trim()) {
+      if (!text.trim() && typeof p.text === 'string' && p.text.trim()) text = p.text;
+      else if (progress && !text.slice(progress.answerStart).trim() && typeof p.text === 'string' && p.text.trim()) {
         const prefix = paragraph(text);
         if (p.text.startsWith(prefix)) text = p.text;
         else if (p.text.trim() !== text.trim()) text = prefix + p.text;
       }
-      return { ...l, text, progress, done: true, tools: [], generating: undefined, subagents: [] };
+      const warning = typeof p.warning === 'string' && p.warning.trim() ? p.warning : undefined;
+      const unsaved = (typeof p.unsaved === 'string' && p.unsaved.trim() ? p.unsaved : undefined)
+        ?? (p.failure_reason === 'disk_full' && warning ? 'disk_full' : undefined);
+      const finalRowId = finalRowIdOf(p.persisted_turn);
+      return { ...l, text, progress, done: true, tools: [], generating: undefined, subagents: [],
+        ...(warning && { warning }), ...(unsaved && { unsaved }), ...(finalRowId !== undefined && { finalRowId }) };
     }
     default: return l;
   }

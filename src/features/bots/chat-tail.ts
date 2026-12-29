@@ -6,38 +6,97 @@ import { claimPending, queueCompletion, storedSubmission, type CommandItem } fro
 import { liveFrame, newLive, type Live, type Loose } from './live-turn';
 import { liveStatusText } from './live-status';
 
-/** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
- *  answer was lost (uncertain: retried only by hand, as the same submission) or the server refused it (failed). */
+/** A prompt bubble shown while it is not yet in the stored transcript. `after` is the newest row_id loaded
+ *  when it was sent. `problem` (S-6): its answer was lost (uncertain: retried only by hand, as the same
+ *  submission) or the server refused it (failed). A `peer` bubble is another client's prompt from
+ *  `message.start`; it is never retried or dropped by this device. */
 export type Mine = { t: 'mine'; key: string; admission?: string; text: string; wire?: string; done: boolean; after: number; attachments?: Attachment[]; problem?: 'uncertain' | 'failed';
   /** Park local attachments outside the visible list until the owner starts this input. */ reserved?: boolean;
-  /** sent but not yet admitted (a first send or a retry): no lookalike row settles it */ held?: boolean };
+  /** sent but not yet admitted (a first send or a retry): no lookalike row settles it */ held?: boolean;
+  /** Another client's human prompt from `message.start`; keyed by its submission id when present. */ peer?: true;
+  /** The start deferred its stored prompt (quote header / queue batch / oversized): reconcile at settle. */ promptDeferred?: boolean;
+  /** The deferred prompt is a compiled queue batch joining several sends. */ promptBatch?: boolean;
+  /** The start's turn_id, for duplicate-delivery recognition. */ turnId?: string };
 export type Tail = ({ t: 'live' } & Live) | Mine
   | { t: 'command'; item: CommandItem; before?: string }
   /** a prompt of ours settled onto its stored row `key`: the row is taken, and a skill keeps its display and body */
-  | { t: 'sent'; key: string; text: string; wire?: string; submission?: string };
+  | { t: 'sent'; key: string; text: string; wire?: string; submission?: string }
+  /** A held message.complete.warning whose live turn was retired into stored history. */
+  | { t: 'notice'; key: string; text: string; tone?: 'warn' };
 export const tailKey = (x: Tail) => x.t === 'command' ? x.item.id : x.t === 'live' ? 'l:' + x.id : x.t + ':' + x.key;
 
+/** Drop session-scoped answers, settled rows, kept warnings and peer prompts when attaching to another session. */
+export const switchSessionTail = (tail: Tail[]) =>
+  tail.filter((x) => x.t !== 'live' && x.t !== 'sent' && x.t !== 'notice' && !(x.t === 'mine' && x.peer));
+
+/** The public human prompt a `message.start` carries for peer viewers (MessageStartPayload user_* fields). */
+function startPrompt(p: Loose, id: string, after: number): Mine | null {
+  if (p.display_kind) return null;
+  const userText = typeof p.user_text === 'string' ? p.user_text : '';
+  const refs = Array.isArray(p.user_attachment_refs)
+    ? p.user_attachment_refs.filter((v): v is string => typeof v === 'string' && /^@(image|file):/.test(v.trim())).map((v) => v.trim())
+    : [];
+  // The same ref can arrive both inside text and as its own field; keep one copy of each line.
+  const lines = new Set(userText.split('\n').map((v) => v.trim()).filter(Boolean));
+  const extra = [...new Set(refs)].filter((ref) => !lines.has(ref));
+  const raw = [...extra, userText].filter((v) => v !== '').join('\n\n');
+  if (!raw.trim()) return null;
+  const { text, attachments } = splitAttachments(raw);
+  if (!text.trim() && !attachments.length) return null;
+  const submission = typeof p.user_submission_id === 'string' ? p.user_submission_id.trim() : '';
+  const turnId = typeof p.turn_id === 'string' && p.turn_id ? p.turn_id : undefined;
+  const deferred = p.user_prompt_deferred === true || p.user_prompt_batch === true;
+  const batch = p.user_prompt_batch === true;
+  return {
+    t: 'mine', key: submission || `peer:${turnId || id}`, admission: id, text, done: false, after, peer: true,
+    ...(attachments.length && { attachments }),
+    ...(deferred && { promptDeferred: true }), ...(batch && { promptBatch: true }),
+    ...(turnId && { turnId }),
+  };
+}
+
 /** Background subagents outlive their turn. Don't attribute unscoped frames to another admission. */
-export function frameTail(tail: Tail[], id: string | undefined, type: string, p: Loose, ts: number): Tail[] {
+export function frameTail(tail: Tail[], id: string | undefined, type: string, p: Loose, ts: number, after = -1): Tail[] {
   if (!id) return tail;
-  const i = tail.findIndex((x) => x.t === 'live' && x.id === id);
-  const previous = tail[i];
+  if (type === 'message.start') {
+    const live = tail.find((x) => x.t === 'live' && x.id === id);
+    if (live?.t === 'live' && live.done) return tail;
+  }
+  let result = tail;
+  if (type === 'message.start') {
+    const prompt = startPrompt(p, id, after);
+    if (prompt) {
+      const at = tail.findIndex((x) => x.t === 'mine' && x.key === prompt.key);
+      const existing = at < 0 ? undefined : tail[at];
+      if (existing?.t === 'mine' && existing.peer && !existing.admission) {
+        result = tail.map((x, i) => i === at ? { ...existing, admission: prompt.admission } : x);
+      } else if (!existing && !tail.some((x) => x.t === 'sent' && (x.submission === prompt.key || x.key === prompt.key))) {
+        // Display another client's prompt before its live reply; this device's own optimistic bubble (same key)
+        // and a re-delivered start already count as shown.
+        const liveAt = tail.findIndex((x) => x.t === 'live' && x.id === id);
+        result = liveAt < 0 ? [...tail, prompt] : [...tail.slice(0, liveAt), prompt, ...tail.slice(liveAt)];
+      }
+    }
+  }
+  const i = result.findIndex((x) => x.t === 'live' && x.id === id);
+  const previous = result[i];
   if (previous?.t !== 'live') {
-    if (type === 'status.update' && p.kind !== 'compacting') return tail;
-    return [...tail, { ...liveFrame(newLive(id, ts), type, p), t: 'live' }];
+    if (type === 'status.update' && p.kind !== 'compacting') return result;
+    return [...result, { ...liveFrame(newLive(id, ts), type, p), t: 'live' }];
   }
   const next = liveFrame(previous, type, p);
-  if (next === previous) return tail;
-  const result = tail.slice();
-  result[i] = { ...next, t: 'live' };
-  return result;
+  if (next === previous) return result;
+  const copy = result.slice();
+  copy[i] = { ...next, t: 'live' };
+  return copy;
 }
 
 export function liveItem(l: Live) {
-  if (l.done && !l.text.trim()) return null;
+  if (l.done && !l.text.trim() && !l.warning && !l.unsaved) return null;
   return { kind: 'bot' as const, key: 'live:' + l.id, ts: l.ts, text: l.text, live: !l.done,
     ...(l.done && l.progress && l.text.slice(l.progress.answerStart).trim() && { progress: l.progress }),
-    status: l.done ? undefined : liveStatusText(l), ...(l.previews.length ? { previews: l.previews } : {}) };
+    status: l.done ? undefined : liveStatusText(l), ...(l.previews.length ? { previews: l.previews } : {}),
+    ...(l.warning ? { warning: l.warning } : {}), ...(l.unsaved ? { unsaved: l.unsaved } : {}) };
 }
 
 /** A complete pending list replaces reservations. message.start can precede the started row, so insert
@@ -50,7 +109,7 @@ export function pendingTail(tail: Tail[], pending: Partial<CanonicalPendingAdmis
     const i = next.findIndex((x) => x.t === 'mine' && x.key === key);
     const local = next[i];
     if (p.status === 'queued' || p.steering) {
-      if (local?.t === 'mine') next[i] = { ...local, problem: undefined, held: false, reserved: true };
+      if (local?.t === 'mine' && !local.peer) next[i] = { ...local, problem: undefined, held: false, reserved: true };
       continue;
     }
     if (p.status !== 'started') continue;
@@ -59,6 +118,7 @@ export function pendingTail(tail: Tail[], pending: Partial<CanonicalPendingAdmis
       if (admission && !local.admission) next[i] = { ...local, admission };
       continue;
     }
+    if (local?.t !== 'mine' && admission && next.some((x) => x.t === 'mine' && x.peer && x.admission === admission)) continue;
     const { text, attachments } = splitAttachments(typeof p.text === 'string' ? p.text : '');
     if (local?.t === 'mine') next.splice(i, 1);
     else if ((!text && !attachments.length) || next.some((x) => x.t === 'sent' && x.submission === key)
@@ -76,6 +136,7 @@ type Reading<T> = { seq: number; value: T };
 export type ResumeMark = {
   epoch?: string; seq: number; run?: Reading<boolean>; start?: Reading<string>;
   pending?: Reading<CanonicalPendingAdmission[]>; generation?: Reading<number>; revision?: Reading<number>;
+  queueHeld?: Reading<boolean>;
 };
 export function markFrame(previous: ResumeMark | undefined, e: GatewayEvent): ResumeMark | undefined {
   const seq = e.seq;
@@ -87,13 +148,22 @@ export function markFrame(previous: ResumeMark | undefined, e: GatewayEvent): Re
   if (Array.isArray(p.pending)) mark.pending = { seq, value: p.pending };
   if (typeof generation === 'number') mark.generation = { seq, value: generation };
   if (typeof p.revision === 'number') mark.revision = { seq, value: p.revision };
+  if (typeof p.queue_held === 'boolean') mark.queueHeld = { seq, value: p.queue_held };
   const running = e.type === 'message.start' ? true : e.type === 'message.complete' ? false : p.running;
   if (typeof running === 'boolean') mark.run = { seq, value: running };
   if (e.type === 'message.start' || running === false) mark.start = running && e.admission_id ? { seq, value: e.admission_id } : undefined;
   return mark;
 }
 
-export function resumeState(snap: Pick<CanonicalSnapshot, 'replay_epoch' | 'last_sequence' | 'running' | 'pending' | 'execution_generation' | 'revision'>, mark?: ResumeMark) {
+/** A session.info queue_held this frame carries must be newer than marks and the snapshot's own sequence. */
+export function advancesQueueHold(e: Pick<GatewayEvent, 'seq' | 'replay_epoch'>, beforeMark: ResumeMark | undefined,
+  mark: ResumeMark | undefined, snapshot?: { epoch: string | null; seq: number } | null): boolean {
+  if (e.seq == null) return true;
+  if (mark === beforeMark) return false;
+  return !(snapshot && typeof e.replay_epoch === 'string' && snapshot.epoch === e.replay_epoch && e.seq <= snapshot.seq);
+}
+
+export function resumeState(snap: Pick<CanonicalSnapshot, 'replay_epoch' | 'last_sequence' | 'running' | 'pending' | 'execution_generation' | 'revision' | 'queue_held'>, mark?: ResumeMark) {
   const newer = <T extends Reading<unknown>>(r?: T) => mark?.epoch === snap.replay_epoch && r && r.seq > snap.last_sequence ? r : undefined;
   const claim = newer(mark?.start), pending = newer(mark?.pending);
   const idle = !(newer(mark?.run)?.value ?? snap.running);
@@ -103,17 +173,26 @@ export function resumeState(snap: Pick<CanonicalSnapshot, 'replay_epoch' | 'last
     .filter((p) => p.status !== 'started' || (!idle && (!start || p.admission_id === start)));
   const started = start ?? list.find((p) => p.status === 'started' && !p.steering)?.admission_id;
   return { idle, list, started, generation,
-    revision: newer(mark?.revision)?.value ?? snap.revision };
+    revision: newer(mark?.revision)?.value ?? snap.revision,
+    queueHeld: newer(mark?.queueHeld)?.value ?? snap.queue_held === true };
 }
 
 /** Another admission may already be running when we reconnect. Only judge rows seen before the read. */
 export function resumeTail(tail: Tail[], seen: Set<string>, idle: boolean, started?: string,
   pending: CanonicalPendingAdmission[] = [], checked?: Map<string, Confirmation>): Tail[] {
+  const unsaved = new Set(tail.flatMap((x) => (x.t === 'live' && x.unsaved ? [x.id] : [])));
+  const warningNotice = (x: Extract<Tail, { t: 'live' }>): Tail | null =>
+    x.warning && !x.unsaved ? { t: 'notice', key: 'warn:' + x.id, text: x.warning, tone: 'warn' } : null;
   return tail.flatMap((x): Tail[] => {
     if (!seen.has(tailKey(x))) return [x];
-    if (x.t === 'live') return !idle && (!started || x.id === started) ? [x] : [];
+    if (x.t === 'live') {
+      if ((!idle && (!started || x.id === started)) || unsaved.has(x.id)) return [x];
+      const notice = warningNotice(x);
+      return notice ? [notice] : [];
+    }
     // The run ending says nothing about a send still staging or an input the owner still holds.
     if (x.t !== 'mine' || x.held || pending.some((p) => p.input_id === x.key)) return [x];
+    if (x.admission && unsaved.has(x.admission)) return [x];
     if (!x.problem && x.admission && started && x.admission !== started) return [];
     const c = checked?.get(x.key);
     if (c?.outcome === 'failed') return [{ ...x, problem: 'failed', held: false }];
@@ -124,11 +203,25 @@ export function resumeTail(tail: Tail[], seen: Set<string>, idle: boolean, start
 }
 
 /** A provisional prompt belongs to its answer even when a different device owns the stop button. */
-export function completeTail(tail: Tail[], admission: string, payload: Loose = {}): Tail[] {
-  return tail.map((x) => {
-    if (x.t === 'live' && x.id === admission) return { ...liveFrame(x, 'message.complete', payload), t: 'live' };
+export function completeTail(tail: Tail[], admission: string, payload: Loose = {}, ts = Date.now() / 1000): Tail[] {
+  let found = false;
+  const next = tail.map((x): Tail => {
+    if (x.t === 'live' && x.id === admission) {
+      found = true;
+      return { ...liveFrame(x, 'message.complete', payload), t: 'live' };
+    }
     return x.t === 'mine' && x.admission === admission ? { ...x, done: true } : x;
   });
+  if (!found) {
+    const hasContent = (typeof payload.text === 'string' && payload.text.trim() !== '')
+      || (typeof payload.warning === 'string' && payload.warning.trim() !== '')
+      || (typeof payload.unsaved === 'string' && payload.unsaved.trim() !== '') || payload.failure_reason === 'disk_full';
+    if (hasContent) {
+      const live = liveFrame(newLive(admission, ts), 'message.complete', payload);
+      return [...next, { ...live, t: 'live' }];
+    }
+  }
+  return next;
 }
 
 /** When a prompt moves into history, pin the local command results before it to its stored row. Each stored row
@@ -137,15 +230,25 @@ export function completeTail(tail: Tail[], admission: string, payload: Loose = {
  *  instead of the body; keep the display and actual prompt paired for regenerate. */
 export function settleTail(tail: Tail[], page: TranscriptMessage[], settled: Set<string>, fresh: boolean): Tail[] {
   const taken = new Set(tail.flatMap((x) => (x.t === 'sent' ? [Number(x.key)] : [])));
+  // Unsaved replies (message.complete.unsaved) are not in the stored page and must outlive this read,
+  // including a late answer to a read that began before completion. Retire one only when its committed
+  // final row (persisted_turn.final_assistant_row_id) actually appears in the page.
+  const keptUnsaved = new Set(tail.flatMap((x) => x.t === 'live' && x.unsaved
+    && !(x.finalRowId != null && page.some((r) => r.row_id === x.finalRowId)) ? [x.id] : []));
   const kept: Tail[] = [];
   let waiting: number[] = [];
+  const keepWarning = (x: Extract<Tail, { t: 'live' }>) => {
+    if (!x.warning || x.unsaved) return;
+    const key = 'warn:' + x.id;
+    if (!kept.some((y) => y.t === 'notice' && y.key === key)) kept.push({ t: 'notice', key, text: x.warning, tone: 'warn' });
+  };
   for (const x of tail) {
     if (x.t === 'command') {
       if (!x.before) waiting.push(kept.length);
       kept.push(x);
       continue;
     }
-    if (x.t === 'sent') {
+    if (x.t === 'sent' || x.t === 'notice') {
       kept.push(x);
       continue;
     }
@@ -164,8 +267,17 @@ export function settleTail(tail: Tail[], page: TranscriptMessage[], settled: Set
         kept.push({ t: 'sent', key: before, text: x.text, ...(exact && { submission: x.key }), ...(x.wire != null && { wire: x.wire }) });
         continue;
       }
+      if (x.admission && keptUnsaved.has(x.admission)) {
+        kept.push(x);
+        continue;
+      }
+    }
+    if (x.t === 'live' && keptUnsaved.has(x.id)) {
+      kept.push(x);
+      continue;
     }
     if (!(fresh ? x.done : settled.has(tailKey(x)))) kept.push(x);
+    else if (x.t === 'live') keepWarning(x);
   }
   return kept;
 }

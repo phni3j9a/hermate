@@ -3,6 +3,13 @@ import { duration } from '../chat/thread/format';
 
 type Bot = Extract<ChatItem, { kind: 'bot' }>;
 
+/** Warning/unsaved line for a live reply or a recognized stored turn (never a raw storage code). */
+export function botWarningText(item: Pick<Bot, 'warning' | 'unsaved'>): string | undefined {
+  const warning = typeof item.warning === 'string' ? item.warning.trim() : '';
+  if (warning) return item.warning;
+  return item.unsaved ? 'この回答は保存できませんでした（未保存）' : undefined;
+}
+
 /** Only the selected search result gets a query. Keep Markdown inside each message intact. */
 export function turnText({ text, progress }: Bot, query?: string) {
   if (!progress) return { answer: text, answerHit: !!query };

@@ -27,6 +27,7 @@ export interface ChatSnapshot {
   display_messages?: TranscriptMessage[];
   prompts?: Wire[];
   pending?: Wire[];
+  queue_held?: boolean | null;
   last_sequence?: number;
   replay_epoch?: string;
   info?: Wire;

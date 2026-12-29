@@ -1,7 +1,7 @@
 import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../hermes/transport/client';
 import { isOwnProfileAlias, UnsafeProfileTargetError } from '../../../hermes/transport/profile-guard';
 import type {
-  AdmissionStatus, CanonicalCorrectionResult,
+  AdmissionStatus, CanonicalCorrectionResult, CanonicalSessionHandle,
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult, TranscriptMessage,
   ModelOptionsResult,
   CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult, PromptReceiptResult,
@@ -379,6 +379,9 @@ export const steerQueued = (t: ChatTransport, id: string, admissionId: string, p
 /** A cancel racing a claim can interrupt that admission even if the viewer still sees it queued. */
 export const cancelPrompt = (t: ChatTransport, id: string, admissionId: string, profile?: string) =>
   t.writeRpc<AdmissionStatus>('prompt.cancel', routed({ session_id: id, admission_id: admissionId }, profile));
+/** Release queued input held by a person's Stop (`session.interrupt hold_queue`) so the FIFO runs again. */
+export const resumeQueue = (t: ChatTransport, id: string, profile?: string) =>
+  t.writeRpc<CanonicalSessionHandle>('prompt.resume_queue', routed({ session_id: id }, profile));
 // --- slash commands (gateway/session_commands.py, session_discovery.py): every value a string, closed key sets.
 // Under the test guard readRpc sends only *.catalog of these; the rest name the test profile through writeRpc.
 export const completeSlash = (t: ChatTransport, text: string, sessionId?: string | null, profile?: string) =>
