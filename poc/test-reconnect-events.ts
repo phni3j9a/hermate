@@ -43,11 +43,18 @@ mock.module('react-native', () => ({
   Linking: { addEventListener: () => ({ remove: noop }), getInitialURL: async () => null },
   RefreshControl: noop, ScrollView: noop, Text: noop, View: noop,
 }));
-const retained: (string | null)[] = [];
+const removed: (string | null)[] = [];
+let sweeps = 0;
 mock.module('../src/config/release', () => ({ pushEnabled: false }));
-mock.module('@react-native-async-storage/async-storage', () => ({ default: { getAllKeys: async () => [], multiRemove: async () => {} } }));
-mock.module('../src/features/artifacts/files', () => ({ sweepCache: noop }));
-mock.module('../src/storage/drafts-store', () => ({ drafts: { load: noop, flush: noop, retain: async (scope: string | null) => { retained.push(scope); } } }));
+mock.module('@react-native-async-storage/async-storage', () => ({ default: {
+  getAllKeys: async () => [], multiRemove: async () => {},
+  getItem: async () => null, setItem: async () => {}, removeItem: async () => {},
+} }));
+mock.module('../src/features/artifacts/files', () => ({ sweepCache: () => { sweeps++; } }));
+mock.module('../src/storage/drafts-store', () => ({ drafts: {
+  load: noop, flush: noop,
+  removeScope: async (scope: string | null) => { removed.push(scope); },
+} }));
 const auth = { origin: 'https://gateway', username: 'alice', mode: 'cookie' as const, cookies: {} };
 const authStore = { load: async (): Promise<typeof auth | null> => auth, clear: async () => {} };
 mock.module('../src/storage/auth-store', () => ({ authStore }));
@@ -66,15 +73,22 @@ const restoring = spyOn(HermesClient.prototype, 'restoreSession').mockImplementa
 });
 const provider = HermesClientProvider({ children: null });
 const { scopeOf } = await import('../src/storage/account-scope');
+const { currentAccount } = await import('../src/storage/account-data');
+const scopeA = scopeOf(auth);
 await Bun.sleep(0);
-assert.deepEqual(retained, [scopeOf(auth)]); // restore's initial signed_out must not erase an expired account
+// The trusted restore updates the synchronous account scope (no purge); a failed second sign-in cannot adopt another.
+assert.equal(currentAccount().scope, scopeA);
+const restoredEpoch = currentAccount().epoch;
+assert(sweeps >= 1);
 await assert.rejects(provider.props.value.signIn(auth.origin, 'bob', 'wrong'));
-assert.deepEqual(retained, [scopeOf(auth)], 'pending restore must not adopt a second, unconfirmed username');
+assert.equal(currentAccount().scope, scopeA, 'pending restore must not adopt a second, unconfirmed username');
+assert.equal(currentAccount().epoch, restoredEpoch);
 pending.resolve();
 restoring.mockRestore();
 fetch.mockRestore();
 await provider.props.value.signOut();
-assert.deepEqual(retained, [scopeOf(auth), null]);
+assert.equal(currentAccount().scope, null);
+assert.deepEqual(removed, [scopeA]);
 for (const s of ['active', 'inactive', 'background', 'active', 'active']) events.emit('change', s);
 assert.equal(reconnect.mock.calls.length, 1);
 unmount!();
@@ -84,12 +98,14 @@ authStore.load = async () => { throw Error('SecureStore unavailable'); };
 HermesClientProvider({ children: null });
 await Bun.sleep(0);
 unmount!();
-assert.deepEqual(retained, [scopeOf(auth), null], 'unknown owner must not trigger cleanup');
+assert.equal(currentAccount().scope, null);
+assert.deepEqual(removed, [scopeA], 'unknown owner must not trigger cleanup');
 authStore.load = async () => null;
 HermesClientProvider({ children: null });
 await Bun.sleep(0);
 unmount!();
-assert.deepEqual(retained, [scopeOf(auth), null], 'missing auth after a failed sign-in must not trigger cleanup');
+assert.equal(currentAccount().scope, null);
+assert.deepEqual(removed, [scopeA], 'missing auth after a failed sign-in must not trigger cleanup');
 
 // A missed groups.changed is caught up immediately from the previous cursor, not on the 30 s poll.
 const cursors: number[] = [];

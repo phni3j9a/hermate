@@ -51,15 +51,15 @@ export interface PushDeps {
   origin(): string | null;
   username(): string | null;
   store: {
-    load(): Promise<PushCredentials | null>;
+    load(scope?: string | null): Promise<PushCredentials | null>;
     save(creds: PushCredentials): Promise<void>;
-    clear(): Promise<void>;
+    clear(scope?: string | null): Promise<void>;
   };
   /** The Android Keystore copy the killed-state FirebaseMessagingService decrypts with. */
   native: {
-    setConfig(previewKey: string, installId: string, previewEnabled: boolean): Promise<void>;
-    clearConfig(): Promise<void>;
-    clearMutedProfiles(): Promise<void>;
+    setConfig(previewKey: string, installId: string, previewEnabled: boolean, scope?: string | null): Promise<void>;
+    clearConfig(scope?: string | null): Promise<void>;
+    clearMutedProfiles(scope?: string | null): Promise<void>;
   };
   device: {
     permission(): Promise<Permission>;
@@ -82,10 +82,14 @@ function externalIdentity(deps: Owner) {
   const subject = snap?.subject ?? snap?.username;
   return snap?.issuer && subject ? { issuer: snap.issuer, subject } : {};
 }
-function ownOf(deps: Owner, creds: PushCredentials | null): PushCredentials | null {
+function scopeOfDeps(deps: Owner, account = currentAccount()): string | null {
   // Background mute sync has no HTTP client; its caller captures the active account.
-  const scope = (!deps.client && currentAccount().scope) ||
-    scopeOf({ origin: deps.origin(), username: deps.username(), ...externalIdentity(deps) });
+  if (!deps.client && account.scope) return account.scope;
+  const origin = typeof deps.origin === 'function' ? deps.origin() : null;
+  const username = typeof deps.username === 'function' ? deps.username() : null;
+  return scopeOf({ origin, username, ...externalIdentity(deps) });
+}
+function ownOf(deps: Owner, creds: PushCredentials | null, scope = scopeOfDeps(deps)): PushCredentials | null {
   return scope && creds && creds.profile === deps.profile && scopeOf(creds) === scope ? creds : null;
 }
 
@@ -139,8 +143,8 @@ async function eachLimited<T>(items: readonly T[], limit: number, task: (item: T
 }
 
 export interface MutedProfilesNative {
-  setMutedProfiles(installId: string, profiles: string[]): Promise<void>;
-  clearMutedProfiles(): Promise<void>;
+  setMutedProfiles(installId: string, profiles: string[], scope?: string | null): Promise<void>;
+  clearMutedProfiles(scope?: string | null): Promise<void>;
 }
 
 export function mutedBotsOf(notify: Record<string, boolean>): string[] {
@@ -150,18 +154,20 @@ export function mutedBotsOf(notify: Record<string, boolean>): string[] {
 export async function syncMutedBots(
   deps: Owner & Pick<PushDeps, 'store'> & { native: MutedProfilesNative }, muted: string[],
 ): Promise<void> {
-  const account = currentAccount();
+  const account = currentAccount(), scope = scopeOfDeps(deps, account);
   await localTask(async () => {
-    const creds = ownOf(deps, await deps.store.load());
     if (account !== currentAccount()) return;
-    if (creds) await deps.native.setMutedProfiles(creds.installId, muted);
-    else await deps.native.clearMutedProfiles();
+    const creds = ownOf(deps, await deps.store.load(scope), scope);
+    if (account !== currentAccount()) return;
+    if (creds) await deps.native.setMutedProfiles(creds.installId, muted, scope);
+    else await deps.native.clearMutedProfiles(scope);
   });
 }
 
 /** Local credentials win when the Gateway cannot be asked offline. */
 export async function checkPush(deps: PushDeps): Promise<PushStatus> {
-  const creds = ownOf(deps, await localTask(() => deps.store.load()));
+  const scope = scopeOfDeps(deps);
+  const creds = ownOf(deps, await localTask(() => deps.store.load(scope)), scope);
   // Credentials for another relay are migrated by start/repair, never reported as receiving.
   if (creds && normalizeRelayUrl(creds.relayUrl) !== RELAY_URL) return { phase: 'off', creds };
   const permission = await deps.device.permission();
@@ -234,11 +240,14 @@ async function alignProfile(deps: PushDeps, profile: string, relayUrl: string, b
 export async function enablePush(deps: PushDeps): Promise<PushStatus> {
   const relayUrl = RELAY_URL;
   const origin = deps.origin(); // fixed for this attempt: the key below is only ever offered to this Gateway
-  const username = deps.username(), account = currentAccount(), generation = stopGeneration;
-  const stale = () => account !== currentAccount() || generation !== stopGeneration || origin !== deps.origin() || username !== deps.username();
-  const stored = await localTask(() => deps.store.load());
+  const username = deps.username(), identity = externalIdentity(deps);
+  const account = currentAccount(), generation = stopGeneration, scope = scopeOfDeps(deps, account);
+  const stale = () => account !== currentAccount() || generation !== stopGeneration || origin !== deps.origin() ||
+    username !== deps.username() || JSON.stringify(identity) !== JSON.stringify(externalIdentity(deps)) ||
+    scope !== scopeOfDeps(deps);
+  const stored = await localTask(() => deps.store.load(scope));
   if (stale()) return { phase: 'off', creds: null, error: 'gateway' };
-  const own = ownOf(deps, stored);
+  const own = ownOf(deps, stored, scope);
   let permission = await deps.device.permission();
   if (permission !== 'granted') permission = await deps.device.requestPermission();
   if (permission !== 'granted') return { phase: 'perm', creds: own };
@@ -296,14 +305,14 @@ export async function enablePush(deps: PushDeps): Promise<PushStatus> {
     // Save right after registering: an app killed while aligning the other profiles can still stop or repair.
     const creds: PushCredentials = {
       installKey: pair.installKey, installId: pair.installId, previewKey: pair.previewKey,
-      relayUrl, deviceId, registeredAt, profile: deps.profile, origin, username, ...externalIdentity(deps),
+      relayUrl, deviceId, registeredAt, profile: deps.profile, origin, username, ...identity,
     };
     let persisted = false;
     await localTask(async () => {
       if (stale()) return;
       await deps.store.save(creds);
       persisted = true;
-      if (!stale()) await deps.native.setConfig(creds.previewKey, creds.installId, deps.prefs().pushPreviewEnabled);
+      if (!stale()) await deps.native.setConfig(creds.previewKey, creds.installId, deps.prefs().pushPreviewEnabled, scope);
     });
     if (stale()) {
       if (!persisted) void unregisterRelayDevice(relayUrl, pair.installKey, deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
@@ -332,27 +341,30 @@ export function repairPush(deps: PushDeps): Promise<PushStatus> {
   return enablePush(deps);
 }
 
-type Registration = Pick<PushCredentials, 'relayUrl' | 'installKey' | 'deviceId' | 'origin' | 'username'>;
-type DeviceCleanup = Pick<PushDeps, 'native' | 'fetchImpl'> & {
-  store: { load(): Promise<Registration | null>; clear(): Promise<void> };
+type DeviceCleanup = Pick<PushDeps, 'native' | 'fetchImpl'> & Partial<Pick<PushDeps, 'client' | 'origin' | 'username' | 'profile'>> & {
+  store: { load(scope?: string | null): Promise<PushCredentials | null>; clear(scope?: string | null): Promise<void> };
 };
 
-/** Automatic cleanup waits for local erasure only. Manual stops also report relay failures. */
-export async function stopPushDevice(deps: DeviceCleanup, automatic?: { keep: string | null }): Promise<PushStatus> {
-  if (!automatic) stopGeneration++;
+/** Manual stop clears only the account the operation started for and reports relay failures. */
+export async function stopPushDevice(deps: DeviceCleanup): Promise<PushStatus> {
+  stopGeneration++;
   let error: PushError | undefined;
   let relay: Promise<void> | undefined;
+  const account = currentAccount(), scope = scopeOfDeps(deps as Owner, account);
   await localTask(async () => {
-    const creds = await deps.store.load().catch(() => null);
-    if (automatic?.keep && creds && scopeOf(creds) === automatic.keep) return;
+    const creds = await deps.store.load(scope).catch(() => null);
     if (creds) {
       relay = unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl })
         .catch(e => { error ??= codeOf(e); });
     }
-    const results = await Promise.allSettled([deps.store.clear(), deps.native.clearConfig(), deps.native.clearMutedProfiles()]);
+    const results = await Promise.allSettled([
+      deps.store.clear(scope),
+      deps.native.clearConfig(scope),
+      deps.native.clearMutedProfiles(scope),
+    ]);
     if (results.some(r => r.status === 'rejected')) error = 'gateway';
   });
-  if (!automatic) await relay;
+  await relay;
   return { phase: 'off', creds: null, error };
 }
 
@@ -408,12 +420,12 @@ export async function sendTestPush(deps: PushDeps, creds: PushCredentials): Prom
  * Returns the token sent, or null when not paired (or when the stored credentials target another relay).
  */
 export async function syncRelayDevice(deps: PushDeps, token?: string): Promise<string | null> {
-  const account = currentAccount(), generation = stopGeneration;
-  const stale = () => account !== currentAccount() || generation !== stopGeneration;
-  const creds = ownOf(deps, await localTask(() => deps.store.load()));
+  const account = currentAccount(), generation = stopGeneration, scope = scopeOfDeps(deps, account);
+  const stale = () => account !== currentAccount() || generation !== stopGeneration || scope !== scopeOfDeps(deps);
+  const creds = ownOf(deps, await localTask(() => deps.store.load(scope)), scope);
   if (!creds || normalizeRelayUrl(creds.relayUrl) !== RELAY_URL || stale()) return null;
   const fcmToken = token ?? await deps.device.fcmToken();
-  if (stale() || !ownOf(deps, creds)) return null;
+  if (stale() || !ownOf(deps, creds, scope)) return null;
   await registerRelayDevice(creds.relayUrl, creds.installKey, {
     device_id: creds.deviceId, fcm_token: fcmToken, platform: 'android', label: deps.device.label(),
     prefs: relayPrefsOf(deps.prefs().notifications),
@@ -421,8 +433,16 @@ export async function syncRelayDevice(deps: PushDeps, token?: string): Promise<s
   if (stale()) {
     // The relay is never contacted from a demo: decide once the real account (or nobody) is back.
     await outsideDemo();
-    // A round trip through the demo alone invalidates callbacks, not the saved device's registration.
-    if (generation === stopGeneration && account.scope && account.scope === currentAccount().scope) return null;
+    const now = currentAccount();
+    if (now.demo) return null;
+    const credScope = scopeOf(creds);
+    if (generation === stopGeneration && now.scope && now.scope === credScope) return null;
+    if (now.scope !== null) {
+      // Switching accounts keeps the other account's saved registration; only a removed/signed-out target or a
+      // registration whose local credentials are gone is unregistered.
+      const still = await deps.store.load(credScope).catch(() => null);
+      if (still && scopeOf(still) === credScope) return null;
+    }
     await unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
     return null;
   }

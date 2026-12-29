@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import { HermesClient } from '../src/hermes/transport/client';
 import { DemoBackend } from '../src/hermes/demo/backend';
-import { currentAccount, switchAccount } from '../src/storage/account-data';
+import { currentAccount, removeAccountData, switchAccount } from '../src/storage/account-data';
 import { scopeOf } from '../src/storage/account-scope';
 import { draftKey } from '../src/storage/drafts-logic';
 import { pushRecent } from '../src/hermes/bots/local-state';
@@ -64,7 +64,7 @@ const { loadBotsLocal, updateBotsLocal } = await import('../src/features/bots/bo
 const { loadPrefs, updatePrefs, getPrefs } = await import('../src/storage/prefs-store');
 const { readStepUp, setStepUp, stepUp } = await import('../src/features/lock/step-up-auth');
 const { loadLock } = await import('../src/features/lock/lock-store');
-const { clearPushExcept, pushStore, pushNative } = await import('../src/hermes/push/store');
+const { removePushScope, pushStore, pushNative } = await import('../src/hermes/push/store');
 const { refreshPushSummary, syncPushPrefs, syncBotMutes, usePushPaired } = await import('../src/features/notifications/use-push');
 const { sweepCache, saveLocal } = await import('../src/features/artifacts/files');
 
@@ -108,7 +108,7 @@ await updatePrefs({ defaultModel: 'demo model' });
 assert.equal(getPrefs().defaultModel, 'demo model');
 await loadLock(); assert.equal(await readStepUp(), false); assert.equal(await setStepUp(true), false);
 assert.equal(await stepUp('demo'), true);
-await pushStore.load(); await pushStore.clear(); await clearPushExcept(null);
+await pushStore.load(); await pushStore.clear(); await removePushScope(null);
 await pushNative.clearConfig(); await pushNative.setPreviewEnabled(false);
 refreshPushSummary(); syncPushPrefs(client); syncBotMutes(client);
 assert.throws(sweepCache, /デモモード/);
@@ -192,7 +192,7 @@ client.stopDemo();
 assert.deepEqual(client.getSnapshot(), before);
 assert.deepEqual(currentAccount(), { ...owner, epoch: owner.epoch + 2 });
 assert.equal(getPrefs(), prefs);
-assert.equal(draft.read()?.text, 'saved draft');
+assert.equal(drafts.open(draftKey(saved, 'new')).read()?.text, 'saved draft');
 stale.update({ text: 'late' });
 await drafts.flush();
 await client.startDemo(new DemoBackend());
@@ -219,7 +219,7 @@ assert.deepEqual(secure.data, originalSecure);
 // The form is visible before an explicit real sign-out finishes. Don't suppress or overlap its cleanup.
 let release!: () => void;
 const pending = new Promise<void>(resolve => { release = resolve; });
-const exiting = new HermesClient({ storage: authStore, onSignOut: () => switchAccount(null, {
+const exiting = new HermesClient({ storage: authStore, onSignOut: () => removeAccountData(scopeOf(saved), {
   storage: { ...disk, getAllKeys: async () => { await pending; return []; } }, drafts, sweepCache() {},
 }) });
 const logout = exiting.signOut();

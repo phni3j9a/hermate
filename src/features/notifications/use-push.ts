@@ -79,9 +79,10 @@ function setPaired(next: boolean) {
 export function refreshPushSummary(): void {
   if (!pushEnabled || currentAccount().demo) return;
   const owner = currentAccount();
-  void pushBridge().pushStore.load().then(c => {
+  if (!owner.scope) { setPaired(false); return; }
+  void pushBridge().pushStore.load(owner.scope).then(c => {
     if (owner === currentAccount()) {
-      setPaired(!!c && !!owner.scope && scopeOf(c) === owner.scope && c.profile === PUSH_PROFILE &&
+      setPaired(!!c && scopeOf(c) === owner.scope && c.profile === PUSH_PROFILE &&
         normalizeRelayUrl(c.relayUrl) === RELAY_URL);
     }
   }, () => {});
@@ -184,7 +185,7 @@ export function usePush() {
     setPreview: async (on: boolean) => {
       if (on) await updatePrefs({ pushPreviewEnabled: true });
       if (owner !== currentAccount()) return;
-      await pushBridge().pushNative.setPreviewEnabled(on);
+      await pushBridge().pushNative.setPreviewEnabled(on, owner.scope);
       if (!on) await updatePrefs({ pushPreviewEnabled: false });
     },
   };
