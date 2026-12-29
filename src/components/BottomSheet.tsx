@@ -2,7 +2,7 @@
 // confirm dialog (the `_confirm` macro). Both close on the shade, the back button or their own controls; the sheet
 // also follows a drag on its grab and header. All motion runs on the UI thread.
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -235,6 +235,7 @@ export function ConfirmDialog({ visible, title, body, confirmLabel, confirmIcon,
           accessibilityViewIsModal
           style={[
             {
+              maxHeight: '85%',
               paddingTop: 22,
               paddingHorizontal: 20,
               paddingBottom: 16,
@@ -247,7 +248,9 @@ export function ConfirmDialog({ visible, title, body, confirmLabel, confirmIcon,
           ]}
         >
           <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 18, lineHeight: 26, color: theme.fg }}>{title}</Text>
-          <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{body}</Text>
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
+            <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{body}</Text>
+          </ScrollView>
           <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
             <SecondaryButton label="キャンセル" onPress={onCancel} />
             <DangerButton label={confirmLabel} icon={confirmIcon}

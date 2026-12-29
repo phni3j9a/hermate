@@ -69,6 +69,7 @@ import { ProviderDetailScreen } from '../features/settings/ProviderDetailScreen'
 import { ProvidersScreen } from '../features/settings/ProvidersScreen';
 import { RateLimitsScreen } from '../features/settings/RateLimitsScreen';
 import { ServerScreen } from '../features/settings/ServerScreen';
+import { ServerSystemScreen } from '../features/settings/ServerSystemScreen';
 import { LockSettingsScreen } from '../features/lock/LockSettingsScreen';
 import { ManagersScreen } from '../features/vault/ManagersScreen';
 import { VaultItemScreen } from '../features/vault/VaultItemScreen';
@@ -243,6 +244,7 @@ export function AppNavigator() {
             <Stack.Screen name="Intro" options={worldScreen} component={IntroScreen} />
             <Stack.Screen name="LockSettings" component={LockSettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />
+            <Stack.Screen name="ServerSystem" component={ServerSystemScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
             {pushEnabled && !snap.demo && <Stack.Screen name="Push" component={PushSettingsScreen} />}
             <Stack.Screen name="Offline" options={worldScreen} component={OfflineScreen} initialParams={{ reason: 'down' }} />

@@ -199,6 +199,7 @@ export function HubHomeScreen() {
           {snap.demo ? (
             <>
               <Row first icon="info" label="デモモード" sub="オフライン・架空データ" />
+              <Row icon="server" label="システム管理" onPress={() => navigation.navigate('ServerSystem')} />
               <Row icon="log-out" label="デモを終了" onPress={() => client.stopDemo()} />
             </>
           ) : (
