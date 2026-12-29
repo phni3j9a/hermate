@@ -20,8 +20,11 @@ import {
   TextButton,
   TextField,
 } from '../../components';
-import type { GroupsStateResult, RoomContext, RoomMember } from '../../hermes/vendor/gateway-contract.generated';
+import type {
+  GroupsCapabilitiesResult, GroupsStateResult, Room, RoomContext, RoomMember,
+} from '../../hermes/vendor/gateway-contract.generated';
 import { memberName } from '../../hermes/groups/group-format';
+import { useProfiles } from '../../hermes/client-context';
 import { rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
 import { getPrefs } from '../../storage/prefs-store';
 import { homeLink } from '../../navigation/tabs';
@@ -37,7 +40,8 @@ import {
   useCrewRows,
   useGroups,
 } from './group-parts';
-import { applyRouting, groupSubtitle, routingDiffers, routingOptions } from './group-view';
+import { applyRouting, groupSubtitle, groupSupportsMemberEdit, routingDiffers, routingOptions } from './group-view';
+import { useGroupMemberEditor } from './group-member-editor';
 
 /** Only a member seated from this gateway's own profile has a local BotDetail (a peer's profile name may collide). */
 const localProfile = (m: RoomMember) => (m.target == null || m.target.kind === 'local' ? m.profile || null : null);
@@ -46,8 +50,10 @@ const NO_MEMBERS: RoomMember[] = [];
 export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupDetail'>) {
   const { groupId: id, profile } = route.params,
     api = useGroups(profile),
-    { theme } = useTheme();
+    { theme } = useTheme(),
+    profiles = useProfiles();
   const [state, setState] = useState<GroupsStateResult>(),
+    [capabilities, setCapabilities] = useState<GroupsCapabilitiesResult | null>(null),
     [draft, setDraft] = useState<RoomContext>({ purpose: '', notes: '' });
   const [dialog, setDialog] = useState(''),
     [name, setName] = useState(''),
@@ -71,6 +77,21 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
       active = false;
     };
   }, [api, id, load]);
+  useEffect(() => {
+    let active = true;
+    setCapabilities(null);
+    api
+      .capabilities()
+      .then((caps) => {
+        if (active) setCapabilities(caps);
+      })
+      .catch(() => {
+        if (active) setCapabilities(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, load]);
   async function run(action: () => Promise<void>) {
     if (busy) return;
     setDialog('');
@@ -90,6 +111,36 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
   const saved = state?.context;
   const routed = routingDiffers(saved, draft);
   const dirty = !!state && (routed || draft.purpose !== (saved?.purpose ?? '') || draft.notes !== (saved?.notes ?? ''));
+  // Re-read the room after a roster change; never discard context edits the person has not saved yet.
+  async function refreshRoom(): Promise<Room | null> {
+    const keepDraft = dirty;
+    const fresh = await api.state(id);
+    setState(fresh);
+    if (!keepDraft) setDraft(fresh.context ?? { purpose: '', notes: '' });
+    return fresh.room;
+  }
+  async function membersSaved(updated: Room) {
+    const keepDraft = dirty;
+    setState((previous) => (previous ? { ...previous, room: updated } : previous));
+    try {
+      const fresh = await api.state(id);
+      setState(fresh);
+      if (!keepDraft) setDraft(fresh.context ?? { purpose: '', notes: '' });
+    } catch {
+      // The accepted room from groups.members.update stays visible; the next read refreshes the rest.
+    }
+  }
+  const memberEditor = useGroupMemberEditor({
+    api,
+    room,
+    context: saved,
+    driver: state?.driver_status,
+    capabilities,
+    profiles,
+    disabled: busy,
+    onSaved: membersSaved,
+    onReload: refreshRoom,
+  });
   const save = () => {
     if (!dirty || busy) return;
     void run(async () => {
@@ -170,7 +221,23 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
                 );
               })}
             </View>
-            <GroupNote>メンバーはグループ作成時に決まります。</GroupNote>
+            {memberEditor.canEdit ? (
+              <TextButton
+                label="メンバーを変更"
+                icon="pencil"
+                accessibilityLabel="メンバーを変更"
+                disabled={busy}
+                onPress={memberEditor.openEditor}
+                style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }}
+              />
+            ) : null}
+            <GroupNote>
+              {memberEditor.canEdit
+                ? 'メンバーは「メンバーを変更」から追加・削除できます。'
+                : capabilities && room && groupSupportsMemberEdit(capabilities)
+                  ? 'このグループはメンバーを変更できない状態です。'
+                  : 'メンバーはグループ作成時に決まります。'}
+            </GroupNote>
             <GroupLabel style={{ marginTop: 20 }}>指名がないときの回答者</GroupLabel>
             <View accessibilityRole="radiogroup" accessibilityLabel="指名がないときの回答者">
               {options.map((o, i) => (
@@ -270,6 +337,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
           </View>
         </View>
       </BottomSheet>
+      {memberEditor.sheet}
       <ConfirmDialog
         visible={dialog === 'end'}
         title="グループチャットを解散しますか？"

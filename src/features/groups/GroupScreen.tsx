@@ -66,6 +66,8 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     [picker, setPicker] = useState(false),
     [busy, setBusy] = useState(false),
     [failure, setFailure] = useState('');
+  const [destinationLost, setDestinationLost] = useState(false),
+    [destinationNotice, setDestinationNotice] = useState('');
   const [discard, setDiscard] = useState<Extract<Action, { attempt: unknown }> | null>(null);
   const held = useRef({ key: '', id: '', uploads: [] as string[] });
   const { top } = useSafeAreaInsets(), foot = useDockFoot(), keyboard = useKeyboardHeight();
@@ -113,11 +115,29 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const actions = (driver?.pending_actions ?? []).map(pendingAction).filter((a) => !!a);
   const pauses = useMemo(() => pausedActions(events, driver?.max_continues ?? 0), [events, driver?.max_continues]);
   const targets = useMemo(() => recipientTargets(room?.members ?? []), [room?.members]);
+  // While the room reloads, targets briefly lacks a chosen member; only correct once the room is loaded.
+  const staleDestination = !!room && to !== '' && !targets.some((t) => t.handle === to);
   const activeTarget = targets.find((t) => t.handle === to) ?? targets[0]!;
   const activeHandle = activeTarget.handle;
+  useEffect(() => {
+    if (!staleDestination) return;
+    setTo('');
+    if (text.trim() || draft.items.length) {
+      setDestinationLost(true);
+      setDestinationNotice('選択していた宛先のメンバーがグループから外れました。宛先を選び直してから送信してください。');
+    }
+  }, [staleDestination, text, draft.items.length]);
+  function chooseTarget(handle: string) {
+    hapticSelection();
+    setTo(handle);
+    setDestinationLost(false);
+    setDestinationNotice('');
+    setPicker(false);
+  }
   const tagOf = useMemberTag();
   const rowOf = useRowOf();
-  const sendable = !!room && !blocked && !!(text.trim() || draft.items.length) && !draft.preparing && !busy;
+  const sendable = !!room && !blocked && !staleDestination && !destinationLost
+    && !!(text.trim() || draft.items.length) && !draft.preparing && !busy;
   const canStop = !!room && !blocked && !busy;
   /** at-sign for 指名しない, users for 全員, else the member's face. */
   function mark(handle: string, big: boolean) {
@@ -360,9 +380,10 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
         <FlashNote note={note} />
-        {blocked || error || failure ? (
+        {blocked || error || failure || destinationNotice ? (
           <View style={{ paddingHorizontal: 16, gap: 4 }}>
             {blocked && <FieldNote>{rosterWarning}</FieldNote>}
+            {destinationNotice ? <FieldNote>{destinationNotice}</FieldNote> : null}
             {error || failure ? <FieldNote alert>{failure || error}</FieldNote> : null}
           </View>
         ) : null}
@@ -504,11 +525,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
               title={targetTitle(t)}
               sub={targetSub(t)}
               checked={activeHandle === t.handle}
-              onPress={() => {
-                hapticSelection();
-                setTo(t.handle);
-                setPicker(false);
-              }}
+              onPress={() => chooseTarget(t.handle)}
             />
           ))}
         </ScrollView>

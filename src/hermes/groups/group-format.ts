@@ -48,8 +48,11 @@ const MEMBER_EDIT_MESSAGES: Record<string, string> = {
 
 /** User-facing Japanese copy for a member-update failure; never leaks protocol strings. */
 export function groupMemberEditError(error: unknown): string {
-  return MEMBER_EDIT_MESSAGES[groupErrorReason(error)]
-    ?? 'グループのメンバーを保存できませんでした。もう一度お試しください。';
+  const reason = groupErrorReason(error);
+  if (MEMBER_EDIT_MESSAGES[reason]) return MEMBER_EDIT_MESSAGES[reason];
+  const message = error instanceof Error ? error.message : '';
+  if (message.length <= 160 && !message.includes('\n') && /[\u3040-\u30ff\u3400-\u9fff]/.test(message)) return message;
+  return 'グループのメンバーを保存できませんでした。もう一度お試しください。';
 }
 export const isLead = (m?: RoomMember, ctx?: RoomContext | null) =>
   !!m?.member_id && ctx?.routing === 'lead' && ctx.lead_member_id === m.member_id;
