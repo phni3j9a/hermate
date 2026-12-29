@@ -70,6 +70,7 @@ import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
 import { CommandRow } from '../chat/thread/Messages';
 import { SlashCompletions } from '../chat/thread/SlashCompletions';
+import { JumpToLatest } from '../chat/thread/JumpToLatest';
 import { friendlyError } from '../chat/thread/format';
 import { useCopy } from '../chat/thread/hooks';
 import { clearSessionModelSwitch, setSessionModelSwitch, setSessionReasoningSwitch } from '../chat/session-model-handoff';
@@ -2080,6 +2081,9 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
   // is the room under the header (and any live panel / connection pill floating below it).
   const bottomPad = Math.max(8, contentClear - headerBottom);
   const emptyTop = bottomPad;
+  const showJump = reading.awayFromLatest && showHistory && phase === 'ready' && !suppressed && !edit
+    && !selectedTool && !vaultPrompt && !queue.dialog && !draft.dictation && !completions.length
+    && !live.covered && live.panel?.view !== 'full';
   const retry = () => {
     if (auth.state === 'offline') return void client.reconnect().catch(() => {});
     setPhase('loading');
@@ -2333,6 +2337,8 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
           </>
         ) : null}
       </View>
+
+      {showJump && <JumpToLatest above={dockBottom + dockH} onPress={reading.jumpToLatest} />}
 
       {writable && !search && completions.length > 0 ? (
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />
