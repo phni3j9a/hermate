@@ -2,6 +2,7 @@
 // profile-guard/error/nano/stale handling over a fake signed-in client, and the DemoBackend
 // profile-scoped config/schema/issues/raw-YAML/logs endpoints (including js-yaml errors).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { HermesClient, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
 import { DemoBackend } from '../src/hermes/demo/backend';
 import { switchAccount } from '../src/storage/account-data';
@@ -12,8 +13,13 @@ import {
   configValueAt, containsMaskedText, createConfigLogsApi, isMaskedText, isSafeConfigPath,
   isSecretConfigKey, logsPath, maskConfigForDisplay, maskLogLines, maskSensitiveText, SECRET_MASK,
   toConfigLogsError, ConfigLogsApiError,
-  type ConfigLogsClient, type ConfigValues, type RawConfig,
+  type ConfigLogsClient, type ConfigSchema, type ConfigValues, type RawConfig,
 } from '../src/hermes/config/config-logs-api';
+import {
+  configDraftChanges, configFieldKind, configInputText, configSelectOptions, configValueSource, configValueText,
+  createLatestGate, filterConfigGroups, formatConfigIssue, groupConfigFields, joinLogLines, logsAutoRefreshActive,
+  normalizeLogSearch, LOG_AUTO_REFRESH_MS, LOG_LEVEL_OPTIONS, type ConfigDrafts,
+} from '../src/features/bots/config-logs-ui';
 
 const eq = assert.equal, deep = assert.deepEqual, match = assert.match, rejects = assert.rejects;
 const httpError = (status: number, detail?: string) =>
@@ -701,4 +707,248 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
   client.stopDemo();
 }
 
-console.log('config logs: URLs/profile guard, key/patch/mask rules, errors, fake client, demo config/raw/logs OK');
+// ---------------------------------------------------------------- logs: step-up-only unmasking
+{
+  const secretLine = '2026-01-01 ERROR gateway: Authorization: Bearer hidden-token-123\n';
+  const query = { file: 'gateway' as const, lines: 200 as const, level: 'error' as const, search: 'x y' };
+  const { client, calls } = fakeClient(() => ({ file: 'gateway', lines: [secretLine] }));
+  const api = createConfigLogsApi(client);
+  const maskedDefault = await api.fetchLogs('default', query);
+  const maskedFalse = await api.fetchLogs('default', query, false);
+  const raw = await api.fetchLogs('default', query, true);
+  for (const result of [maskedDefault, maskedFalse]) {
+    eq(result.lines.length, 1);
+    assert(!result.lines[0].includes('hidden-token-123'));
+    assert(result.lines[0].includes(SECRET_MASK));
+  }
+  eq(raw.lines[0], secretLine, 'stepUp=true returns the unmasked lines for the temporary reveal');
+  deep(calls.map((call) => `${call.method} ${call.path}`), [
+    `GET ${logsPath('default', query)}`,
+    `GET ${logsPath('default', query)}`,
+    `GET ${logsPath('default', query)}`,
+  ], 'unmasking never changes the profile-scoped URL nor adds query parameters');
+  await rejectsWithKind(api.fetchLogs('default', query, 'yes' as never), 'invalid');
+  eq(calls.length, 3, 'a non-boolean third argument is refused before any request');
+}
+
+// ---------------------------------------------------------------- config UI pure draft/diff/search rules
+{
+  const schema: ConfigSchema = {
+    category_order: ['logging', 'general', 'agent', 'memory', 'extra'],
+    fields: {
+      'logging.level': { type: 'select', options: ['INFO', 'ERROR'], category: 'logging', description: 'ログレベル' },
+      model: { type: 'string', category: 'general', description: '使用するモデル' },
+      'general.name': { type: 'string', category: 'general', description: '名前' },
+      api_key: { type: 'string', category: 'general', description: 'API キー' },
+      'agent.reasoning_effort': { type: 'select', options: ['low', 'medium', 'high'], category: 'agent', description: '思考の深さ' },
+      'memory.memory_enabled': { type: 'boolean', category: 'memory', description: 'メモリを有効にする' },
+      'memory.memory_char_limit': { type: 'number', category: 'memory', description: '文字数上限' },
+      'memory.memory_integer': { type: 'integer', category: 'memory', description: '整数設定' },
+      'extra.items': { type: 'list', category: 'extra', description: '項目一覧' },
+      'no_category.note': { type: 'string', description: 'メモ' },
+    },
+  };
+  const groups = groupConfigFields(schema);
+  deep(groups.map((group) => group.id), ['logging', 'general', 'agent', 'memory', 'extra', 'other']);
+  eq(groups[0]?.label, 'ログ');
+  eq(groups[5]?.label, 'その他');
+  const entries = Object.fromEntries(groups.flatMap((group) => group.fields.map((entry) => [entry.path, entry])));
+  eq(entries['logging.level']?.kind, 'select');
+  eq(entries.model?.kind, 'string');
+  eq(entries.api_key?.secret, true);
+  eq(entries.model?.secret, false);
+  eq(entries['memory.memory_enabled']?.kind, 'boolean');
+  eq(entries['memory.memory_char_limit']?.kind, 'number');
+  eq(entries['extra.items']?.kind, 'complex');
+  eq(configFieldKind({ type: 'dict' }), 'complex');
+  eq(configFieldKind({ type: 'maybe' }), 'complex');
+  deep(filterConfigGroups(groups, '思考').map((group) => group.id), ['agent']);
+  deep(filterConfigGroups(groups, 'api_key').map((group) => group.fields.map((entry) => entry.path)), [['api_key']]);
+  deep(filterConfigGroups(groups, '   ').map((group) => group.id), groups.map((group) => group.id));
+  deep(filterConfigGroups(groups, 'zzz-no-match'), []);
+
+  const effective: ConfigValues = {
+    model: 'Luna Mini',
+    general: { name: 'Luna' },
+    api_key: 'sk-old-secret-000000',
+    agent: { reasoning_effort: 'medium' },
+    memory: { memory_enabled: false, memory_char_limit: 2200, memory_integer: 5 },
+    logging: { level: 'INFO' },
+  };
+  const explicit: ConfigValues = {
+    agent: { reasoning_effort: 'medium' },
+    memory: { memory_char_limit: 2200 },
+  };
+  deep(configValueSource(effective, explicit, 'agent.reasoning_effort'), { explicit: true, text: '明示値' });
+  deep(configValueSource(effective, explicit, 'model'), { explicit: false, text: '既定値' });
+  deep(configValueSource(effective, explicit, 'missing.path'), { explicit: false, text: '未設定' });
+  eq(configValueText('sk-abcdefghijklmnop', true), SECRET_MASK);
+  assert(!configValueText('Authorization: Bearer abc.def.ghi').includes('abc.def.ghi'));
+  eq(configValueText(true), 'オン');
+  eq(configValueText(2200), '2200');
+  eq(configValueText(['a', 'b']), 'リスト（2件）');
+  eq(configValueText({ a: 1 }), '複合値');
+  eq(configValueText(undefined), '未設定');
+  eq(configInputText(entries.api_key!, 'sk-old-secret-000000', false), '');
+  eq(configInputText(entries.api_key!, 'sk-old-secret-000000', true), 'sk-old-secret-000000');
+  assert(!configInputText(entries.model!, 'Bearer abc.def.ghi', false).includes('abc.def.ghi'));
+  const optionLabels = configSelectOptions({ options: ['INFO', 'ERROR', 'sk-secret-1234567890', true, 3] }).map((option) => option.label);
+  deep(optionLabels, ['INFO', 'ERROR', SECRET_MASK, 'オン', '3']);
+
+  const drafts: ConfigDrafts = {
+    'memory.memory_char_limit': { kind: 'text', text: '3000' },
+    'memory.memory_enabled': { kind: 'boolean', value: true },
+    'memory.memory_integer': { kind: 'text', text: '4.5' },
+    'agent.reasoning_effort': { kind: 'select', value: 'high' },
+    'general.name': { kind: 'text', text: '••••' },
+    'extra.items': { kind: 'text', text: 'x' },
+    api_key: { kind: 'text', text: 'sk-new-secret-111111' },
+    model: { kind: 'text', text: 'Luna Mini' },
+    'no_category.note': { kind: 'text', text: 'Authorization: Bearer abc.def.ghi' },
+  };
+  const result = configDraftChanges(groups, effective, drafts);
+  deep(result.changes, [
+    { path: 'api_key', value: 'sk-new-secret-111111' },
+    { path: 'agent.reasoning_effort', value: 'high' },
+    { path: 'memory.memory_enabled', value: true },
+    { path: 'memory.memory_char_limit', value: 3000 },
+    { path: 'no_category.note', value: 'Authorization: Bearer abc.def.ghi' },
+  ]);
+  deep(Object.keys(result.errors), ['general.name', 'memory.memory_integer', 'extra.items']);
+  match(result.errors['general.name'] ?? '', /伏せ字/);
+  match(result.errors['memory.memory_integer'] ?? '', /整数/);
+  match(result.errors['extra.items'] ?? '', /Raw YAML/);
+  deep(result.views.find((view) => view.path === 'api_key'), {
+    path: 'api_key', title: 'API キー', before: '••••', after: '••••', secret: true,
+  });
+  const noteView = result.views.find((view) => view.path === 'no_category.note');
+  assert(noteView && !noteView.after.includes('abc.def.ghi') && noteView.after.includes(SECRET_MASK));
+  eq(result.views.some((view) => view.path === 'model'), false, 'unchanged values stay out of the diff');
+  assert(!JSON.stringify(result.views).includes('sk-new-secret-111111'), 'draft diffs never expose a new secret');
+  assert(!JSON.stringify(result.views).includes('abc.def.ghi'), 'embedded credentials are masked in the diff');
+  // invalid numbers stay out of the changes and nothing is sent for empty drafts
+  deep(configDraftChanges(groups, effective, {
+    'memory.memory_char_limit': { kind: 'text', text: 'abc' },
+  }).changes, []);
+  match(configDraftChanges(groups, effective, {
+    'memory.memory_char_limit': { kind: 'text', text: 'abc' },
+  }).errors['memory.memory_char_limit'] ?? '', /数値/);
+
+  const issue = formatConfigIssue({ severity: 'warning', message: 'api_key=sk-secret-1234567890', hint: 'Bearer abc.def.ghi' });
+  eq(issue.label, '警告');
+  eq(issue.tone, 'warning');
+  assert(!issue.message.includes('sk-secret-1234567890') && issue.message.includes(SECRET_MASK));
+  assert(!String(issue.hint).includes('abc.def.ghi') && String(issue.hint).includes(SECRET_MASK));
+  eq(formatConfigIssue({ severity: 'error', message: 'x' }).label, 'エラー');
+  eq(formatConfigIssue({ severity: 'info', message: 'x' }).label, '情報');
+}
+
+// ---------------------------------------------------------------- logs UI helpers + stale response gate
+{
+  deep(LOG_LEVEL_OPTIONS.map((option) => option.value), ['ALL', 'ERROR', 'WARNING', 'INFO', 'DEBUG', 'CRITICAL']);
+  assert(LOG_AUTO_REFRESH_MS > 0);
+  eq(normalizeLogSearch('  foo  '), 'foo');
+  eq(normalizeLogSearch('   '), undefined);
+  eq(joinLogLines(['a\n', 'b\n']), 'a\nb');
+  eq(joinLogLines(['a', 'b']), 'a\nb');
+  eq(joinLogLines([]), '');
+  eq(logsAutoRefreshActive({ autoRefresh: true, appActive: true, focused: true }), true);
+  for (const state of [
+    { autoRefresh: false, appActive: true, focused: true },
+    { autoRefresh: true, appActive: false, focused: true },
+    { autoRefresh: true, appActive: true, focused: false },
+  ]) eq(logsAutoRefreshActive(state), false);
+  const gate = createLatestGate();
+  let shown = 'masked';
+  const oldReveal = gate.next();
+  const newerMasked = gate.next();
+  // An older unmasked response arriving after a newer request must not restore the reveal.
+  if (gate.isCurrent(oldReveal)) shown = 'unmasked';
+  if (gate.isCurrent(newerMasked)) shown = 'masked';
+  eq(shown, 'masked');
+  gate.invalidate();
+  if (gate.isCurrent(newerMasked)) shown = 'stale';
+  eq(shown, 'masked');
+}
+
+// ---------------------------------------------------------------- UI navigation + protection invariants
+{
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const configSrc = read('../src/features/bots/BotConfigScreen.tsx');
+  const logsSrc = read('../src/features/bots/BotLogsScreen.tsx');
+  const detailSrc = read('../src/features/bots/BotDetailScreen.tsx');
+  const typesSrc = read('../src/navigation/types.ts');
+  const navSrc = read('../src/navigation/AppNavigator.tsx');
+
+  assert.match(typesSrc, /BotConfig: \{ profile: string; botName\?: string \};/);
+  assert.match(typesSrc, /BotLogs: \{ profile: string; botName\?: string \};/);
+  assert.match(navSrc, /<Stack\.Screen name="BotConfig" component=\{BotConfigScreen\} \/>/);
+  assert.match(navSrc, /<Stack\.Screen name="BotLogs" component=\{BotLogsScreen\} \/>/);
+  assert.match(detailSrc, /<PaperHeading>詳細設定<\/PaperHeading>/);
+  assert.match(detailSrc, /navigation\.navigate\('BotConfig', \{ profile, botName: bot\.name \}\)/);
+  assert.match(detailSrc, /navigation\.navigate\('BotLogs', \{ profile, botName: bot\.name \}\)/);
+
+  for (const src of [configSrc, logsSrc]) {
+    assert.doesNotMatch(src, /AsyncStorage|SecureStore|localStorage|expo-file-system|expo-clipboard/,
+      'config/log screens keep no persistent secret storage');
+    assert.doesNotMatch(src, /\bconsole\.(?:log|warn|error)\(/);
+    assert.match(src, /useSyncExternalStore\(onAccountChange, currentAccount\)/);
+    assert.match(src, /useIsFocused\(\)/);
+    assert.match(src, /\{focused \? \(/);
+    assert.match(src, /key=\{`\$\{profile\}:\$\{account\.scope \?\? ''\}:\$\{account\.epoch\}`\}/);
+  }
+
+  assert.match(configSrc, /useStepUp\(profile, 'raw'\)/);
+  assert.match(configSrc, /api\.fetchRaw\(profile, true\)/);
+  eq((configSrc.match(/fetchRaw\(/g) ?? []).length, 1, 'raw data is only fetched after step-up');
+  assert.match(configSrc, /saveRaw\(profile, \{ expected, yamlText: text, stepUp: true, confirmed: true \}\)/);
+  assert.match(configSrc, /title="Raw YAML を保存しますか？"/);
+  assert.match(configSrc, /usePreventRemove/);
+  assert.match(configSrc, /ファイル全体を置き換えます。コメントと書式は保持されません/);
+  assert.match(configSrc, /Raw YAML で編集/);
+  assert.match(configSrc, /saveConfigPatch\(profile, draftResult\.changes, \{ baseline: effective \}\)/);
+  assert.match(configSrc, /canWriteProfile\(profile\)/);
+  assert.match(configSrc, /TEST_MODE_NOTICE/);
+  assert.match(configSrc, /formatConfigIssue/);
+  assert.match(configSrc, /AppState\.addEventListener\('change'/);
+  assert.match(configSrc, /next !== 'background'/);
+  assert.match(configSrc, /setMaskEpoch/);
+  assert.match(configSrc, /setRawHidden\(true\)/);
+  assert.match(configSrc, /setRaw\(null\)/);
+  assert.match(configSrc, /setDrafts\(\{\}\)/);
+  assert.match(configSrc, /configLogsErrorMessage/);
+  assert.doesNotMatch(configSrc, /\b(?:error|err|failure|e)\.message\b/, 'server details are never rendered directly');
+  assert.match(configSrc, /未保存の変更/);
+  assert.match(configSrc, /openCats/);
+  assert.match(configSrc, /discardAsk/);
+
+  assert.match(logsSrc, /useStepUp\(profile, 'logs'\)/);
+  const revealFn = logsSrc.slice(logsSrc.indexOf('const revealLogs'), logsSrc.indexOf('const hideReveal'));
+  assert.match(revealFn, /await authorize\('ログの秘密情報を表示する', stillHere\)/);
+  assert.ok(revealFn.indexOf('await authorize') < revealFn.indexOf('runFetch(true, true, token)'),
+    'logs are only fetched unmasked after step-up succeeds');
+  assert.match(logsSrc, /api\.fetchLogs\(profile, queryRef\.current, unmasked\)/);
+  assert.match(logsSrc, /maskLogLines\(raw\)/);
+  assert.match(logsSrc, /maskLogLines\(result\.lines\)/);
+  assert.match(logsSrc, /AppState\.addEventListener\('change'/);
+  assert.match(logsSrc, /next === 'background'/);
+  assert.match(logsSrc, /remaskRef\.current\(\)/);
+  assert.match(logsSrc, /createLatestGate/);
+  assert.match(logsSrc, /gate\.isCurrent\(token\)/);
+  assert.match(logsSrc, /logsAutoRefreshActive/);
+  assert.match(logsSrc, /setInterval/);
+  assert.match(logsSrc, /clearInterval/);
+  assert.match(logsSrc, /LOG_SEARCH_DEBOUNCE_MS/);
+  assert.match(logsSrc, /onSubmitEditing=\{submitSearch\}/);
+  assert.match(logsSrc, /LOG_FILE_OPTIONS/);
+  assert.match(logsSrc, /LOG_LINE_OPTIONS/);
+  assert.match(logsSrc, /LOG_LEVEL_OPTIONS/);
+  assert.match(logsSrc, /行を折り返す/);
+  assert.match(logsSrc, /joinLogLines/);
+  assert.match(logsSrc, /fontStyle\('400', true\)/);
+  assert.match(logsSrc, /title="ログがありません"/);
+  assert.match(logsSrc, /setLogLines\(next\)/);
+  assert.match(logsSrc, /revealedRef\.current/);
+}
+
+console.log('config logs: URLs/profile guard, key/patch/mask rules, errors, fake client, demo config/raw/logs, UI protection OK');

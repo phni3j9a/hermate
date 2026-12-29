@@ -596,7 +596,7 @@ export interface ConfigLogsApi {
   fetchRaw(profile: string, stepUp: boolean): Promise<RawConfig>;
   saveConfigPatch(profile: string, changes: ConfigChanges, options: { baseline: ConfigValues }): Promise<ConfigSaveResult>;
   saveRaw(profile: string, input: RawConfigSaveInput): Promise<{ ok: true }>;
-  fetchLogs(profile: string, query?: LogQuery): Promise<LogResult>;
+  fetchLogs(profile: string, query?: LogQuery, stepUp?: boolean): Promise<LogResult>;
 }
 
 const jsonPut = (body: unknown): RequestInit => ({
@@ -746,8 +746,12 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
     return { ok: true };
   };
 
-  const fetchLogs = async (profile: string, query: LogQuery = {}): Promise<LogResult> => {
+  /** Log lines are masked unless `stepUp` is exactly true (the screen's step-up success for this profile). */
+  const fetchLogs = async (profile: string, query: LogQuery = {}, stepUp = false): Promise<LogResult> => {
     assertProfile(profile);
+    if (typeof stepUp !== 'boolean') {
+      throw new ConfigLogsApiError('ログの表示解除の指定が正しくありません。', 'invalid');
+    }
     const file = normalizeLogFile(query.file);
     const path = logsPath(profile, query);
     const raw = await call<unknown>(path);
@@ -756,9 +760,9 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
     }
     const lines = raw.lines.map((line) => {
       if (typeof line !== 'string') throw new ConfigLogsApiError('ログの応答を解釈できませんでした。', 'request');
-      return maskSensitiveText(line);
+      return line;
     });
-    return { file, lines };
+    return { file, lines: stepUp ? lines : maskLogLines(lines) };
   };
 
   return {

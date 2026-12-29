@@ -493,6 +493,12 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <CardRow paper icon="star" label="お気に入り" toggle={{ value: flag('pinned'), onChange: flip('pinned') }} disabled={!canWrite} />
           <CardRow paper icon="folder" label="フォルダ" value={folder} onPress={() => setFolderOpen(true)} disabled={!canWrite} />
           <CardRow paper icon="eye-off" label="一覧に表示しない" toggle={{ value: flag('hidden'), onChange: flip('hidden') }} disabled={!canWrite} />
+
+          <PaperHeading>詳細設定</PaperHeading>
+          <CardRow paper first icon="sliders-horizontal" label="設定" hint="エージェントの設定を開きます"
+            onPress={() => navigation.navigate('BotConfig', { profile, botName: bot.name })} />
+          <CardRow paper icon="terminal" label="ログ" hint="エージェントのログを開きます"
+            onPress={() => navigation.navigate('BotLogs', { profile, botName: bot.name })} />
         </ScrollView>
       </View>
 

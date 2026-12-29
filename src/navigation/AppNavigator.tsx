@@ -21,6 +21,8 @@ import { completeFirstRun, getPrefs, loadPrefs, markOnboardingSeen } from '../st
 import { useSignInPending } from '../features/auth/sign-in-pending';
 import { isAskOpen, subscribeAskOpen } from '../features/bots/ask-store';
 import { AvatarScreen } from '../features/bots/AvatarScreen';
+import { BotConfigScreen } from '../features/bots/BotConfigScreen';
+import { BotLogsScreen } from '../features/bots/BotLogsScreen';
 import { BotChatScreen } from '../features/bots/BotChatScreen';
 import { BotDetailScreen } from '../features/bots/BotDetailScreen';
 import { BotEditScreen } from '../features/bots/BotEditScreen';
@@ -252,6 +254,8 @@ export function AppNavigator() {
             <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
             <Stack.Screen name="ModelManage" component={ModelManageScreen} />
             <Stack.Screen name="BotDetail" options={worldScreen} component={BotDetailScreen} />
+            <Stack.Screen name="BotConfig" component={BotConfigScreen} />
+            <Stack.Screen name="BotLogs" component={BotLogsScreen} />
             <Stack.Screen name="BotEdit" options={({ route }) => route.params?.profile ? worldScreen : {}} component={BotEditScreen} />
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
             <Stack.Screen name="Avatar" options={worldScreen} component={AvatarScreen} />
