@@ -2,29 +2,38 @@
 
 /* ---------- 管理の一覧 ---------- */
 // 設定もここに入れて1枚にする。どの項目も、置き場所は1つだけ。よく見るものほど上に置く
-const tank = (l, i) => `<div class="tank" style="--v:${l.v}%;--c:${l.v < 20 ? 'var(--low)' : skin(PALETTE[i % 8])}">${twice(`<span>${esc(l.n)}<b>${l.v}%</b></span>`)}</div><p class="tr">${esc(l.r)}</p>`;
+const tank = (l, i) => `<div class="tank" style="--v:${l.v}%;--c:${l.v < 20 ? 'var(--low)' : skin(PALETTE[i % 8])}">${twice(`<span>${esc(l.n)}<b><small>残り</small>${l.v}%</b></span>`)}</div><p class="tr">${esc(l.r)}</p>`;
 const plug = (go, arg, lead, name, warn) => `<button data-go="${go}" data-arg="${esc(arg)}" aria-label="${esc(name)}${warn ? `、${esc(warn)}` : ''}"${warn ? ' class="warn"' : ''}><i>${lead}</i><span>${esc(name)}</span></button>`;
+/**
+ * 管理に出す利用枠。まず、既定のモデルが使っているプロバイダーの枠を、残りの少ないものから2つまで。
+ * ほかのプロバイダーは、いちばん少ない枠だけを1行ずつ出す。残りがわずかなものを、見落とさないようにする。
+ */
+const inUse = () => modelOf(V.appModel)?.p.n, limOf = (p) => LIMITS.map((l, i) => ({ ...l, i })).filter((l) => l.p === p).sort((a, b) => a.v - b.v), limBy = () => [...new Set(LIMITS.map((l) => l.p))].sort((a, b) => (b === inUse()) - (a === inUse()));
+const limHub = () => {
+  const p = inUse(), own = limOf(p).slice(0, 2).sort((a, b) => a.i - b.i), rest = limBy().filter((q) => q !== p).map((q) => limOf(q)[0]).sort((a, b) => a.v - b.v);
+  return `<p class="lp"><b>${esc(p)}</b><span>既定のモデルで使用中</span></p>${own.length ? own.map((l) => tank(l, l.i)).join('') : '<p class="tr">このプロバイダーには、利用枠がありません</p>'}${rest.length ? `<div class="rows" style="margin-top:6px">${rest.map((l) => row(l.p, { s: l.n, rh: l.v < 20 ? `<b class="hot">残り${l.v}%</b>` : `残り${l.v}%`, go: 'limits', arg: l.p })).join('')}</div>` : ''}`;
+};
 const HUB = {
-  limits: ['利用枠', () => LIMITS.slice(0, 2).map(tank).join(''), () => mini('すべて', { go: 'limits', aria: '利用枠をすべて見る' })],
+  limits: ['利用枠', limHub, () => mini('すべて', { go: 'limits', aria: '利用枠をすべて見る' })],
   connect: ['連携', () => `<div class="links hs">${APPS.filter((a) => a.on).map((a) => plug('appd', a.b, brand(a.b, 25), BRANDS[a.b].name, a.warn)).join('')}${MCPS.map((m) => plug('mcp', m.id, ico(I.server, 24), m.id, m.warn)).join('')}<button data-go="catalog" class="more1"><i>${ico(I.plus, 24)}</i><span>追加</span></button></div>`, () => mini('すべて', { go: 'connect', aria: '連携をすべて見る' })],
   vault: ['保管庫', () => rows(row('パスワード・カード・住所', { i: 'lock', r: `${VAULT.length}件`, go: 'vault' }), row('外部パスワード管理', { i: 'key', r: MANAGERS.filter((m) => m.st === 'open').length ? '1つ解除中' : 'ロック中', go: 'managers' }), row('API キー', { i: 'term', r: `${KEYS.length}件`, go: 'keys' }))],
-  brains: ['モデル', () => rows(row('既定のモデル', { i: 'brain', rh: `<code>${V.appModel}</code>`, go: 'model', arg: 'app:' }), row('AI プロバイダー', { i: 'server', r: `${PROVIDERS.filter((p) => p.on).length}件接続中`, go: 'providers' }))],
+  brains: ['モデル', () => rows(row('既定のモデル', { i: 'brain', rh: `<code>${V.appModel}</code>`, go: 'model', arg: 'app:' }), row('表示するモデル', { i: 'eye', r: modelsN(), go: 'models' }), row('AI プロバイダー', { i: 'server', r: `${PROVIDERS.filter((p) => p.on).length}件接続中`, go: 'providers' }))],
   safe: ['通知と安全', () => rows(row('プッシュ通知', { i: 'bell', r: V.push === 'on' ? 'オン' : 'オフ', go: 'push' }), row('ロックと本人確認', { i: 'shield', r: S.demo ? 'デモ中は変更不可' : V.applock ? `オン・${V.lockAfter}` : 'オフ', go: 'locks', off: S.demo }))],
-  look: ['表示', () => `${seg('theme', [['auto', '自動'], ['light', 'ライト'], ['dark', 'ダーク']], V.theme, 'テーマ')}<div class="rows" style="margin-top:8px">${tog('autoLive', '作業の画面を自動で開く', { i: 'screen', s: 'パソコンやブラウザの操作が始まると、会話の上に小さく表示します' })}</div>`],
+  look: ['表示', () => `<p class="sl">テーマ</p>${seg('theme', [['auto', '自動'], ['light', 'ライト'], ['dark', 'ダーク']], V.theme, 'テーマ')}<p class="sl">チームの表示</p>${seg('team', [['body', '全体（動きあり）'], ['list', '一覧（軽量）']], V.team, 'チームの表示')}<p class="tr">一覧では顔を動かさず、描画を止めます。重いときや、人数が多いときに向いています。</p><div class="rows" style="margin-top:8px">${tog('autoLive', '作業の画面を自動で開く', { i: 'screen', s: 'パソコンやブラウザの操作が始まると、会話の上に小さく表示します' })}</div>`],
   app: ['接続とアプリ', () => rows(S.demo ? [row('デモモード', { i: 'info', s: 'オフライン・架空データ' }), row('デモを終了', { i: 'ext', do: 'out' })] : row('接続先', { i: 'server', s: '自宅の Hermes・moonbase', rh: S.view === 'off' ? '<b class="hot">オフライン</b>' : '接続中', go: 'server' }), row('使い方を見る', { i: 'play', do: 'how' }), row('このアプリについて', { i: 'info', r: '0.1.0', go: 'about' }))],
 };
 function drawTools() {
   const s = $('#toolSlab'), x = $('.links', s)?.scrollLeft || 0; VS = {}; s.innerHTML = `<button class="seek fake" data-do="seek">${ico(I.seek, 21)}<span>会話、エージェント、連携、設定を検索</span></button>${S.test ? notice('テストモードです。書き込みは止めています。', { i: 'lock' }) : ''}${S.view === 'off' ? notice('接続していません。前回の内容を表示しています。', { i: 'warn', t: '再接続', do: 'reconnect' }) : ''}${Object.entries(HUB).map(([k, [t, body, right]]) => `<section data-sec="${k}">${sect(t, right?.() || '')}${S.view === 'load' && !['look', 'app'].includes(k) ? '<div class="ghosts"><i></i><i></i></div>' : body()}</section>`).join('')}`; const l = $('.links', s); if (l) l.scrollLeft = x;
 }
-wire($('#toolSlab'), () => ({ v: {}, redraw: drawTools, on: { seek: () => goTo('search'), reconnect: () => reconnect(), theme: () => themeOn(), how: () => openIntro({ again: true }), out: () => { S.demo = false; stateMark(); openGate('welcome'); } } }));
+wire($('#toolSlab'), () => ({ v: {}, redraw: drawTools, on: { seek: () => goTo('search'), reconnect: () => reconnect(), theme: () => themeOn(), team: (v) => setHome(v), how: () => openIntro({ again: true }), out: () => { S.demo = false; stateMark(); openGate('welcome'); } } }));
 const tools = { enter() { drawTools(); $('#toolScroll').scrollTop = 0; }, tick(dt) { const r = $('#toolSlab').getBoundingClientRect(), a = app.getBoundingClientRect(); lineUp(r.top - a.top, dt, mates.filter((m) => !m.away && !m.members)); for (const m of mates) if (m.members) toward(m, m.x, world.H + 120, 30, dt); } };
 /** 管理を開く。sec を渡すと、その見出しまで送る。 */
 JUMP.tools = JUMP.setup = (sec) => { toRoot('tools'); const n = sec && $(`[data-sec="${sec}"]`); if (n) $('#toolScroll').scrollTop = n.getBoundingClientRect().top - $('#toolScroll').getBoundingClientRect().top - 60; };
 
 /* ---------- 利用枠 ---------- */
 PAGES.limits = {
-  t: '利用枠', who: 'all', init: (c) => { c.v.p = 'all'; }, right: () => `<button class="round" data-do="up" aria-label="使用状況を更新">${ico(I.redo, 25)}</button>`, empty: ['使用状況はまだありません', 'AI プロバイダーを接続すると、利用枠の残りがここに表示されます。', btn('プロバイダーを追加', { go: 'providers' })],
-  body(c) { const P = [...new Set(LIMITS.map((l) => l.p))]; return `${pills('p', [['all', 'すべて'], ...P.map((p) => [p, p])], c.v.p, 'プロバイダー')}${P.filter((p) => c.v.p === 'all' || c.v.p === p).map((p) => sect(esc(p)) + LIMITS.filter((l) => l.p === p).map((l) => `<button class="tk" data-do="one" data-x="${LIMITS.indexOf(l)}">${tank(l, LIMITS.indexOf(l))}</button>`).join('')).join('')}${note(`${c.v.w || 'たった今'}更新しました。`)}`; },
+  t: '利用枠', who: 'all', init: (c) => { c.v.p = c.arg || 'all'; }, right: () => `<button class="round" data-do="up" aria-label="使用状況を更新">${ico(I.redo, 25)}</button>`, empty: ['使用状況はまだありません', 'AI プロバイダーを接続すると、利用枠の残りがここに表示されます。', btn('プロバイダーを追加', { go: 'providers' })],
+  body(c) { const P = limBy(); return `${pills('p', [['all', 'すべて'], ...P.map((p) => [p, p])], c.v.p, 'プロバイダー')}${P.filter((p) => c.v.p === 'all' || c.v.p === p).map((p) => sect(esc(p), p === inUse() ? '<small>既定のモデルで使用中</small>' : '') + LIMITS.filter((l) => l.p === p).map((l) => `<button class="tk" data-do="one" data-x="${LIMITS.indexOf(l)}">${tank(l, LIMITS.indexOf(l))}</button>`).join('')).join('')}${note(`${c.v.w || 'たった今'}更新しました。`)}`; },
   on: { up: async (x, c) => { setView('load'); await wait(600); setView('ok'); c.v.w = 'たった今'; }, one: (i) => { const l = LIMITS[i]; sheet(() => `<h2>${esc(l.n)}</h2><p class="sub">${esc(l.p)}</p><div style="height:12px"></div>${tank(l, +i)}${kv([['残り', `${l.v}%`], ['使用済み', l.money ? '$16.40' : `${100 - l.v}%`], ['次にリセット', l.r.replace(' にリセット', '').replace('でリセット', '')], ['現在のペース', l.v < 20 ? 'このペースでは2日で上限に達します' : '余裕があります', l.v < 20]])}<h3>使用量の内訳</h3>${rows([['research', '48%'], ['mech', '27%'], ['luna', '14%']].map(([m, v]) => row(nameOf(m), { lead: faceOf(m, 36, 'idle'), r: v })))}`); } },
 };
 

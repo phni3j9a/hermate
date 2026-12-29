@@ -64,6 +64,7 @@ const apprN = (m) => APPR.find((a) => a[0] === (m.appr || 'smart'))[1];
 /** コマンドの承認。エージェントごとの決まりなので、プロフィールに置く。 */
 const apprSheet = (m) => sheet(() => `<h2>コマンドの承認</h2><p class="sub">${esc(m.name)}のすべての会話に使います</p><div style="height:12px"></div>${radio('a', APPR, m.appr || 'smart')}`, { a: (v) => { const set = () => { m.appr = v; closeSheet(); if (S.scr === 'self') drawSelf(m); say(`「${APPR.find((q) => q[0] === v)[1]}」に変更しました`); }; if (v === 'off') sure('確認なしで実行しますか？', `${esc(m.name)}のすべての会話で、確認なしでコマンドが実行されます。`, '確認しない', () => verify(`${m.name}のコマンドの承認をオフにします。`, set)); else set(); return false; } });
 V.appModel = 'luna-mini';
+const modelsN = () => { const L = MODELS.filter((x) => x.p.on); return `${L.filter((x) => !HIDM.has(x.id)).length} / ${L.length}件`; };
 /**
  * モデルと思考の深さ。どこから開いても同じ1枚で、「使う範囲」を上で選んでからモデルを選ぶ。
  * 決まり方は、アプリの既定 → エージェントの既定 → 会話の順。後ろのものほど優先される。
@@ -76,8 +77,8 @@ PAGES.model = {
     return `${k === 'chat' ? `<label class="fl">使う範囲</label>${radio('to', [['chat', 'この会話だけ', own ? `${modelIn(m)}・個別に設定中` : `${base}・${m.name}の既定と同じ`], ['bot', `${m.name}の既定を変える`, `${base}・メインチャットと、これから作る会話に使います`]], to, '使う範囲')}` : ''}
       ${to !== 'app' ? `<label class="fl">思考の深さ</label>${pills('think', THINK.map((x, i) => [String(i), x[0]]), String((to === 'chat' ? t.think : null) ?? m.think), '思考の深さ')}` : ''}
       ${to === 'chat' ? `<div class="rows" style="margin-top:6px">${tog('fast', '高速化（Fast）', { i: 'bolt', on: !!t.fast && fast, off: !fast || !sent, s: !sent ? '最初のメッセージを送ると使えます' : fast ? 'この会話だけに使います' : 'このモデルは対応していません' })}</div>` : ''}
-      <div style="height:14px"></div>${seek('q', 'モデルを検索')}${PROVIDERS.filter((p) => p.models && p.on).map((p) => { const L = MODELS.filter((x) => x.p === p && hit(x)), vis = L.filter((x) => q || c.v['all.' + p.id] || !HIDM.has(x.id)), rest = L.length - vis.length; return L.length ? sect(`${esc(p.n)}`, `<small>${p.st}</small>`) + (vis.length ? radio('pick', vis.map(one), cur, p.n) : '') + (rest ? btn(`他の${rest}件を表示`, { do: 'more', x: p.id, c: 'wide' }) : '') : ''; }).join('')}${q && !MODELS.some(hit) ? blank('見つかりませんでした', '') : ''}
-      ${rows(row('表示とお気に入り', { i: 'star', go: 'models' }), row('AI プロバイダーを追加', { i: 'plus', go: 'providers' }))}${to === 'chat' && own ? btn(`${m.name}の既定に戻す`, { do: 'reset', c: 'wide' }) : to === 'bot' && m.model !== V.appModel ? btn(`アプリの既定（${V.appModel}）に戻す`, { do: 'reset', c: 'wide' }) : ''}`;
+      <div style="height:14px"></div>${seek('q', 'モデルを検索')}${PROVIDERS.filter((p) => p.models && p.on).map((p) => { const L = MODELS.filter((x) => x.p === p && hit(x)), vis = L.filter((x) => q || c.v['all.' + p.id] || !HIDM.has(x.id) || x.id === cur), rest = L.length - vis.length; return L.length ? sect(`${esc(p.n)}`, `<small>${p.st}</small>`) + (vis.length ? radio('pick', vis.map(one), cur, p.n) : '') + (rest ? btn(`他のモデルを表示（${rest}件）`, { do: 'more', x: p.id, c: 'wide' }) : '') : ''; }).join('')}${q && !MODELS.some(hit) ? blank('見つかりませんでした', '') : ''}
+      ${rows(row('表示するモデル', { i: 'eye', r: modelsN(), go: 'models' }), row('AI プロバイダーを追加', { i: 'plus', go: 'providers' }))}${to === 'chat' && own ? btn(`${m.name}の既定に戻す`, { do: 'reset', c: 'wide' }) : to === 'bot' && m.model !== V.appModel ? btn(`アプリの既定（${V.appModel}）に戻す`, { do: 'reset', c: 'wide' }) : ''}`;
   },
   on: {
     '~q': () => drawPage(), more: (id, c) => { c.v['all.' + id] = true; drawPage(); }, fast: (v, c) => { thread(c.m).fast = v; if (v) c.m.boing(260); }, think: (v, c) => { c.v.to === 'chat' ? thread(c.m).think = +v : c.m.think = +v; c.m.poke(-Math.PI / 2, 160 + v * 60); },
@@ -85,12 +86,13 @@ PAGES.model = {
     pick: (v, c) => { const to = c.v.to, m = c.m; if (to === 'app') V.appModel = v; else if (to === 'chat') thread(m).model = v; else { m.model = v; if (c.k === 'chat') delete thread(m).model; } m.boing(240); say({ chat: `この会話は、次の返信から ${v} を使います`, bot: `${m.name}の既定を ${v} にしました`, app: `アプリの既定を ${v} にしました` }[to]); },
   },
 };
+/** 選ぶときの一覧に出すモデル。プロバイダーごとにまとめて切り替えることも、1つずつ選ぶこともできる。 */
 PAGES.models = {
-  t: '表示とお気に入り', who: 'all', s: 'モデルの一覧に出すものを選びます',
-  body: (c) => { const q = (c.v.q || '').trim(); return `${seek('q', 'モデルを検索')}${PROVIDERS.filter((p) => p.models && p.on).map((p) => { const L = MODELS.filter((x) => x.p === p && (!q || x.id.includes(q))); return L.length ? sect(esc(p.n), `<small>表示 ${L.filter((x) => !HIDM.has(x.id)).length} / ${L.length}</small>`) + `<div class="rows">${L.map((x) => `<div class="r two"><button class="mm" data-do="fav" data-x="${x.id}" aria-pressed="${FAVM.has(x.id)}" aria-label="${x.id}をお気に入りにする">${ico(FAVM.has(x.id) ? I.starf : I.star, 23)}</button><span class="rt"><span>${x.id}</span><small>${x.d}</small></span>${swHTML(`vis.${x.id}`, `${x.id}を一覧に表示`, !HIDM.has(x.id))}</div>`).join('')}</div>` : ''; }).join('')}${note('星を付けたモデルは、モデル選択の上部に表示されます。')}`; },
-  on: { '~q': () => drawPage(), fav: (id) => { FAVM.has(id) ? FAVM.delete(id) : FAVM.add(id); buzz(8); drawPage(); } },
+  t: '表示するモデル', who: 'all', s: 'オフにしたモデルは、選ぶときの一覧に出ません',
+  body: (c) => { const q = (c.v.q || '').trim(); return `${seek('q', 'モデルを検索')}${PROVIDERS.filter((p) => p.models && p.on).map((p) => { const L = MODELS.filter((x) => x.p === p && (!q || x.id.includes(q))); const all = MODELS.filter((x) => x.p === p), n = all.filter((x) => !HIDM.has(x.id)).length; return L.length ? sect(esc(p.n), `<span class="shr"><small>${n} / ${all.length}</small>${swHTML(`visp.${p.id}`, `${p.n}のモデルをまとめて表示`, n > 0)}</span>`) + `<div class="rows">${L.map((x) => tog(`vis.${x.id}`, x.id, { s: x.id === V.appModel ? `${x.d}・既定のモデル` : x.d, on: !HIDM.has(x.id) })).join('')}</div>` : ''; }).join('')}${q && !MODELS.some((x) => x.p.on && x.id.includes(q)) ? blank('見つかりませんでした', '') : ''}${note('使用中のモデルは、オフにしてもそのまま使えます。隠したモデルも、選ぶ画面で「他のモデルを表示」を押すと選べます。')}`; },
+  on: { '~q': () => drawPage() },
 };
-$('#s-page').addEventListener('change', (e) => { const k = e.target.dataset.tog; if (k?.startsWith('vis.')) { const id = k.slice(4); e.target.checked ? HIDM.delete(id) : HIDM.add(id); drawPage(); } });
+$('#s-page').addEventListener('change', (e) => { const k = e.target.dataset.tog; if (k?.startsWith('visp.')) { for (const x of MODELS) if (x.p.id === k.slice(5)) e.target.checked ? HIDM.delete(x.id) : HIDM.add(x.id); drawPage(); } if (k?.startsWith('vis.')) { const id = k.slice(4); e.target.checked ? HIDM.delete(id) : HIDM.add(id); drawPage(); } });
 /* AI プロバイダー */
 const HOW = { key: 'API キー', code: 'サインイン（コード）', web: 'ブラウザでサインイン', cli: 'サーバーで設定' };
 const pTile = (p) => tile(p.b ? brand(p.b, 21) : `<span class="mono" style="font-size:18px">${esc(p.n[0])}</span>`);

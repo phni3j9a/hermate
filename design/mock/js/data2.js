@@ -118,7 +118,9 @@ const PROVIDERS = [
 ];
 const MODELS = PROVIDERS.flatMap((p) => (p.models || []).map((q) => ({ id: q[0], d: q[1], p, ...(q[2] || {}) })));
 const modelOf = (id) => MODELS.find((q) => q.id === id);
-const FAVM = new Set(['luna-mini', 'luna-pro', 'comet-long']), HIDM = new Set(['luna-pro-old', 'luna-vision']);
+const HIDM = new Set(['luna-pro-old', 'luna-vision']);
+/** 選ぶときに出すモデル。隠したものは除くが、今使っているもの（now）は必ず残す。 */
+const myModels = (now) => MODELS.filter((q) => q.p.on && (!HIDM.has(q.id) || q.id === now));
 const THINK = [['オフ', '思考なし・即答'], ['低', '軽め'], ['中', '標準'], ['高', '深め'], ['最大', '最も深い']];
 const LIMITS = [
   { p: '月面モデル', n: '5時間枠', v: 62, r: '3時間12分でリセット' }, { p: '月面モデル', n: '週の枠', v: 81, r: '木曜 9:00 にリセット' }, { p: '月面モデル', n: 'luna-pro の週枠', v: 34, r: '木曜 9:00 にリセット' },

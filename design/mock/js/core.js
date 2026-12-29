@@ -24,6 +24,7 @@ const I = {
   board: '<rect x="3.500" y="8.500" width="17" height="12" rx="3"/><path d="M6.500 5.200h11"/>',
   tools: '<path d="M8 3v5M16 3v5M5.500 8h13v3.500a6.500 6.500 0 0 1-13 0V8ZM12 18v3"/>',
   back: '<path d="m14.500 5-7 7 7 7"/>', go: '<path d="m9.500 5 7 7-7 7"/>', dn: '<path d="m5 9.500 7 7 7-7"/>', upc: '<path d="m5 14.500 7-7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', up: '<path d="M12 19V5.500M5.500 12 12 5.500l6.500 6.500"/>',
+  heap: '<circle cx="8.600" cy="8.800" r="4.900"/><circle cx="18" cy="14.900" r="3"/><circle cx="9.600" cy="18.900" r="2"/>',
   threads: '<path d="M20.500 11.500c0 3.600-3.400 6.500-7.500 6.500-.8 0-1.700-.1-2.400-.3L6 20l.9-3.800C5.400 15 4.500 13.300 4.500 11.500 4.500 7.900 8 5 12.500 5s8 2.900 8 6.500Z"/>', list: '<path d="M8.500 6.500h12M8.500 12h12M8.500 17.500h12M4 6.500h.01M4 12h.01M4 17.500h.01"/>',
   play: '<path d="M8 5.500v13l10.500-6.500L8 5.500Z" fill="currentColor"/>', pause: '<path d="M8.500 6v12M15.500 6v12" stroke-width="3.400"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>', ok: '<path d="m5 12.500 4.500 4.500L19 7.500"/>', ok2: '<path d="m2.500 12.500 4 4L14 8M11.500 15.500l1.500 1.500L21.500 8"/>',
   lock: '<rect x="5" y="10.500" width="14" height="10" rx="3"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/>', unlock: '<rect x="5" y="10.500" width="14" height="10" rx="3"/><path d="M8.500 10.500V7.500a3.500 3.500 0 0 1 6.700-1.400"/>', clip: '<path d="m20 11-8.300 8.300a5 5 0 0 1-7-7L13 4a3.300 3.300 0 0 1 4.700 4.700l-8.300 8.200a1.700 1.700 0 0 1-2.400-2.300L14.500 7"/>',
@@ -50,7 +51,7 @@ const bots = () => mates.filter((m) => !m.members);
 const nameOf = (id) => by(id)?.name || MATES.find((m) => m.id === id)?.name || id || '未割当';
 const S = { scr: 'home', root: 'home', m: null, dark: false, pick: null, pickedByHand: false, chips: [], view: 'ok', test: false, demo: false };
 // 設定など、画面をまたいで残る値
-const V = { theme: 'auto', bio: true, applock: true, lockAfter: '1分', 'n.reply': true, 'n.ask': true, 'n.routine': true, 'n.body': false, autoLive: true, home: 'body', folder: 'all', push: 'on' };
+const V = { theme: 'auto', bio: true, applock: true, lockAfter: '1分', 'n.reply': true, 'n.ask': true, 'n.routine': true, 'n.body': false, autoLive: true, home: 'body', team: 'body', folder: 'all', push: 'on' };
 const thread = (m) => m.threads[m.th];
 const NAMELESS = '新しいサイドチャット';
 const titleOf = (m, i = m.th) => i === 0 ? (m.members ? 'グループチャット' : 'メインチャット') : m.threads[i].title || NAMELESS;
@@ -133,7 +134,7 @@ const ROOTS = { home: { n: 'チーム', i: 'mates' }, today: { n: '今日', i: '
 const hist = [];
 const DOCKS = { home: 'tabs', today: 'tabs', board: 'tabs', tools: 'tabs', chat: 'chat' };
 function show(name) {
-  const prev = S.scr; S.scr = name; app.dataset.scr = name; $$('.scr').forEach((s) => s.classList.toggle('on', s.id === `s-${name}`));
+  const prev = S.scr; if (prev === 'home' && name !== 'home' && listing()) home.wake(); S.scr = name; app.dataset.scr = name; $$('.scr').forEach((s) => s.classList.toggle('on', s.id === `s-${name}`));
   world.scene = SC[name]; world.mates = name === 'intro' ? intro.L : mates; tipOff(); world.press.t = name === 'home' && V.home === 'body' || name === 'gate' && gate.heap ? 1 : 0; closeSide(true); closeTray(true);
   for (const m of mates) { m.look = null; m.awake = false; m.wide.t = 0; if (name !== 'today') m.rot.t = 0; m.eyeUp.t = 1; m.eyeK.t = 1; m.stuck = false; }
   setDock(DOCKS[name] || 'none'); markTabs(); if (SC[name].enter) SC[name].enter(prev); paint(); mapMark(); refresh();
