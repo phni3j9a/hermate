@@ -122,6 +122,9 @@ export function isRegularPluginKey(key: string | null | undefined): key is strin
 export function pluginInstallDirMatchesKey(key: string | null | undefined, installDir: string | null | undefined): boolean {
   if (!isRegularPluginKey(key)) return false;
   if (!installDir || installDir !== installDir.trim()) return false;
+  // On POSIX a backslash is part of a directory name, not a separator.
+  const windows = /^[a-z]:[\\/]/i.test(installDir) || installDir.startsWith('\\\\');
+  if (!windows && installDir.includes('\\')) return false;
   const normalized = installDir.replace(/\\/g, '/').replace(/\/+$/, '');
   return `/${normalized}`.endsWith(`/plugins/${key}`);
 }

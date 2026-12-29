@@ -361,6 +361,8 @@ eq(pluginInstallDirMatchesKey('moon-notes', '/home/server/.hermes/plugins'), fal
 eq(pluginInstallDirMatchesKey('moon-notes', '/home/server/.hermes/other/moon-notes'), false);
 eq(pluginInstallDirMatchesKey('moon-notes', ''), false);
 eq(pluginInstallDirMatchesKey('moon-notes', '/home/server/.hermes/plugins/moon-notes '), false);
+eq(pluginInstallDirMatchesKey('bar', '/home/server/.hermes/plugins/bar\\'), false, 'POSIX directory names must not alias another install');
+eq(pluginInstallDirMatchesKey('bar', '\\\\host\\home\\plugins\\bar'), true, 'Windows UNC paths use backslashes');
 eq(pluginInstallDirMatchesKey('fal', '/home/server/.hermes/plugins/image_gen/fal'), false);
 eq(pluginInstallDirMatchesKey('image_gen/fal', '/home/server/.hermes/plugins/fal'), false);
 eq(pluginInstallDirMatchesKey('image_gen/fal', '/home/server/.hermes/plugins/video_gen/fal'), false, 'same-name sibling category must not match');
