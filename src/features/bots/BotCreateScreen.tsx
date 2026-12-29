@@ -11,7 +11,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon, BotFace, BottomSheet, ConfirmDialog, CrewPicker, FieldNote, HeaderBack, HeaderCircleButton, PillButton, PillRow,
-  PrimaryButton, ScreenHeader, Spinner, Tap, faceOf, hapticSelection, useKeyboardHeight,
+  PrimaryButton, ScreenHeader, Spinner, SwitchRow, Tap, faceOf, hapticSelection, useKeyboardHeight,
 } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import {
@@ -28,7 +28,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { agentSurface, fontStyle, normalizeAgentColor, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
-import { setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
+import { setBotDesktopAutoStart, setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import { AgentColorPicker } from './agent-color-picker';
 import { guardMessage, useBotActions } from './bot-actions';
@@ -46,7 +46,7 @@ interface DoneState {
   profile: string;
   name: string;
   entry: LookEntry;
-  inheritance: { result: SkillInheritanceResult } | { error: string };
+  inheritance?: { result: SkillInheritanceResult } | { error: string };
 }
 
 function useSkillSources(rows: readonly ProfileRow[], active: boolean) {
@@ -113,6 +113,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   const [nameFocused, setNameFocused] = useState(false);
   const [role, setRole] = useState('');
   const [soul, setSoul] = useState('');
+  const [autoStart, setAutoStart] = useState(true);
   const [advanced, setAdvanced] = useState(false);
   const [choice, setChoice] = useState<ModelChoice | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
@@ -125,6 +126,8 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   const [done, setDone] = useState<DoneState | null>(null);
   const made = useRef<string | null>(null);
   const inheritedFor = useRef<string | null>(null);
+  // Undefined until the first attempt, null once verified. Keep the result across model retries.
+  const [autoStartResult, setAutoStartResult] = useState<string | null>();
   const saving = useRef(false);
 
   const current = entries[selected] ?? entries[0]!;
@@ -182,6 +185,12 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
     setChoice({ model: ref.model, provider: ref.provider });
   }
 
+  async function saveAutoStart(profile: string) {
+    const error = await setBotDesktopAutoStart(client, profile, autoStart).then(() => null, guardMessage);
+    setAutoStartResult(error);
+    return error;
+  }
+
   async function save(modelDecision?: 'confirm' | 'skip') {
     if (saving.current || busy || done) return;
     if (blocked) {
@@ -210,6 +219,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
         await saveMeta(made.current, { ...look, created: Date.now(), description: d, title });
         if (newEffort) await setProfileReasoning(client, made.current, newEffort);
       }
+      const autoStartError = autoStartResult === undefined ? await saveAutoStart(made.current) : autoStartResult;
       if (choice && modelDecision !== 'skip') {
         const result = await setBotModel(client, made.current, choice.model, choice.provider, { confirmExpensive: modelDecision === 'confirm' });
         if (!result.ok) {
@@ -219,15 +229,17 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
         await client.refreshProfiles().catch(() => {});
       }
       const profile = made.current;
+      let inheritance: DoneState['inheritance'];
       if (inheritFrom && inheritedFor.current !== profile) {
         inheritedFor.current = profile;
-        let inheritance: DoneState['inheritance'];
         try {
           inheritance = { result: await inheritSkills(client, inheritFrom, profile) };
           await client.refreshProfiles().catch(() => {});
         } catch (e) {
           inheritance = { error: e instanceof Error ? e.message : String(e) };
         }
+      }
+      if (inheritance || autoStartError) {
         setDone({
           profile,
           name: n,
@@ -239,6 +251,18 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
       navigation.goBack();
     } catch (e) {
       toast.show(guardMessage(e));
+    } finally {
+      saving.current = false;
+      setBusy(null);
+    }
+  }
+
+  async function retryAutoStart() {
+    if (saving.current || busy || !made.current || !autoStartResult) return;
+    saving.current = true;
+    setBusy('save');
+    try {
+      await saveAutoStart(made.current);
     } finally {
       saving.current = false;
       setBusy(null);
@@ -267,10 +291,14 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
     setMode('draw');
   }
 
+  const autoStartNotice = autoStartResult ? (
+    <NoticeBar tone="warn" icon="circle-alert"
+      text={`エージェントは作成済みです。${autoStartResult}。再試行するか、あとから編集画面で変更できます。`}
+      action={done ? undefined : '再試行'} onAction={() => void retryAutoStart()}
+      style={{ marginTop: 12, alignSelf: 'stretch' }} />
+  ) : null;
+
   if (done) {
-    const summary = 'result' in done.inheritance
-      ? formatSkillInheritanceResult(done.inheritance.result)
-      : `スキルを引き継げませんでした。\n${done.inheritance.error}`;
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         <ScrollView contentContainerStyle={{
@@ -285,17 +313,27 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
           <Text accessibilityRole="header" style={{ marginTop: 14, textAlign: 'center', ...fontStyle('700'), fontSize: 22, lineHeight: 30, color: theme.fg }}>
             {`${done.name || done.profile} を追加しました`}
           </Text>
-          <View style={{ marginTop: 20, alignSelf: 'stretch', padding: 16, gap: 8, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elevSoft }}>
-            <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>スキルの引き継ぎ</Text>
-            <Text
-              accessibilityLiveRegion="polite"
-              style={{
-                ...fontStyle('400'), fontSize: 14, lineHeight: 22,
-                color: 'error' in done.inheritance ? theme.warn : theme.fg,
-              }}
-            >{summary}</Text>
-          </View>
-          <PrimaryButton label="一覧へ" onPress={() => navigation.goBack()} style={{ marginTop: 20, alignSelf: 'stretch' }} />
+          {done.inheritance ? (
+            <View style={{ marginTop: 20, alignSelf: 'stretch', padding: 16, gap: 8, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elevSoft }}>
+              <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>スキルの引き継ぎ</Text>
+              <Text
+                accessibilityLiveRegion="polite"
+                style={{
+                  ...fontStyle('400'), fontSize: 14, lineHeight: 22,
+                  color: 'error' in done.inheritance ? theme.warn : theme.fg,
+                }}
+              >{'result' in done.inheritance
+                ? formatSkillInheritanceResult(done.inheritance.result)
+                : `スキルを引き継げませんでした。\n${done.inheritance.error}`}</Text>
+            </View>
+          ) : null}
+          {autoStartNotice}
+          {autoStartResult ? (
+            <PrimaryButton label="再試行" busy={busy === 'save'} disabled={busy === 'save'}
+              onPress={() => void retryAutoStart()} style={{ marginTop: 12, alignSelf: 'stretch' }} />
+          ) : null}
+          <PrimaryButton label="一覧へ" tone={autoStartResult ? 'quiet' : 'default'} disabled={busy === 'save'}
+            onPress={() => navigation.goBack()} style={{ marginTop: autoStartResult ? 10 : 20, alignSelf: 'stretch' }} />
         </ScrollView>
         <ScreenHeader title="新しいエージェント" left={<HeaderBack label="一覧に戻る" onPress={() => navigation.goBack()} />} />
       </View>
@@ -564,6 +602,16 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
                   <EffortRow model={botModel} allowed={allowed} value={effort} onChange={setEffort} />
                 </View>
 
+                <View style={{ marginTop: 6 }}>
+                  <SwitchRow
+                    label="画面を自動起動"
+                    description="画面操作が必要なときに仮想デスクトップを自動で起動します"
+                    value={autoStart}
+                    onValueChange={setAutoStart}
+                    disabled={lockedFields}
+                  />
+                </View>
+
                 <Text style={{ ...fieldLabel, marginTop: 12, marginBottom: 6 }}>スキルを引き継ぐ</Text>
                 {skillState.loading && !skillState.sources.length ? (
                   <View style={{ height: 44, justifyContent: 'center' }}><Spinner size={16} /></View>
@@ -580,8 +628,9 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
             ) : null}
           </ScrollView>
           <View style={{ paddingHorizontal: 22, paddingTop: 12, paddingBottom: 14 + bottomInset }}>
+            {!busy && !askModel ? autoStartNotice : null}
             <PrimaryButton
-              label="追加する"
+              label={made.current ? '残りの設定を保存' : '追加する'}
               busy={busy === 'save'}
               disabled={!!blocked || !n || badName || busy === 'save'}
               onPress={() => void save()}

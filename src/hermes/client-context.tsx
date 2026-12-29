@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pushEnabled } from '../config/release';
 import { sweepCache } from '../features/artifacts/files';
 import { attachInAppBrowser } from '../features/browser/bridge';
+import { attachVaultPrompts } from '../features/chat/logic/vault-prompts';
 import { nativeBrowser } from '../features/browser/native';
 import { browserStore } from '../features/browser/store';
 import { currentAccount, switchAccount } from '../storage/account-data';
@@ -48,6 +49,7 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       },
       token: () => (require('expo-crypto') as typeof import('expo-crypto')).randomUUID(),
     });
+    const detachVaultPrompts = attachVaultPrompts(client);
     // A connecting username is trusted only when it came from secure storage.
     const unsubscribe = client.subscribe(() => {
       const snap = client.getSnapshot();
@@ -88,6 +90,7 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       });
     return () => {
       mounted = false;
+      detachVaultPrompts();
       detachBrowser();
       unsubscribe();
       sub.remove();

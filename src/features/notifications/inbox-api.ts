@@ -105,8 +105,8 @@ const NONE: Held = () => false;
 /**
  * Resume subscribes this connection, so only on demand, and always released. An Agent Chat (main or side chat)
  * holds its subscription, so a held session is never detached here.
- * shortcut: HermesClient registers no server-request handler, so `open_requests` on a resume are answered -32601
- * (declined) by the channel; never resume for a known server request, fix in transport/client.ts.
+ * Never resume here for a known server request: the channel would replay open_requests before the chat is
+ * mounted, so an interactive vault prompt could be declined before its viewer can claim it.
  */
 async function withSession<T>(
   client: InboxClient, profile: string, sessionId: string, run: (snap: CanonicalSnapshot) => T | Promise<T>, held = NONE,

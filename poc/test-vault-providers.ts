@@ -281,6 +281,10 @@ for (const [message, text] of [
   ['login items require identifier and password', '必須項目が不足しています'],
   ['op unlock timed out after 30s', '保管庫の操作がタイムアウトしました。もう一度お試しください'],
   ['Bitwarden was locked while unlocking; try again', '解除中にロックされました。もう一度お試しください'],
+  ['1Password is locked', 'パスワード管理アプリがロックされています。「外部パスワード管理」でロックを解除してください'],
+  ['Bitwarden is locked', 'パスワード管理アプリがロックされています。「外部パスワード管理」でロックを解除してください'],
+  ['1Password is locked and this session cannot prompt for the master password', 'パスワード管理アプリがロックされています。「外部パスワード管理」でロックを解除してください'],
+  ['1Password locked again; call browser_vault action=unlock.', 'パスワード管理アプリがロックされています。「外部パスワード管理」でロックを解除してください'],
   ['unknown vault source: custom', '指定された保管庫が見つかりません'],
   ['1Password unlock failed: no session token', unlockFallback],
 ]) {

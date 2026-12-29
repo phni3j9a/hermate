@@ -37,6 +37,14 @@ export interface VaultOwnerResolution {
   canAll: boolean;
 }
 
+// Managers can target only one owner. Preserve the Hub's default profile even when it isn't first.
+export function resolveVaultProfile(
+  profiles: readonly ProfileRow[], route: { profile?: string } | undefined, options: { testMode?: boolean } = {},
+): string {
+  const { profile, names } = resolveVaultOwner(profiles, route, options);
+  return profile ?? (names.includes('default') ? 'default' : names[0]);
+}
+
 /**
  * Resolves the owner selection: test mode is a single test profile; non-test with 2+ real profiles defaults to
  * `すべて`, an explicit real profile opens that one, and 0/1 real profile stays on a single profile.

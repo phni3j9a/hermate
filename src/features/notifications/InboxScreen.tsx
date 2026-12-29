@@ -303,7 +303,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
                 <BotAvatar row={rowOf(profile)} size={52} box={52} />
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   <Text style={eyebrow}>{`${displayName(rowOf(profile))}・入力を待っています`}</Text>
-                  <Text style={metaText}>この端末では回答できません。サーバーのターミナルで入力すると続きます。</Text>
+                  <Text style={metaText}>保管庫の入力は会話の専用シートで、それ以外はサーバーのターミナルで行ってください。</Text>
                 </View>
               </View>
               <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 14, flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
@@ -431,9 +431,9 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
       </MockPage>
 
       {other ? (
-        <BottomSheet visible={open === 'other'} onClose={() => setOpen(null)} title="この端末では回答できません">
+        <BottomSheet visible={open === 'other'} onClose={() => setOpen(null)} title="入力を待っています">
           <Text style={[{ ...fontStyle(), fontSize: 15, lineHeight: 24 }, fg2]}>
-            {`${botOf({ bot: null, profile: other.profile })}は、パスワードや秘密の値の入力、またはまとめての回答を待っています。サーバーのターミナルで入力すると続きます。チャット欄には入力しないでください。`}
+            {`${botOf({ bot: null, profile: other.profile })}からの保管庫の要求には、会話の専用シートで回答できます。それ以外はサーバーのターミナルで入力してください。秘密の値はチャット欄には入力しないでください。`}
           </Text>
           <SecondaryButton label="閉じる" onPress={() => setOpen(null)} style={{ flex: 0, marginTop: 16, height: 52, borderRadius: 26, paddingHorizontal: 22 }} />
         </BottomSheet>

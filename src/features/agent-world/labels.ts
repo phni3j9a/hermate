@@ -59,8 +59,10 @@ export function selectLabelTier(
   m: Mate, view: ViewState = 'ok', asking = false, picked: Mate | null = null, previous?: LabelTier,
 ): LabelTier {
   if (asking && picked && m !== picked) return 'small';
+  const line = asking ? (m.role ?? '') : lineOf(m, view);
+  const lines = line ? 1 : 0;
   for (const tier of labelTiersFor(m.vis, !!m.members, previous)) {
-    if (tier === 'small' || fits(m, labelHeight(tier, replyShown(m, tier, view, asking)))) return tier;
+    if (tier === 'small' || fits(m, labelHeight(tier, replyShown(m, tier, view, asking), lines))) return tier;
   }
   return 'small';
 }
@@ -136,12 +138,12 @@ export function labelLayout(m: Mate, opts: LabelOptions = {}): LabelLayout {
   const { tier, line, lineCount, showReply, height, width, l, r, y, eyeUp, crewUp } = measureLabel(m, opts);
   const x = (l + r - width) / 2;
   const opacity = m.e.x > 0.06 || m.mouth.x > 0.1 || m.vis < 26 || m.away ? 0 : 1;
-  const status = m.state === 'wait' ? '返信待ち、' : m.state === 'news' ? '新着、' : '';
+  const status = m.state === 'wait' ? '返信待ち' : m.state === 'news' ? '新しい返信' : '';
   return {
     tier, name: m.name, line, width, height, x, y, eyeUp, crewUp, opacity,
     lineCount, showLine: lineCount > 0, showReply,
     nameSize: LABEL_NAME_SIZE[tier], lineSize: LABEL_LINE_SIZE[tier],
-    ariaLabel: `${m.name}、${status}${line}`,
+    ariaLabel: [m.name, status, line !== status && line].filter(Boolean).join('、'),
   };
 }
 

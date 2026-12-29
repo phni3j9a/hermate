@@ -3,49 +3,71 @@
 // Agent's logins, and how to set one up on the server when it is missing (its mark muted, with the CLI command).
 // Following design/mock PAGES.managers: fill cards, the state line, a quiet lock action, and the note about logins
 // saved in the browser (its state is not in the contract, so no status is asserted). No Agent face is drawn here.
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppSwitch, BrandMark, BrandTile, EmptyState, HeaderBack, ScreenHeader, SecondaryButton, useHeaderPad,
+  AppSwitch, BrandMark, BrandTile, CrewPicker, EmptyState, HeaderBack, ScreenHeader, SecondaryButton, useHeaderPad,
 } from '../../components';
+import { displayName } from '../../hermes/bots/bot-meta';
 import { useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { describeError } from '../../hermes/vault/secrets';
-import { lockSource, setSourceEnabled, vaultProfile, type VaultSourceRow } from '../../hermes/vault/vault-api';
+import { lockSource, setSourceEnabled, type VaultSourceRow } from '../../hermes/vault/vault-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
-import { Loading, MainButton, Note, Notice, PageHead, PageSection, PageSlab } from '../connectors/parts';
+import { Loading, MainButton, Note, Notice, PageHead, PageSection, PageSlab, spaced } from '../connectors/parts';
 import { useStepUp } from '../lock/use-step-up';
 import { UnlockSheet } from './UnlockSheet';
 import { useVaultSources } from './use-vault';
-import { ShieldNote } from './vault-screen-parts';
+import { resolveVaultProfile } from './vault-groups';
+import { ShieldNote, useVaultProfiles } from './vault-screen-parts';
 import { managerSetupCommand, managerStatusText } from './vault-ui-logic';
 
 export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'>) {
-  const profile = vaultProfile(route.params?.profile);
+  const profileRows = useVaultProfiles();
+  const profile = resolveVaultProfile(profileRows, route.params, { testMode: TEST_PROFILE_ONLY });
+  const owner = profileRows.find((row) => row.name === profile);
+  const ownerName = owner ? displayName(owner) : profile;
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(60);
   const client = useHermesClient();
   const sources = useVaultSources(profile);
   const [unlocking, setUnlocking] = useState<VaultSourceRow | null>(null);
-  // the manager being written, and the switch position it is moving to
   const [busy, setBusy] = useState<{ name: string; on?: boolean } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // A → B → A must not let the first A's callbacks reload or overwrite the new view.
+  const target = useMemo(() => ({ profile }), [profile]);
+  const active = useRef<typeof target | null>(null);
+  useLayoutEffect(() => {
+    active.current = target;
+    setUnlocking(null);
+    setBusy(null);
+    setFailure(null);
+    return () => { active.current = null; };
+  }, [target]);
 
-  const write = (name: string, call: Promise<unknown>, on?: boolean) => {
+  const write = async (name: string, call: () => Promise<unknown>, on?: boolean) => {
+    if (active.current !== target || busy) return;
     setBusy({ name, on });
     setFailure(null);
-    call.then(
-      () => { setBusy(null); void sources.reload(); },
-      (e: unknown) => { setBusy(null); setFailure(describeError(e, '変更できませんでした')); void sources.reload(); },
-    );
+    try {
+      await call();
+    } catch (e) {
+      if (active.current === target) setFailure(describeError(e, '変更できませんでした'));
+    }
+    if (active.current !== target) return;
+    setBusy(null);
+    void sources.reload();
   };
-  const lock = (s: VaultSourceRow) => write(s.name, lockSource(client, s.name, profile));
-  const authorize = useStepUp(profile, sources.data, sources.connected);
+  const lock = (s: VaultSourceRow) => write(s.name, () => lockSource(client, s.name, profile));
+  const authorize = useStepUp(profile, sources.data, sources.connected, busy);
   const toggle = async (s: VaultSourceRow, on: boolean) => {
-    if (await authorize('保管庫の連携を変更する')) write(s.name, setSourceEnabled(client, s.name, on, profile), on);
+    if (await authorize('保管庫の連携を変更する')) void write(s.name, () => setSourceEnabled(client, s.name, on, profile), on);
+  };
+  const selectProfile = (name: string) => {
+    if (!TEST_PROFILE_ONLY && name !== profile) navigation.setParams({ profile: name });
   };
 
   const connected = sources.connected;
@@ -62,8 +84,12 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
-        <PageHead title="外部パスワード管理" subtitle="普段使っているパスワード管理のログインを利用できます" />
+        <PageHead title="外部パスワード管理" subtitle={`${spaced(ownerName)}のログインに使うパスワード管理`} />
         <PageSlab style={{ paddingBottom: 24 + insets.bottom }}>
+          <Text style={{ marginBottom: 6, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{ownerName === profile ? '対象のエージェント' : `対象のプロファイル：${profile}`}</Text>
+          <CrewPicker profiles={profileRows} value={profile} label="外部パスワード管理の対象"
+            onChange={TEST_PROFILE_ONLY ? undefined : selectProfile} />
+          <View style={{ height: 14 }} />
           {!sources.data ? (
             !connected ? (
               <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、パスワード管理の\n状態を表示します。'} />
@@ -121,16 +147,16 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
                       <>
                         <View style={{ marginTop: 10, minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                           <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>エージェントのログインに使う</Text>
-                          <AppSwitch value={shownOn} label={`${name} をエージェントのログインに使う`} disabled={!connected || working}
+                          <AppSwitch value={shownOn} label={`${name} をエージェントのログインに使う`} disabled={!connected || !!busy}
                             onValueChange={(on) => { void toggle(s, on); }} />
                         </View>
                         {s.state === 'unlocked' || s.state === 'locked' ? (
                           <View style={{ marginTop: 4, flexDirection: 'row' }}>
                             {s.state === 'unlocked' ? (
-                              <SecondaryButton label="ロック" icon="lock" disabled={!connected || working} onPress={() => lock(s)}
+                              <SecondaryButton label="ロック" icon="lock" disabled={!connected || !!busy} onPress={() => lock(s)}
                                 style={{ flex: 1, backgroundColor: theme.surface }} />
                             ) : (
-                              <MainButton label="ロックを解除" height={48} disabled={!connected || working} onPress={() => setUnlocking(s)} style={{ flex: 1 }} />
+                              <MainButton label="ロックを解除" height={48} disabled={!connected || !!busy} onPress={() => setUnlocking(s)} style={{ flex: 1 }} />
                             )}
                           </View>
                         ) : null}
@@ -156,8 +182,13 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
       </ScrollView>
 
       <ScreenHeader left={<HeaderBack onPress={() => navigation.goBack()} />} />
-      <UnlockSheet source={unlocking} profile={profile} onClose={() => setUnlocking(null)}
-        onDone={() => { setUnlocking(null); void sources.reload(); }} />
+      <UnlockSheet key={profile} source={active.current === target ? unlocking : null} profile={profile}
+        onClose={() => { if (active.current === target) setUnlocking(null); }}
+        onDone={() => {
+          if (active.current !== target) return;
+          setUnlocking(null);
+          void sources.reload();
+        }} />
     </View>
   );
 }

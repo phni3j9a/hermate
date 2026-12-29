@@ -6,9 +6,9 @@ import type { ProfileRow } from '../src/hermes/transport/client';
 import type { VaultAddResult } from '../src/hermes/vendor/gateway-contract.generated';
 import type { VaultClient, VaultDraft, VaultEntry } from '../src/hermes/vault/vault-api';
 import {
-  dedupeProfiles, filterVaultRows, groupVaultEntries, publicVaultSignature, resolveVaultOwner, VAULT_ADD_TO_OTHERS_LABEL,
-  VAULT_ALL_OWNERS, vaultCopyInfo, vaultCopyNote, vaultCopySeed, vaultGroupCopies, vaultKindTabsFromRows,
-  vaultMiniFaces, vaultProfileNames,
+  dedupeProfiles, filterVaultRows, groupVaultEntries, publicVaultSignature, resolveVaultOwner, resolveVaultProfile,
+  VAULT_ADD_TO_OTHERS_LABEL, VAULT_ALL_OWNERS, vaultCopyInfo, vaultCopyNote, vaultCopySeed, vaultGroupCopies,
+  vaultKindTabsFromRows, vaultMiniFaces, vaultProfileNames,
 } from '../src/features/vault/vault-groups';
 import {
   isUnknownVaultError, runVaultBatchAdd, VAULT_BATCH_COPY_NOTE, VAULT_BATCH_ERROR_FALLBACK, VAULT_BATCH_STOP_TEXT,
@@ -65,6 +65,15 @@ assert.deepEqual(resolveVaultOwner(two, { profile: 'a' }, { testMode: true }), {
 }, 'test mode never exposes すべて or a non-test route');
 assert.equal(resolveVaultOwner([], { profile: 'a' }).profile, 'a');
 assert.equal(resolveVaultOwner([], undefined).profile, 'default');
+
+// Managers (single real profile, no すべて): route profile wins when real, test mode locks to hermate-test
+assert.equal(resolveVaultProfile(two, undefined), 'a');
+assert.equal(resolveVaultProfile([...two, { name: 'default', path: '' }], undefined), 'default');
+assert.equal(resolveVaultProfile(two, { profile: 'b' }), 'b');
+assert.equal(resolveVaultProfile(two, { profile: 'ghost' }), 'a');
+assert.equal(resolveVaultProfile(two, { profile: 'a' }, { testMode: true }), 'hermate-test');
+assert.equal(resolveVaultProfile([], { profile: 'a' }), 'a');
+assert.equal(resolveVaultProfile([], undefined), 'default');
 
 // ---------------------------------------------------------------- grouping (only local identical public metadata)
 const aLogin = { profile: 'a', entry: entry({ id: 'a1' }) };
