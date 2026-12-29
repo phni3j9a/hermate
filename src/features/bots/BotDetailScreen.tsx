@@ -382,6 +382,15 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const shareAllowed = !!shareTarget && memoryShareIsCurrent(shareTarget, shareLiveState());
   useEffect(() => { if (shareTarget && !shareAllowed) setShareTarget(null); }, [shareTarget, shareAllowed]);
 
+  // A successful roster refresh removes bot.row before deleteBot returns its settlement result.
+  if (deletePending) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+        <ProfileDeletePendingDialog visible name={deletePending.name} retryCommand={deletePending.retryCommand}
+          onClose={leaveDeleted} />
+      </View>
+    );
+  }
   if (!bot.row) {
     return (
       <View style={{ flex: 1 }}>
@@ -489,9 +498,6 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         onShare={openShare}
         onDelete={() => setDeleting(true)} />
       <DeleteBotDialog visible={deleting} name={bot.name} onCancel={() => setDeleting(false)} onConfirm={remove} />
-      <ProfileDeletePendingDialog visible={deletePending != null} name={deletePending?.name ?? bot.name}
-        retryCommand={deletePending?.retryCommand ?? null}
-        onClose={() => { setDeletePending(null); leaveDeleted(); }} />
       <FolderSheet profile={profile} visible={folderOpen} onClose={() => setFolderOpen(false)} />
       {shareTarget && shareAllowed ? (
         <MemoryShareSheet

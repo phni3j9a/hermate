@@ -86,14 +86,15 @@ export function ApprovalFacts({ card, style }: { card: ApprovalDetails; style?: 
 
 const DIFF_PREVIEW_LINES = 10;
 
-export function ApprovalDiffView({ fileDiff }: { fileDiff: ApprovalFileDiff }) {
+export function ApprovalDiffView({ fileDiff, command }: { fileDiff: ApprovalFileDiff; command?: string | null }) {
   const { theme } = useTheme();
   const info = useMemo(
     () => approvalFileDiffPresentation(fileDiff),
     [fileDiff.path, fileDiff.diff, fileDiff.partial],
   );
   const [all, setAll] = useState(false);
-  useEffect(() => setAll(false), [fileDiff.path, fileDiff.diff]);
+  const [showOriginal, setShowOriginal] = useState(false);
+  useEffect(() => { setAll(false); setShowOriginal(false); }, [fileDiff.path, fileDiff.diff, command]);
   const truncated = info.lines.length > DIFF_PREVIEW_LINES;
   const shown = all ? info.lines : info.lines.slice(0, DIFF_PREVIEW_LINES);
   const renderLines = (lines: typeof info.lines) => lines.map((line, i) => (
@@ -138,6 +139,21 @@ export function ApprovalDiffView({ fileDiff }: { fileDiff: ApprovalFileDiff }) {
             {all ? '差分を折りたたむ' : `差分をすべて表示（全 ${info.lines.length} 行）`}
           </Text>
         </Tap>
+      ) : null}
+      {fileDiff.partial && command?.trim() ? (
+        <View>
+          <Tap accessibilityRole="button" accessibilityState={{ expanded: showOriginal }}
+            onPress={() => setShowOriginal(value => !value)} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Text style={{ ...fontStyle('600'), fontSize: 13, color: theme.fg }}>
+              {showOriginal ? '承認の原文を閉じる' : '承認の原文を確認'}
+            </Text>
+          </Tap>
+          {showOriginal ? (
+            <ScrollView nestedScrollEnabled style={{ maxHeight: 240 }}>
+              <Text selectable style={{ ...fontStyle('400', true), fontSize: 12, lineHeight: 18, color: theme.fg }}>{command}</Text>
+            </ScrollView>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );

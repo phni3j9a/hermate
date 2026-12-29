@@ -98,7 +98,7 @@ mock.module('../src/features/lock/use-step-up', () => ({ useStepUp: () => async 
 mock.module('../src/features/notifications/use-inbox', () => ({ useInbox: () => ({}), heldByBotChat: () => false }));
 
 const { WaitingApprovalCard } = await import('../src/features/notifications/InboxScreen');
-const { ApprovalJobList } = await import('../src/features/approvals/ApprovalParts');
+const { ApprovalJobList, ApprovalDiffView } = await import('../src/features/approvals/ApprovalParts');
 type ApprovalCard = import('../src/features/notifications/inbox-model').ApprovalCard;
 
 function collect(node: any, out: any[] = []): any[] {
@@ -113,6 +113,21 @@ const byLabel = (tree: any, label: string) =>
   collect(tree).find((node) => node.props?.accessibilityLabel === label);
 const action = (tree: any, label: string) =>
   collect(tree).find((node) => node.props?.label === label);
+
+// The owner puts the full payload size and fingerprint in the original command, not in the partial diff.
+{
+  const render = renderer();
+  const command = 'full new content: 60000 bytes, sha256: test';
+  const draw = (partial: boolean) => render(() => ApprovalDiffView({ command, fileDiff: { partial, path: 'file', diff: '-a\n+b' } }));
+  const toggle = (tree: any) => collect(tree).find(node => node.type === 'Tap' && node.props.accessibilityState?.expanded !== undefined);
+  assert.equal(toggle(draw(false)), undefined);
+  const button = toggle(draw(true));
+  assert.equal(button.props.accessibilityState.expanded, false);
+  button.props.onPress();
+  const open = draw(true);
+  assert.equal(toggle(open).props.accessibilityState.expanded, true);
+  assert.ok(collect(open).some(node => node.props.selectable && node.props.children === command));
+}
 
 const jobs = [
   { index: 3, name: '三番目のジョブ', summary: 'C' },

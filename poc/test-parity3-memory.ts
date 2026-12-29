@@ -38,6 +38,7 @@ mock.module('react', () => ({
 
 // ---------------------------------------------------------------- mutable platform state
 let isFocused = true;
+let detailDeleted = false, leftDetail = false;
 let focusFns: ((() => (() => void) | void))[] = [];
 const appState = {
   currentState: 'active' as string,
@@ -111,7 +112,7 @@ mock.module('../src/features/bots/use-bot', () => ({
   liveBotSession: { get: () => undefined },
   useBot: () => ({
     name: 'テスト', tag: 'テスト用', face: 'sora',
-    row: { name: 'bot', model: '', provider: '', skill_count: 1, description: '', path: '/p/bot', ui_meta: {} },
+    row: detailDeleted ? undefined : { name: 'bot', model: '', provider: '', skill_count: 1, description: '', path: '/p/bot', ui_meta: {} },
     meta: { color: '#E5C98B', outline: null, pinned: false, hidden: false, sectionId: null, sectionName: null },
   }),
 }));
@@ -120,7 +121,10 @@ mock.module('../src/features/bots/skills-logic', () => ({
 }));
 mock.module('../src/features/bots/bot-actions', () => ({
   guardMessage: (e: unknown) => String(e),
-  useBotActions: () => ({ saveMeta: async () => ({}), deleteBot: async () => {} }),
+  useBotActions: () => ({ saveMeta: async () => ({}), deleteBot: async () => {
+    detailDeleted = true;
+    return { settlementPending: true, retryCommand: 'hermes profile purge-identity bot' };
+  } }),
 }));
 mock.module('../src/features/bots/guard-message', () => ({
   canWriteProfile: () => true,
@@ -592,7 +596,7 @@ function renderDetail() {
   hookCursor = 0;
   focusFns = [];
   return BotDetailScreen({
-    navigation: { navigate: noop, goBack: noop, popTo: noop },
+    navigation: { navigate: noop, goBack: noop, popTo: () => { leftDetail = true; } },
     route: { params: { profile: 'bot' } },
   } as never);
 }
@@ -685,6 +689,23 @@ async function bootDetail(graph: MemoryGraph = mainGraph) {
 {
   const draft = buildMemoryTalkDraft({ kind: 'memory', title: '記憶A', text: 'A本文' });
   assert.ok(draft.includes('「記憶A」について話したいです。') && draft.includes('A本文'));
+}
+
+// The list refresh removes the row before the DELETE outcome reaches the detail screen.
+{
+  await bootDetail();
+  detailMenu.onDelete();
+  const confirm = collect(renderDetail()).find(node => node.type === 'DeleteBotDialog');
+  confirm.props.onConfirm();
+  await Bun.sleep(0);
+  assert.equal(detailDeleted, true);
+  const notice = collect(renderDetail()).find(node => node.type === 'ProfileDeletePendingDialog');
+  assert.equal(notice?.props.visible, true);
+  assert.equal(notice.props.retryCommand, 'hermes profile purge-identity bot');
+  assert.equal(leftDetail, false);
+  notice.props.onClose();
+  assert.equal(leftDetail, true);
+  leaveDetail?.();
 }
 
 console.log('parity3 memory: share confirmation, guards, action labels/order and list priority OK');

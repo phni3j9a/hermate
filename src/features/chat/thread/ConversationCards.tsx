@@ -103,7 +103,7 @@ export function ApprovalCardView({
       </Text>
       <ApprovalNotices card={card} kind={card.kind} style={{ marginTop: 8 }} />
       {card.file_diff ? (
-        <ApprovalDiffView fileDiff={card.file_diff} />
+        <ApprovalDiffView fileDiff={card.file_diff} command={card.command} />
       ) : card.command?.trim() ? (
         <Text selectable accessibilityLabel={`実行されるコマンド ${card.command}`}
           style={{ marginTop: 10, paddingVertical: 11, paddingHorizontal: 14, borderRadius: 14, backgroundColor: theme.codebg,

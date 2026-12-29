@@ -102,7 +102,7 @@ export function WaitingApprovalCard({ card, bot, avatarRow, meta, busy, readOnly
       </Tap>
       <View style={{ paddingHorizontal: 16, gap: 2 }}>
         <ApprovalNotices card={card} kind="approval" style={{ marginTop: 6 }} />
-        {card.file_diff ? <ApprovalDiffView fileDiff={card.file_diff} /> : card.command.trim() && card.command.trim() !== what ? (
+        {card.file_diff ? <ApprovalDiffView fileDiff={card.file_diff} command={card.command} /> : card.command.trim() && card.command.trim() !== what ? (
           <Text selectable style={{ marginTop: 8, ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>{card.command}</Text>
         ) : null}
         {hasJobs ? (
