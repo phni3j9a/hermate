@@ -44,6 +44,8 @@ export type RootStackParamList = {
   ModelManage: undefined;
   // 1C Bots. BotEdit without a profile creates a Bot.
   BotDetail: { profile: string };
+  BotConfig: { profile: string; botName?: string };
+  BotLogs: { profile: string; botName?: string };
   BotEdit: { profile?: string } | undefined;
   BotSearch: { query?: string } | undefined;
   Avatar: { profile: string };

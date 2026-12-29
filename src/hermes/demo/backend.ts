@@ -1,6 +1,7 @@
 // One disposable gateway per visit. No native modules, storage or transport fallback.
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
+import { DemoConfigLogs } from './config-logs';
 import { DemoPlugins } from './plugins';
 import { DemoGroups } from './groups';
 import { DemoKanban } from './kanban';
@@ -13,7 +14,8 @@ import { memoryCharCount, parseMemoryNodeId, sliceMemoryChars } from '../../feat
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
 const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
 const refusal = (reason: string): never => { throw Object.assign(Error(reason), { data: { reason } }); };
-type DemoApprovalMode = 'manual' | 'smart' | 'off';
+const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
 const summary = (c: Conversation) => ({
   id: c.id, resolved_id: c.id, session_id: c.id, title: c.title, model: c.model, source: c.source,
   last_active: c.messages.at(-1)?.timestamp ?? c.started_at, started_at: c.started_at, message_count: c.messages.length,
@@ -106,7 +108,6 @@ interface DemoLearningCard {
 
 const DEMO_MEMORY_DELIMITER = '\n§\n';
 const DEMO_MEMORY_PREVIEW = 1200;
-const DEMO_MEMORY_LIMITS: Record<'memory' | 'profile', number> = { memory: 2200, profile: 1375 };
 const learningHttpError = (status: number, detail: string) =>
   Object.assign(Error(`HTTP ${status}`), { status, detail });
 const demoCompareIds = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -282,9 +283,7 @@ export class DemoBackend {
   private timers = new Map<string, ReturnType<typeof setInterval>>();
   private roster = [...bots];
   private profileState = new Map<string, ProfileState>();
-  private reasoning = new Map<string, string>();
-  private approvalModes = new Map<string, DemoApprovalMode>();
-  private botDesktopAutoStart = new Map<string, boolean>();
+  private readonly configLogs: DemoConfigLogs;
   private serviceTiers = new Map<string, 'normal' | 'fast'>();
   private jobs: JobRecord[] = [];
   private jobRuns = new Map<string, string[]>();
@@ -308,8 +307,6 @@ export class DemoBackend {
   constructor() {
     for (const [name, , description] of bots) {
       this.profileState.set(name, { model, provider, description, metaRev: 0 });
-      this.reasoning.set(name, 'medium');
-      this.approvalModes.set(name, 'smart');
       const memory = memoryFixtures[name];
       const memoryEntries = memory?.memory ?? [];
       const profileEntries = memory?.profile ?? [];
@@ -324,6 +321,10 @@ export class DemoBackend {
         })),
       });
     }
+    this.configLogs = new DemoConfigLogs(
+      [...this.profileState.entries()].map(([name, state]) => ({ name, model: state.model })),
+      (profile) => this.demoModelOptions(profile),
+    );
     this.groups = new DemoGroups({
       profiles: () => this.roster.map(([name, display_name]) => ({ name, display_name })),
       emit: (event) => this.dispatch(event),
@@ -538,6 +539,93 @@ export class DemoBackend {
     }
   }
 
+  private demoModelOptions(profile: string): string[] {
+    const state = this.profileState.get(profile);
+    const base = state?.provider === 'anthropic-demo' ? ['Sonnet'] : ['Luna Mini', 'Luna Plus'];
+    return state && !base.includes(state.model) ? [...base, state.model] : [...base];
+  }
+  private syncModelFromConfig(profile: string) {
+    const value = this.configLogs.effective(profile).model;
+    if (typeof value !== 'string' || !value.trim()) return;
+    const state = this.profileState.get(profile);
+    if (state) state.model = value;
+  }
+  private profileReasoning(profile: string): string {
+    const agent = this.configLogs.effective(profile).agent;
+    const value = isObjectRecord(agent) ? agent.reasoning_effort : undefined;
+    return typeof value === 'string' ? value : 'medium';
+  }
+  private configLogsHttp(route: string, method: string, params: URLSearchParams, init?: RequestInit): unknown {
+    if (!route.startsWith('/api/config') && route !== '/api/logs') return undefined;
+    const only = (wanted: string) => { if (method !== wanted) throw httpError(405, 'Method Not Allowed'); };
+    const profileFor = () => {
+      const requested = params.get('profile') ?? 'default';
+      if (!this.profileState.has(requested)) throw httpError(404, `Profile '${requested}' not found`);
+      return requested;
+    };
+    const jsonBody = () => {
+      try { return init?.body ? JSON.parse(String(init.body)) as unknown : null; }
+      catch { throw httpError(400, 'Invalid JSON body'); }
+    };
+    switch (route) {
+      case '/api/config/schema': only('GET'); return this.configLogs.schema(profileFor());
+      case '/api/config/issues': only('GET'); return { issues: this.configLogs.issues(profileFor()) };
+      case '/api/config/raw': {
+        if (method === 'GET') return this.configLogs.raw(profileFor());
+        if (method === 'PUT') {
+          const profile = profileFor();
+          const body = jsonBody();
+          if (!body || typeof body !== 'object' || Array.isArray(body)
+            || typeof (body as { yaml_text?: unknown }).yaml_text !== 'string') {
+            throw httpError(400, 'yaml_text must be a string');
+          }
+          this.configLogs.replaceRaw(profile, (body as { yaml_text: string }).yaml_text);
+          this.syncModelFromConfig(profile);
+          return { ok: true };
+        }
+        throw httpError(405, 'Method Not Allowed');
+      }
+      case '/api/config': {
+        if (method === 'GET') {
+          const profile = profileFor();
+          return params.get('include_defaults') === 'false'
+            ? this.configLogs.explicit(profile) : this.configLogs.effective(profile);
+        }
+        if (method === 'PUT') {
+          const profile = profileFor();
+          const body = jsonBody();
+          const rec = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+          if (!rec || !rec.config || typeof rec.config !== 'object' || Array.isArray(rec.config)) {
+            throw httpError(400, 'config must be a mapping');
+          }
+          this.configLogs.applyPatch(profile, rec.config as Record<string, unknown>);
+          this.syncModelFromConfig(profile);
+          return { ok: true };
+        }
+        throw httpError(405, 'Method Not Allowed');
+      }
+      case '/api/logs': {
+        only('GET');
+        const profile = profileFor();
+        const file = params.get('file') ?? 'agent';
+        if (file !== 'agent' && file !== 'gateway') throw httpError(400, `Unknown log file: ${file}`);
+        const linesRaw = params.get('lines');
+        let lines = 100;
+        if (linesRaw !== null && linesRaw !== '') {
+          if (!/^\d+$/.test(linesRaw)) throw httpError(400, 'lines must be an integer');
+          lines = Number(linesRaw);
+        }
+        lines = Math.max(0, Math.min(500, lines));
+        const level = params.get('level') ?? 'ALL';
+        const component = params.get('component');
+        if (component && component.toLowerCase() !== 'all') throw httpError(400, `Unknown component: ${component}`);
+        const search = params.get('search') || undefined;
+        return { file, lines: this.configLogs.logs(profile, file, lines, level, search) };
+      }
+      default: return undefined;
+    }
+  }
+
   private chat(id: unknown) {
     return this.chats.get(String(id)) ?? unavailable();
   }
@@ -559,7 +647,7 @@ export class DemoBackend {
       message_count: c.messages.length, running: !!(c.prompt || c.admission), authority_epoch: 1, replay_epoch: 'demo',
       last_sequence: c.seq, revision: c.revision, execution_generation: c.generation, pending: [], prompts: c.prompt ? [c.prompt] : [],
       info: { desktop_protocol: 'hermes-gateway-v1', title: c.title, model: c.model, provider: c.provider,
-        reasoning_effort: c.reasoning ?? this.reasoning.get(c.profile) ?? 'medium', context_length: 8192 } };
+        reasoning_effort: c.reasoning ?? this.profileReasoning(c.profile), context_length: 8192 } };
   }
   private emit(c: Conversation, event: GatewayEvent) {
     this.dispatch({ session_id: c.id, profile: c.profile, seq: ++c.seq, execution_generation: c.generation,
@@ -737,6 +825,7 @@ export class DemoBackend {
         const description = String(p.description ?? '');
         this.roster.push([name, name, description]);
         this.profileState.set(name, { model, provider, description, metaRev: 0 });
+        this.configLogs.ensure(name, model);
         this.memoryState.set(name, { memory: [], profile: [], memoryMtime: now(), profileMtime: now(), skills: [] });
         if (typeof p.soul === 'string' && p.soul) this.soulDocs.set(name, p.soul);
         const chat = conversation('bot-' + name, name, [], name, true);
@@ -766,6 +855,7 @@ export class DemoBackend {
         if (p.soul !== undefined) applied.soul = true;
         if (typeof p.model === 'string' && typeof p.provider === 'string') {
           state.model = p.model; state.provider = p.provider; applied.model = true;
+          this.configLogs.setPath(name, 'model', p.model);
         }
         if (p.ui_meta && typeof p.ui_meta === 'object' && !Array.isArray(p.ui_meta)) {
           const expected = p.ui_meta_expected_revisions && typeof p.ui_meta_expected_revisions === 'object'
@@ -880,7 +970,8 @@ export class DemoBackend {
       case 'complete.slash': return { items: [] };
       case 'config.get': {
         if (p.key === 'approvals.mode' || p.key === 'approval_mode') {
-          return { value: this.approvalModes.get(profile) ?? 'smart' };
+          const approvals = this.configLogs.effective(profile).approvals;
+          return { value: isObjectRecord(approvals) ? approvals.mode ?? 'smart' : 'smart' };
         }
         if (p.key === 'service_tier') {
           if (typeof p.session_id !== 'string' || !p.session_id) return refusal('invalid_params');
@@ -889,13 +980,13 @@ export class DemoBackend {
         }
         if (p.key !== 'reasoning') return unavailable();
         const c = typeof p.session_id === 'string' ? this.chats.get(p.session_id) : undefined;
-        return { value: c?.reasoning ?? this.reasoning.get(profile) ?? 'medium' };
+        return { value: c?.reasoning ?? this.profileReasoning(profile) };
       }
       case 'config.set': {
         if (p.key === 'approvals.mode' || p.key === 'approval_mode') {
           const raw = typeof p.value === 'string' ? p.value.trim().toLowerCase() : '';
           if (raw !== 'manual' && raw !== 'smart' && raw !== 'off') return refusal('invalid_params');
-          this.approvalModes.set(profile, raw);
+          this.configLogs.setPath(profile, 'approvals.mode', raw);
           return { key: 'approvals.mode', value: raw };
         }
         if (p.key === 'fast') {
@@ -909,7 +1000,7 @@ export class DemoBackend {
         }
         if (p.key !== 'reasoning') return unavailable();
         const value = typeof p.value === 'string' ? p.value : unavailable();
-        this.reasoning.set(profile, value);
+        this.configLogs.setPath(profile, 'agent.reasoning_effort', value);
         if (typeof p.session_id === 'string') {
           const c = this.chat(p.session_id);
           c.reasoning = value;
@@ -1095,7 +1186,8 @@ export class DemoBackend {
       }
     }
     const bodyProfile = typeof body.profile === 'string' && body.profile ? body.profile : undefined;
-    const state = this.learningState(bodyProfile ?? params.get('profile') ?? 'default');
+    const targetProfile = bodyProfile ?? params.get('profile') ?? 'default';
+    const state = this.learningState(targetProfile);
     const id = typeof body.id === 'string' ? body.id : '';
     if (!id) throw learningHttpError(400, 'id is required');
     if (method === 'DELETE') {
@@ -1140,7 +1232,7 @@ export class DemoBackend {
       if (at < 0) throw learningHttpError(400, 'memory node id is stale — refresh the graph');
       entries[at] = content;
       const total = memoryCharCount(entries.join(DEMO_MEMORY_DELIMITER));
-      const limit = DEMO_MEMORY_LIMITS[card.source];
+      const limit = this.configLogs.memoryLimit(targetProfile, card.source);
       if (total > limit) {
         throw learningHttpError(400,
           `Replacement would put memory at ${demoFormatInt(total)}/${demoFormatInt(limit)} chars. Shorten the new content.`);
@@ -1185,24 +1277,8 @@ export class DemoBackend {
     if (route.startsWith('/api/plugins/kanban/')) return this.kanban.http(route, method, params, init);
     const system = this.systemHttp(route, method, params, init);
     if (system !== undefined) return json(system);
-    if (method === 'PUT' && route === '/api/config') {
-      const body = init?.body ? JSON.parse(String(init.body)) as {
-        config?: {
-          agent?: { reasoning_effort?: unknown }; approvals?: { mode?: unknown };
-          bot_desktop?: { auto_start?: unknown };
-        };
-      } : undefined;
-      const raw = body?.config?.agent?.reasoning_effort;
-      if (typeof raw === 'string' || typeof raw === 'boolean') this.reasoning.set(profile, String(raw));
-      const modeRaw = body?.config?.approvals?.mode;
-      if (typeof modeRaw === 'string') {
-        const mode = modeRaw.trim().toLowerCase();
-        if (mode === 'manual' || mode === 'smart' || mode === 'off') this.approvalModes.set(profile, mode);
-      }
-      const autoStart = body?.config?.bot_desktop?.auto_start;
-      if (typeof autoStart === 'boolean') this.botDesktopAutoStart.set(profile, autoStart);
-      return json({ ok: true });
-    }
+    const configLogs = this.configLogsHttp(route, method, params, init);
+    if (configLogs !== undefined) return json(configLogs);
     if (method !== 'GET' && /^\/api\/cron\/jobs\//.test(route)) return json(this.cronWrite(route, params, init));
     if (route === '/api/skills') {
       if (method === 'GET') return json(this.skillCatalog(profile));
@@ -1317,15 +1393,6 @@ export class DemoBackend {
       case '/api/cron/jobs': return json(profile === 'all' ? this.jobs.map(j => this.jobRecord(j))
         : this.jobs.filter(j => j.profile === profile).map(j => this.jobRecord(j)));
       case '/api/cron/delivery-targets': return json({ targets: [] });
-      case '/api/config': return json({
-        agent: { reasoning_effort: this.reasoning.get(profile) ?? 'medium' },
-        approvals: { mode: this.approvalModes.get(profile) ?? 'smart' },
-        bot_desktop: { auto_start: this.botDesktopAutoStart.get(profile) ?? false },
-        memory: {
-          memory_enabled: true, user_profile_enabled: true,
-          memory_char_limit: DEMO_MEMORY_LIMITS.memory, user_char_limit: DEMO_MEMORY_LIMITS.profile,
-        },
-      });
       case '/api/env': return json({});
       case '/api/providers/oauth': return json({ providers: [] });
     }
