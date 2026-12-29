@@ -174,11 +174,11 @@ assert.equal(batchPrompt.promptDeferred, true);
 assert.equal(batchPrompt.promptBatch, true);
 assert.equal(batchLive.promptDeferred, true);
 assert.equal(batchLive.promptBatch, true);
-// this device's own first-send bubble (same submission id) is not duplicated; its text stays until history replaces it
+// An optimistic first member becomes the joined prompt rather than hiding the other sends.
 const ownBatch: Mine = { t: 'mine', key: 'desk-batch', text: 'first send', done: false, after: 10 };
 const ownBatchTail = frameTail([ownBatch], 'adm-batch', 'message.start', batchPayload, 105, 10);
 assert.equal(ownBatchTail.filter((x) => x.t === 'mine').length, 1);
-assert.equal((ownBatchTail.find((x) => x.t === 'mine') as Mine).text, 'first send');
+assert.equal((ownBatchTail.find((x) => x.t === 'mine') as Mine).text, batchPayload.user_text);
 const ownBatchDone = completeTail(ownBatchTail, 'adm-batch', { text: 'Answered both.' });
 const storedBatchUser: TranscriptMessage = {
   row_id: 31, role: 'user', text: '> quoted line\n\nfirst send\n\nsecond send',
@@ -267,7 +267,7 @@ const batchStart = {
   user_prompt_deferred: true, user_prompt_batch: true,
 };
 const batchPending = [
-  { input_id: 'batch-A', admission_id: 'adm-batch-A', status: 'started', execution_generation: 7, text: 'A\n\nB' },
+  { input_id: 'batch-A', admission_id: 'adm-batch-A', status: 'started', execution_generation: 7, text: 'A' },
   { input_id: 'batch-B', admission_id: 'adm-batch-B', status: 'started', execution_generation: 7, text: 'B' },
 ] as const;
 const batchStoredPage: TranscriptMessage[] = [
@@ -297,6 +297,21 @@ assert.equal((pendingFirst.find((x) => x.t === 'mine') as Mine).text, 'A\n\nB');
 pendingFirst = frameTail(pendingFirst, 'adm-batch-A', 'message.start', batchStart, 201, 10, 7);
 assert.equal(pendingFirst.filter((x) => x.t === 'mine').length, 1);
 assert.equal(pendingFirst.filter((x) => x.t === 'live').length, 1);
+assert.equal((pendingFirst.find((x) => x.t === 'mine') as Mine).text, batchStart.user_text);
+// Reconnect with only individual pending rows: retain every text and attachment even without a stored reply.
+const attached = pendingTail([], [batchPending[0], { ...batchPending[1], text: 'B\n@file:/tmp/b.txt' }] as never, []);
+const noHistory = settleTail(completeTail(attached, 'adm-batch-A', { unsaved: 'disk', text: 'reply' }), [], new Set(), true);
+const combined = noHistory.find((x): x is Mine => x.t === 'mine');
+assert.equal(combined?.text, 'A\n\nB');
+assert.equal(combined?.attachments?.[0].name, 'b.txt');
+const localHead: Mine = { t: 'mine', key: 'batch-A', text: 'A', done: false, after: 10, reserved: true };
+for (const pendingFirst of [true, false]) {
+  let state: Tail[] = [localHead];
+  if (pendingFirst) state = pendingTail(state, batchPending as never, []);
+  state = frameTail(state, 'adm-batch-A', 'message.start', { ...batchStart, user_text: 'A\n\nB (public)' }, 201, 10, 7);
+  if (!pendingFirst) state = pendingTail(state, batchPending as never, []);
+  assert.deepEqual(state.flatMap(x => x.t === 'mine' && !x.reserved ? [x.text] : []), ['A\n\nB (public)']);
+}
 // A late pending snapshot after the stored row exists adds no member bubble.
 assert.ok(!pendingTail([], batchPending as never, batchStoredPage).some((x) => x.t === 'mine'));
 // local subset: this device holds a member bubble; the joined head absorbs it once pending names it.
@@ -334,7 +349,7 @@ assert.ok(mixedTail.some((x) => x.t === 'mine' && x.key === 'batch-C'), 'a diffe
 const resumeSnap = {
   replay_epoch: 'r-batch', last_sequence: 30, running: true, execution_generation: 7, revision: 1,
   pending: [
-    { input_id: 'batch-A', admission_id: 'adm-batch-A', status: 'started', execution_generation: 7, text: 'A\n\nB',
+    { input_id: 'batch-A', admission_id: 'adm-batch-A', status: 'started', execution_generation: 7, text: 'A',
       ref: { session_id: 's', profile_id: 'bot' }, sequence: 1, authority_epoch: 1, outcome: null },
     { input_id: 'batch-B', admission_id: 'adm-batch-B', status: 'started', execution_generation: 7, text: 'B',
       ref: { session_id: 's', profile_id: 'bot' }, sequence: 2, authority_epoch: 1, outcome: null },

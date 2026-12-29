@@ -2,7 +2,7 @@ import type { GatewayEvent } from '../../hermes/vendor/gateway-events';
 import type { CanonicalPendingAdmission, CanonicalSnapshot, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import { splitAttachments, type Attachment } from '../chat/logic/attachments';
 import type { Confirmation } from '../chat/logic/submission';
-import { claimPending, pendingBatch, queueCompletion, storedSubmissions, type CommandItem } from '../chat/logic/thread';
+import { claimPending, pendingBatch, pendingBatchContent, queueCompletion, storedSubmissions, type CommandItem } from '../chat/logic/thread';
 import { liveFrame, newLive, type Live, type Loose } from './live-turn';
 import { liveStatusText } from './live-status';
 
@@ -69,7 +69,13 @@ export function frameTail(tail: Tail[], id: string | undefined, type: string, p:
     if (prompt) {
       const at = tail.findIndex((x) => x.t === 'mine' && x.key === prompt.key);
       const existing = at < 0 ? undefined : tail[at];
-      if (existing?.t === 'mine' && existing.peer && !existing.admission) {
+      if (existing?.t === 'mine' && prompt.promptBatch) {
+        // The head can be a local reservation or a started row seen before the joined start frame.
+        result = tail.slice();
+        result[at] = { ...existing, text: prompt.text, attachments: prompt.attachments ?? existing.attachments,
+          admission: id, gen: prompt.gen ?? existing.gen, promptBatch: true, promptDeferred: true,
+          reserved: false, wire: undefined };
+      } else if (existing?.t === 'mine' && existing.peer && !existing.admission) {
         result = tail.map((x, i) => i === at ? { ...existing, admission: prompt.admission,
           ...(prompt.gen !== undefined && { gen: prompt.gen }) } : x);
       } else if (!existing && !tail.some((x) => x.t === 'sent' && (x.submission === prompt.key || x.key === prompt.key))) {
@@ -132,10 +138,14 @@ export function pendingTail(tail: Tail[], pending: Partial<CanonicalPendingAdmis
     if (batch.followers.has(key)) continue;
     const i = next.findIndex((x) => x.t === 'mine' && x.key === key);
     const local = next[i];
-    const batchHead = batch.heads.has(key);
+    const members = batch.members.get(key);
+    const batchHead = !!members;
     const gen = typeof p.execution_generation === 'number' ? p.execution_generation : undefined;
+    const joined = members && members.length > 1 && !(local?.t === 'mine' && local.promptBatch)
+      ? pendingBatchContent(members, id => tail.find((x): x is Mine => x.t === 'mine' && x.key === id))
+      : undefined;
     const headFields = batchHead ? {
-      ...(gen !== undefined && { gen }), promptBatch: true, promptDeferred: true,
+      ...joined, ...(gen !== undefined && { gen }), promptBatch: true, promptDeferred: true, wire: undefined,
     } : {};
     if (p.status === 'queued' || p.steering) {
       if (local?.t === 'mine' && !local.peer) next[i] = { ...local, problem: undefined, held: false, reserved: true };
@@ -150,7 +160,7 @@ export function pendingTail(tail: Tail[], pending: Partial<CanonicalPendingAdmis
       continue;
     }
     if (local?.t !== 'mine' && admission && next.some((x) => x.t === 'mine' && x.peer && x.admission === admission)) continue;
-    const { text, attachments } = splitAttachments(typeof p.text === 'string' ? p.text : '');
+    const { text, attachments = [] } = joined ?? splitAttachments(typeof p.text === 'string' ? p.text : '');
     if (local?.t === 'mine') next.splice(i, 1);
     else if ((!text && !attachments.length) || next.some((x) => x.t === 'sent' && x.submission === key)
       || rows.some((r) => r.role === 'user' && storedSubmissions(r).includes(key))) continue;

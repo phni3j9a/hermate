@@ -224,7 +224,7 @@ export function pendingBatch<T extends {
     const rows = groups.get(p.execution_generation);
     if (rows) rows.push(p); else groups.set(p.execution_generation, [p]);
   }
-  const heads = new Set<string>(), followers = new Set<string>();
+  const members = new Map<string, T[]>(), followers = new Set<string>();
   const headByAdmission = new Map<string, string>();
   for (const [generation, rows] of groups) {
     const knownHead = rows.find((r) => typeof r.admission_id === 'string' && knownHeadAdmissions.has(r.admission_id));
@@ -232,14 +232,26 @@ export function pendingBatch<T extends {
     const head = knownHead ?? (rows.length > 1 ? rows[0] : undefined);
     const headId = head && typeof head.input_id === 'string' ? head.input_id : undefined;
     const headAdmission = head && typeof head.admission_id === 'string' ? head.admission_id : undefined;
-    if (headId) heads.add(headId);
+    if (headId) members.set(headId, rows);
     for (const r of rows) {
       if (r === head) continue;
       if (typeof r.input_id === 'string') followers.add(r.input_id);
       if (headAdmission && typeof r.admission_id === 'string') headByAdmission.set(r.admission_id, headAdmission);
     }
   }
-  return { heads, followers, headByAdmission };
+  return { members, followers, headByAdmission };
+}
+// A pending snapshot has the original text of each reservation, not the joined message.start body.
+export function pendingBatchContent(rows: readonly { text?: unknown; input_id?: unknown }[],
+  local: (id: string) => { text: string; attachments?: Attachment[] } | undefined) {
+  const parts = rows.map(row => {
+    const own = local(str(row.input_id));
+    const part = splitAttachments(str(row.text));
+    return { text: part.text || own?.text, attachments: own?.attachments?.length ? own.attachments : part.attachments };
+  });
+  const text = parts.map(part => part.text).filter(Boolean).join('\n\n');
+  const attachments = parts.flatMap(part => part.attachments).map((a, index) => ({ ...a, id: `${a.kind}:${index}` }));
+  return { text, ...(attachments.length && { attachments }) };
 }
 function pendingUsers(items: ThreadItem[], pending: Wire[]) {
   const batch = pendingBatch(pending);
@@ -253,19 +265,27 @@ function pendingUsers(items: ThreadItem[], pending: Wire[]) {
     if (!id || p.automation || p.display_kind === 'hidden' || batch.followers.has(id)) continue;
     const index = next.findIndex((i) => i.type === 'user' && (i.submissionId === id || i.submissionIds?.includes(id)));
     const local = next[index];
-    if (local?.type === 'user' && !local.reserved && local.status === 'sent') continue;
+    const members = batch.members.get(id);
+    const joined = members && pendingBatchContent(members, key => {
+      const item = items.find(i => i.type === 'user' && i.submissionId === key);
+      return item?.type === 'user' ? item : undefined;
+    });
+    if (local?.type === 'user' && !local.reserved && local.status === 'sent') {
+      if (joined && !local.id.startsWith('row:') && !local.id.startsWith('snapshot:')) next[index] = { ...local, ...joined };
+      continue;
+    }
     if (p.status === 'queued' || p.steering) {
       if (local?.type === 'user') next[index] = { ...local, status: 'sent', reserved: true };
       continue;
     }
     if (p.status && p.status !== 'started') continue;
-    const { text, attachments } = splitAttachments(str(p.text));
+    const { text, attachments = [] } = joined ?? splitAttachments(str(p.text));
     if (!local && !(text || attachments.length)) continue;
     if (local) next.splice(index, 1);
     // message.start precedes the owner's started snapshot. Insert before that assistant, even on retry.
     const turn = next.findIndex((i) => i.type === 'assistant' && i.admissionId === p.admission_id);
     next.splice(turn < 0 ? next.length : turn, 0, local?.type === 'user'
-      ? { ...local, status: 'sent', reserved: false }
+      ? { ...local, ...joined, status: 'sent', reserved: false }
       : { type: 'user', id, submissionId: id, text, status: 'sent', ...(attachments.length && { attachments }) });
   }
   return next;
