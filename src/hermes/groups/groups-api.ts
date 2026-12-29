@@ -1,7 +1,12 @@
 import { uuid } from '../../features/chat/logic/api';
 import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../transport/client';
-import type { GroupsAttachmentUploadParams, RoomAttachment, RpcMethods, RoomMember, Room, RoomContext, CanonicalRoomAttemptParams } from '../vendor/gateway-contract.generated';
+import type {
+  CanonicalRoomAttemptParams, GroupsAttachmentUploadParams, GroupsMembersUpdateParams, GroupsRenameResult,
+  RpcMethods, Room, RoomAttachment, RoomContext, RoomMember,
+} from '../vendor/gateway-contract.generated';
 
+// Capability/selection helpers stay pure in the feature layer; re-export the gates for API consumers.
+export { canEditGroupMembers, groupRoomBusy, groupSeatableProfiles, groupSupportsMemberEdit } from '../../features/groups/group-view';
 export type Attempt = Omit<CanonicalRoomAttemptParams, 'profile' | 'room_id'>;
 export const rosterWarning = 'テスト中は hermate-test 以外のエージェントを含むグループには書き込めません';
 export class GroupRosterError extends Error {
@@ -62,6 +67,16 @@ export function groupsApi(client: Pick<HermesClient, 'readRpc' | 'writeRpc'>, pr
     async create(name: string, members: RoomMember[], room_id = uuid()) {
       checkRoster(members);
       return write('groups.create', { room_id, name: name.trim(), members });
+    },
+    /** Full replacement roster; pass the same eventId when retrying the same edit. */
+    async updateMembers(room: Room, members: RoomMember[], eventId = uuid()): Promise<GroupsRenameResult> {
+      checkRoster(members);
+      const params: Omit<GroupsMembersUpdateParams, 'profile'> = {
+        room_id: room.room_id, event_id: eventId, expected_revision: room.revision, members,
+      };
+      const result = await write('groups.members.update', params);
+      checkRoster(result.room.members);
+      return result;
     },
     async upload(room: Room, file: Omit<GroupsAttachmentUploadParams, 'room_id' | 'profile'>) {
       checkRoster(room.members);

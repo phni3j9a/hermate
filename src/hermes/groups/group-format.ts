@@ -4,6 +4,53 @@ import type { Attempt, ManifestEntry } from './groups-api';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 export const memberName = (m?: RoomMember) => m?.display_name || m?.handle || m?.profile || m?.member_id || 'エージェント';
+
+/** What a `room.members_changed` event says in the conversation, using names from both rosters. */
+export function membersChangedText(payload: Record<string, unknown>): string {
+  const previous = Array.isArray(payload.previous_members) ? (payload.previous_members as RoomMember[]) : [];
+  const current = Array.isArray(payload.members) ? (payload.members as RoomMember[]) : [];
+  const key = (member: RoomMember) => String(member?.member_id ?? member?.profile ?? member?.handle ?? '');
+  const before = new Map(previous.map((member) => [key(member), member]));
+  const after = new Map(current.map((member) => [key(member), member]));
+  const added = current.filter((member) => !before.has(key(member))).map(memberName);
+  const removed = previous.filter((member) => !after.has(key(member))).map(memberName);
+  if (added.length && removed.length) return `メンバーを変更しました（追加: ${added.join('、')} / 削除: ${removed.join('、')}）`;
+  if (added.length) return `メンバーに ${added.join('、')} を追加しました`;
+  if (removed.length) return `メンバーから ${removed.join('、')} を外しました`;
+  return 'メンバーを変更しました';
+}
+
+const MEMBER_EDIT_REASONS = new Set([
+  'room_membership_busy', 'room_membership_conflict', 'room_membership_identity', 'room_membership_lead',
+  'room_membership_peer', 'runtime_coordination_required', 'permission_denied', 'profile_mismatch', 'invalid_params',
+]);
+
+/** The gateway's structured refusal reason (`error.data.reason`) when present. */
+export function groupErrorReason(error: unknown): string {
+  if (!error || typeof error !== 'object') return '';
+  const data = (error as { data?: { reason?: unknown } | null }).data;
+  if (data && typeof data.reason === 'string') return data.reason;
+  const message = (error as { message?: unknown }).message;
+  return typeof message === 'string' && MEMBER_EDIT_REASONS.has(message) ? message : '';
+}
+
+const MEMBER_EDIT_MESSAGES: Record<string, string> = {
+  room_membership_busy: 'グループで作業中です。完了するか停止してから、メンバーを変更してください。',
+  room_membership_conflict: 'グループの内容が更新されました。最新の状態を読み込んで、メンバーを選び直してください。',
+  room_membership_identity: 'メンバーの情報が重なっているか、変更できない部分があります。最新の状態を読み込んで、選び直してください。',
+  room_membership_lead: 'リーダーは外せません。先に「指名がないときの回答者」でリーダーを変更してください。',
+  room_membership_peer: '別のゲートウェイのメンバーは、この画面では変更できません。',
+  runtime_coordination_required: 'このグループを管理するゲートウェイが起動していません。起動してからもう一度お試しください。',
+  permission_denied: 'このグループのメンバーを変更する権限がありません。',
+  profile_mismatch: 'プロフィールが一致しません。接続し直してからもう一度お試しください。',
+  invalid_params: 'メンバーの指定が正しくありません。選び直してからもう一度お試しください。',
+};
+
+/** User-facing Japanese copy for a member-update failure; never leaks protocol strings. */
+export function groupMemberEditError(error: unknown): string {
+  return MEMBER_EDIT_MESSAGES[groupErrorReason(error)]
+    ?? 'グループのメンバーを保存できませんでした。もう一度お試しください。';
+}
 export const isLead = (m?: RoomMember, ctx?: RoomContext | null) =>
   !!m?.member_id && ctx?.routing === 'lead' && ctx.lead_member_id === m.member_id;
 export const routingLabel = (routing: RoomContext['routing'], member?: RoomMember) =>
@@ -85,7 +132,8 @@ export function timeline(events: RoomEvent[], members: RoomMember[]) {
         item.tools = [...pending.get(owner)!.tools.values()];
         pending.delete(owner);
       }
-    } else if (e.kind === 'room.assignment')
+    } else if (e.kind === 'room.members_changed') body = membersChangedText(p);
+    else if (e.kind === 'room.assignment')
       body = `${memberName(members.find((m) => m.member_id === p.lead_member_id))} が ${names || '全員'} に依頼`;
     else if (e.kind === 'room.routed') body = `${names || '全員'} に依頼`;
     else if (e.kind === 'room.activity' && p.status === 'bounded') body = '発言数の上限に達しました';
