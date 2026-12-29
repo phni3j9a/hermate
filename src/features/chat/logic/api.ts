@@ -337,7 +337,7 @@ export const setArchived = (t: ChatTransport, id: string, archived: boolean, f?:
 export const deleteSession = (t: ChatTransport, id: string, f?: Fence, profile = chatProfile()) =>
   mutateSession(t, id, 'delete', {}, f, undefined, profile);
 /**
- * A lost answer leaves the outcome 'uncertain' and is never resent here. v0.23.6 `prompt.receipt` needs the
+ * A lost answer leaves the outcome 'uncertain' and is never resent here. v1.1.2 `prompt.receipt` needs the
  * admission_id that answer carried, so the user's explicit retry replays the SAME submission_id instead: the
  * server dedupes it to the existing admission (persistence/authority/admissions.py `admit`, "exact replay").
  * logic/submission.ts confirms such an outcome after a reconnect (pending input_id, else prompt.receipt).

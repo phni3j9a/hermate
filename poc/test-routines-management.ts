@@ -10,7 +10,7 @@ import {
 import { cronJobOfWrite, HermesClient, isTestHttpWrite, TEST_PROFILE } from '../src/hermes/transport/client';
 import { GatewaySession } from '../src/hermes/transport/session';
 
-// ---------------------------------------------------------------- the job record (v0.23.6 HTTP shape)
+// ---------------------------------------------------------------- the job record (v1.1.2 HTTP shape)
 const job = {
   id: 'abc123', name: '[bot:hermate-test] 朝のブリーフィング', prompt: '今日の予定を。', profile: 'hermate-test',
   schedule: { kind: 'cron', expr: '0 7 * * *', display: '0 7 * * *' }, schedule_display: '0 7 * * *',
@@ -164,7 +164,7 @@ const put = (calls: Call[]) => calls.filter((c) => c[0] === 'PUT');
   assert.equal(r.nextRunAt, Date.parse('2026-12-10T15:00:00+09:00'), 'the next run Hermes recomputed');
 }
 {
-  // a schedule string with `repeat` and a zone / grace would 500 on v0.23.6 (unparsed schedule): the limit goes second
+  // a schedule string with `repeat` and a zone / grace would 500 on v1.1.2 (unparsed schedule): the limit goes second
   const { client, calls } = fake({ [LIST]: [job], [PUT]: (_p: string, init?: RequestInit) => ({ ...job, ...JSON.parse(String(init?.body)).updates, schedule: job.schedule }) });
   await updateRoutine(client, base, { ...form, schedule: '0 8 * * *', repeat: 5, timezone: 'Europe/Paris' });
   assert.deepEqual(put(calls).map((c) => JSON.parse(String(c[2]?.body))), [

@@ -1,5 +1,5 @@
 // bun poc/test-attachments-dictation.ts — Phase 2B (D-ChatRich attachments, D-ChatDictate dictation) on fakes: limits
-// and labels, the Hermes v0.23.6 staging flow (image.attach_bytes / file-upload + file.attach / prompt.submit
+// and labels, the Hermes v1.1.2 staging flow (image.attach_bytes / file-upload + file.attach / prompt.submit
 // attachments), attachments named by stored rows, transcription, and the TEST_PROFILE_ONLY HTTP guard.
 import assert from 'node:assert/strict';
 import { installFormDataPatch } from '../node_modules/expo/src/winter/FormData';

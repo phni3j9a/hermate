@@ -1,5 +1,5 @@
 // D-ChatDictate without React Native: a finished recording → `POST /api/audio/transcribe?profile=` (Hermes
-// v0.23.6 hermes_cli/web_routers/audio.py) → words for the input box. Speech-to-text only; no voice chat.
+// v1.1.2 hermes_cli/web_routers/audio.py) → words for the input box. Speech-to-text only; no voice chat.
 import { AUDIO_TRANSCRIBE_PATH, type HermesClient } from '../../../hermes/transport/client';
 
 export type DictateTransport = Pick<HermesClient, 'requestHttp'> & Partial<Pick<HermesClient, 'writeRpc'>>;

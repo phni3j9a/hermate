@@ -1,5 +1,5 @@
 // Routines (Hermes cron jobs) in words: the `[bot:<profile>] <title>` naming of Hermes Desktop (cron.tsx), the
-// schedule strings cron/jobs.py parse_schedule accepts (v0.23.6) with their Japanese summaries, repeat limits,
+// schedule strings cron/jobs.py parse_schedule accepts (v1.1.2) with their Japanese summaries, repeat limits,
 // delivery targets and the run history. Pure TS (no React Native) so `bun poc/test-routines-inbox.ts` checks it.
 
 // ---------------------------------------------------------------- naming
@@ -142,7 +142,7 @@ export const timedFreq = (f: Freq) => f === 'daily' || f === 'weekdays' || f ===
 export const repeatableFreq = (f: Freq) => f !== 'once' && f !== 'advanced';
 
 /**
- * The schedule string for `cron.manage add`. A one-off is `in <n><unit>`: v0.23.6 reads a bare `30m` as a
+ * The schedule string for `cron.manage add`. A one-off is `in <n><unit>`: v1.1.2 reads a bare `30m` as a
  * recurring interval (cron/jobs.py parse_schedule), so the mock's `30m` would never stop.
  */
 export function composeSchedule(d: ScheduleDraft): string {
