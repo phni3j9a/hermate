@@ -26,9 +26,9 @@ import { ToggleRow } from '../settings/rows';
 import { syncBotMutes, syncPushPrefs, usePush } from './use-push';
 
 const PLUGIN_COMMANDS = [
-  'hermes plugins install hermes-mobile-app-connector',
-  'hermes plugins enable hermes-mobile-app-connector',
-  'hermes gateway restart --detach',
+  { label: 'インストール（未導入の場合のみ）', command: 'hermes plugins install hermes-mobile-app-connector' },
+  { label: '有効化', command: 'hermes plugins enable hermes-mobile-app-connector' },
+  { label: 'Gateway の再起動', command: 'hermes gateway restart --detach' },
 ];
 
 const ERROR_TEXT: Partial<Record<PushError, string>> = {
@@ -59,7 +59,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const [stopped, setStopped] = useState(false);
   const [askUnpair, setAskUnpair] = useState(false);
   const [test, setTest] = useState<Test>('idle');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const [muteError, setMuteError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -83,11 +83,11 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const delivery = pushDeliveryRows(viewInput);
   const broken = phase === 'off' && (!!creds || !!error);
 
-  const copy = () => {
-    void Clipboard.setStringAsync(PLUGIN_COMMANDS.join(' && ')).then(() => {
-      setCopied(true);
+  const copy = (command: string) => {
+    void Clipboard.setStringAsync(command).then(() => {
+      setCopied(command);
       clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 1500);
+      timer.current = setTimeout(() => setCopied(null), 1500);
     }, () => {});
   };
   const sendTest = () => {
@@ -160,18 +160,21 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
 
             {phase === 'plugin' ? (
               <View style={{ gap: 10 }}>
-                <Text style={para}>{'Hermes Agent v1.1.2 では通常、通知用のプラグインは自動でインストールされます。サーバーで hermes plugins list を確認し、未導入または無効なら次の手順で有効にして Gateway を再起動してください。'}</Text>
-                <View style={{ borderRadius: 14, backgroundColor: theme.surface, paddingVertical: 4, paddingRight: 4, paddingLeft: 14,
-                  flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Text style={{ flex: 1, minWidth: 0, paddingVertical: 8, ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>
-                    {PLUGIN_COMMANDS.join('\n\n')}
-                  </Text>
-                  <Tap accessibilityLabel={copied ? 'コピーしました' : 'コマンドをコピー'} onPress={copy}
-                    style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-                    {copied ? <AppIcon name="check" size={18} strokeWidth={2.6} color={theme.green} />
-                      : <AppIcon name="copy" size={18} strokeWidth={2} color={theme.fg2} />}
-                  </Tap>
-                </View>
+                <Text style={para}>{'Hermes Agent v1.1.2 では通常、通知用プラグインは自動でインストールされます。サーバーで hermes plugins list を確認し、導入済みなら有効化から始めてください。'}</Text>
+                {PLUGIN_COMMANDS.map(({ label, command }) => (
+                  <View key={command} style={{ borderRadius: 14, backgroundColor: theme.surface, paddingVertical: 8, paddingRight: 4, paddingLeft: 14,
+                    flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Text style={note}>{label}</Text>
+                      <Text style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>{command}</Text>
+                    </View>
+                    <Tap accessibilityLabel={copied === command ? 'コピーしました' : `${label}のコマンドをコピー`} onPress={() => copy(command)}
+                      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                      <AppIcon name={copied === command ? 'check' : 'copy'} size={18} strokeWidth={copied === command ? 2.6 : 2}
+                        color={copied === command ? theme.green : theme.fg2} />
+                    </Tap>
+                  </View>
+                ))}
                 <View style={{ flexDirection: 'row' }}>
                   <MainButton label="もう一度確認" icon="refresh-cw" tone="secondary" height={48} onPress={push.recheck} style={{ flex: 1 }} />
                 </View>
