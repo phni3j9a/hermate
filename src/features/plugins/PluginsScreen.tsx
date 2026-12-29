@@ -300,7 +300,7 @@ export function PluginsScreen({ navigation, route }: RootScreenProps<'Plugins'>)
         ) : null}
         {restartNotice ? (
           <Notice tone="warn" text={restartNotice.text} action={restartNotice.actionLabel}
-            onAction={() => navigation.navigate('ServerSystem')} style={{ marginBottom: 8 }} />
+            onAction={openSystem} style={{ marginBottom: 8 }} />
         ) : null}
         {checkNotice ? <Notice tone={checkNotice.tone} text={checkNotice.text} style={{ marginBottom: 8 }} /> : null}
         {opNotice ? <Notice tone={opNotice.tone} text={opNotice.text} style={{ marginBottom: 8 }} /> : null}
@@ -360,6 +360,9 @@ export function PluginsScreen({ navigation, route }: RootScreenProps<'Plugins'>)
                         <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 7, backgroundColor: theme.blue_t }}>
                           <Text style={{ ...fontStyle('700'), fontSize: 11, lineHeight: 16, color: theme.blue }}>更新あり</Text>
                         </View>
+                      ) : null}
+                      {row.key && Object.hasOwn(restarts, row.key) ? (
+                        <Text style={{ ...fontStyle('700'), fontSize: 12, lineHeight: 18, color: theme.warn }}>反映には再起動が必要です</Text>
                       ) : null}
                       {!row.key ? (
                         <Text style={{ ...fontStyle('400'), fontSize: 11, lineHeight: 16, color: theme.fg2 }}>読み取り専用</Text>

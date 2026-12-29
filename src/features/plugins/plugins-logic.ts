@@ -27,19 +27,13 @@ export interface PluginRowView {
   description: string;
   /** `bundled` | `user` | `git` | `entrypoint` (or an unknown future source). */
   source: string;
-  status: string;
   /** ON only when the gateway says `status === 'enabled'` (never inferred from a missing disable). */
   enabled: boolean;
-  portable: boolean;
-  hasDesktopHalf: boolean;
   catalogName: string | null;
   installedSource: string | null;
   installDir: string | null;
   installedSha: string | null;
-  catalogSha: string | null;
-  catalogVersion: string | null;
   updateAvailable: boolean;
-  updateTarget: string | null;
   pinnedSha: string | null;
   settingsSchema: PluginSettingField[];
   raw: AgentPluginRow;
@@ -84,7 +78,6 @@ export function normalizePluginRow(row: AgentPluginRow, index = 0): PluginRowVie
   const key = rawPluginKey(row);
   const name = nonEmpty(row.name) ?? key ?? '名前なし';
   const version = nonEmpty(row.version) ?? '';
-  const status = nonEmpty(row.status) ?? '';
   return {
     id: key ?? `legacy:${index}`,
     name,
@@ -92,18 +85,12 @@ export function normalizePluginRow(row: AgentPluginRow, index = 0): PluginRowVie
     version,
     description: typeof row.description === 'string' ? row.description.trim() : '',
     source: nonEmpty(row.source) ?? 'unknown',
-    status,
-    enabled: status === 'enabled',
-    portable: row.portable === true,
-    hasDesktopHalf: row.has_desktop_half === true,
+    enabled: row.status === 'enabled',
     catalogName: nonEmpty(row.catalog_name),
     installedSource: nonEmpty(row.installed_source),
     installDir: typeof row.install_dir === 'string' ? row.install_dir : null,
     installedSha: nonEmpty(row.installed_sha),
-    catalogSha: nonEmpty(row.catalog_sha),
-    catalogVersion: nonEmpty(row.catalog_version),
     updateAvailable: row.update_available === true,
-    updateTarget: nonEmpty(row.update_target),
     pinnedSha: nonEmpty(row.pinned_sha),
     settingsSchema: settingFields(row.settings_schema),
     raw: row,

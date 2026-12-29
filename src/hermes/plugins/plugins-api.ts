@@ -5,8 +5,7 @@
 // omitted profile as the connected authority, and `current`/empty as the serving profile. `pluginProfile`
 // refuses those aliases before any request, and TEST_PROFILE_ONLY stays enforced by writeRpc's profile guard
 // (plugins.manage is not a read-only method name, so every action including list/check goes through writeRpc).
-import type { HermesClient } from '../transport/client';
-import { TEST_PROFILE } from '../transport/client';
+import { isNanoHermes, TEST_PROFILE, type HermesClient, type HermesSnapshot } from '../transport/client';
 import { isOwnProfileAlias, UnsafeProfileTargetError } from '../transport/profile-guard';
 import { gatewayFailureKind } from '../vendor/gateway-failure';
 import {
@@ -16,7 +15,14 @@ import type {
   PluginCapabilityConsent, PluginsManageParams, PluginsManageResult, PluginCatalogLookupResult,
 } from '../vendor/gateway-contract.generated';
 
-export type PluginsClient = Pick<HermesClient, 'writeRpc'>;
+export type PluginsClient = Pick<HermesClient, 'writeRpc'> & { getSnapshot(): Pick<HermesSnapshot, 'kind'> };
+
+class UnsupportedPluginBackend extends Error {}
+
+// runtime.describe may identify nanoHermes between the screen opening and a confirmation.
+function requirePluginBackend(client: PluginsClient) {
+  if (isNanoHermes(client.getSnapshot())) throw new UnsupportedPluginBackend('nanoHermes ではプラグイン管理を利用できません。');
+}
 
 /** Clone / update / inspect / check / update_all / catalog lookup may outlast the 120 s default; name it so
  *  callers agree on the deadline (the channel's default is the same 120 s today, but not a promise). */
@@ -69,8 +75,10 @@ function targetParam(target: string, message = 'プラグインを特定でき�
 }
 
 type ManageParams = PluginsManageParams & { action: string; profile: string };
-const manage = (c: PluginsClient, params: ManageParams, timeoutMs?: number) =>
-  c.writeRpc<PluginsManageResult>('plugins.manage', { ...params }, timeoutMs);
+function manage(c: PluginsClient, params: ManageParams, timeoutMs?: number) {
+  requirePluginBackend(c);
+  return c.writeRpc<PluginsManageResult>('plugins.manage', { ...params }, timeoutMs);
+}
 
 /** `list` — installed plugins (bundled + user/git + entrypoints) for one profile. */
 export function listPlugins(c: PluginsClient, profile: string): Promise<PluginsManageResult> {
@@ -187,6 +195,7 @@ export function lookupCatalogPlugin(
 ): Promise<PluginCatalogLookupResult> {
   const value = typeof name === 'string' ? name.trim() : '';
   if (!value) throw new PluginInputError('カタログ名を入力してください。');
+  requirePluginBackend(c);
   return c.writeRpc<PluginCatalogLookupResult>('plugins.catalog.lookup', {
     name: value, profile: pluginProfile(profile),
   }, PLUGIN_LONG_TIMEOUT_MS);
@@ -241,6 +250,9 @@ function refusalMessage(raw: string): string | null {
 
 /** Classifies a failed plugins call. Unsupported (nano/old action) and auth/temporary failures stay distinct. */
 export function pluginFailureOf(error: unknown, fallback = 'プラグインを操作できませんでした。'): PluginFailure {
+  if (error instanceof UnsupportedPluginBackend) {
+    return { kind: 'unsupported', message: error.message, detail: null, code: null, reason: null };
+  }
   if (error instanceof PluginInputError) {
     return { kind: 'invalid', message: error.message, detail: null, code: null, reason: null };
   }

@@ -7,7 +7,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { listPlugins, pluginFailureOf, pluginProfile, type PluginFailure } from '../../hermes/plugins/plugins-api';
 import { isNanoHermesStatus, type ServerSystemStatus } from '../../hermes/system/system-api';
-import { accountKey } from '../../hermes/routines/routines-api';
+import { isNanoHermes } from '../../hermes/transport/client';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import type { PluginsManageResult } from '../../hermes/vendor/gateway-contract.generated';
 import { normalizePluginRows, type PluginRowView } from './plugins-logic';
@@ -34,7 +34,8 @@ export function usePlugins(profile: string): PluginsRemote {
   const client = useHermesClient();
   const snap = useAuthState();
   const connected = snap.state === 'connected';
-  const scope = `${accountKey(snap)}\n${profile}\nplugins`;
+  const knownNano = isNanoHermes(snap);
+  const scope = `${currentAccount().epoch}\n${snap.connectionId}\n${profile}`;
   const [raw, setRaw] = useState<PluginsManageResult | null>(() => cache.get(scope) ?? null);
   const [failure, setFailure] = useState<PluginFailure | null>(null);
   const [nano, setNano] = useState(false);
@@ -60,7 +61,7 @@ export function usePlugins(profile: string): PluginsRemote {
   const rows = useMemo(() => (raw ? normalizePluginRows(raw) : null), [raw]);
 
   const reload = useCallback(async (): Promise<PluginsManageResult | null> => {
-    if (scope !== currentScope.current) return null;
+    if (knownNano || scope !== currentScope.current) return null;
     const n = ++seq.current;
     const owner = currentAccount().epoch;
     const alive = () => n === seq.current && owner === currentAccount().epoch;
@@ -97,7 +98,7 @@ export function usePlugins(profile: string): PluginsRemote {
     } finally {
       if (alive()) setLoading(false);
     }
-  }, [client, profile, scope]);
+  }, [client, profile, scope, knownNano]);
 
   useFocusEffect(
     useCallback(() => {
@@ -125,5 +126,5 @@ export function usePlugins(profile: string): PluginsRemote {
     });
   }, []);
 
-  return { scope, rows, failure, nano, loading, refreshing, connected, reload, refresh, patch };
+  return { scope, rows, failure, nano: knownNano || nano, loading, refreshing, connected, reload, refresh, patch };
 }

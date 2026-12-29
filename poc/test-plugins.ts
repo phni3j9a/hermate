@@ -43,6 +43,7 @@ type Call = { method: string; params: Record<string, unknown>; timeout?: number 
 const calls: Call[] = [];
 let answer: (method: string, params: Record<string, unknown>) => unknown = () => ({ plugins: [] });
 const spy: PluginsClient = {
+  getSnapshot: () => ({ kind: 'hermes' }),
   writeRpc: async <T,>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number) => {
     calls.push({ method, params, timeout: timeoutMs });
     return answer(method, params) as T;
@@ -208,6 +209,11 @@ eq(pluginProfile('x'), 'x');
   await rejects(checkPlugins(guarded, 'research'), /Test authority required/);
   await rejects(lookupCatalogPlugin(guarded, 'research', 'moon-notes'), /Test authority required/);
   eq(rpcCalls.length, 2, 'no guarded write reached the gateway');
+  Object.assign(client, { snap: { ...client.getSnapshot(), kind: 'nanohermes' } });
+  const unsupported = (error: unknown) => pluginFailureOf(error).kind === 'unsupported';
+  assert.throws(() => updatePlugin(client, 'research', 'plugin'), unsupported);
+  assert.throws(() => lookupCatalogPlugin(client, 'research', 'moon-notes'), unsupported);
+  eq(rpcCalls.length, 2, 'a late runtime nanoHermes signal stops plugin calls');
   assert.throws(() => listPlugins(client, 'current'), (error: unknown) => error instanceof UnsafeProfileTargetError);
 }
 
