@@ -1,10 +1,3 @@
-// Bot Config (#293): schema-driven settings with search, typed fields, issues diagnostics, an unsaved diff
-// (secrets masked) and a separate Raw YAML tab that is only fetched/shown after useStepUp. Turning approvals off
-// from the form uses the same warning + step-up as ApprovalRow, and Raw saves warn that approvals are replaced.
-// Raw saves re-run useStepUp, ask for explicit confirmation, and leave conflict detection to saveRaw's re-GET.
-// Secret fields start masked/blank, reveal only through useStepUp, and re-mask in the background; fields whose
-// effective value would leak or was expanded from explicit config stay Raw-only. The whole body unmounts on blur,
-// account change or profile change so fetched effective values, raw YAML and typed secrets are discarded.
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, ScrollView, Text, TextInput, View } from 'react-native';
 import {
@@ -27,7 +20,7 @@ import { approvalOffBody, approvalOffTitle } from '../chat/logic/model-controls'
 import { useStepUp } from '../lock/use-step-up';
 import { BotIcon } from './bot-icons';
 import { NoticeBar } from './bot-parts';
-import { canWriteProfile, TEST_MODE_NOTICE } from './guard-message';
+import { TEST_MODE_NOTICE } from './guard-message';
 import {
   configDraftChanges, configFieldRawOnly, configInputText, configNeedsApprovalOffConfirmation,
   configRawOnlyText, configSelectOptions, configValueSource, configValueText, createLatestGate, filterConfigGroups,
@@ -219,11 +212,13 @@ function ConfigBody({ navigation, profile, botName }: {
     () => createConfigLogsApi(client, { isAlive: () => stillHere() }),
     [client, stillHere],
   );
-  const rawApi = useMemo(
-    () => createConfigLogsApi(client, { isAlive: () => stillHereForeground() }),
-    [client, stillHereForeground],
-  );
-  const canWrite = api.writesAllowed && canWriteProfile(profile);
+  // Even a quick background/foreground round trip invalidates an outstanding raw preflight GET.
+  const backgroundEpoch = useRef(0);
+  const [maskEpoch, setMaskEpoch] = useState(0);
+  const rawApi = useMemo(() => createConfigLogsApi(client, {
+    isAlive: () => stillHereForeground() && backgroundEpoch.current === maskEpoch,
+  }), [client, stillHereForeground, maskEpoch]);
+  const canWrite = api.writesAllowed;
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -251,8 +246,6 @@ function ConfigBody({ navigation, profile, botName }: {
   const [rawHidden, setRawHidden] = useState(false);
   const [rawBusy, setRawBusy] = useState(false);
   const rawBusyRef = useRef(false);
-  const rawRef = useRef<RawConfig | null>(null);
-  rawRef.current = raw;
   const [rawError, setRawError] = useState<string | null>(null);
   const [rawConflict, setRawConflict] = useState(false);
   const [savingRaw, setSavingRaw] = useState(false);
@@ -261,7 +254,6 @@ function ConfigBody({ navigation, profile, botName }: {
   const [discardAsk, setDiscardAsk] = useState<'leave' | 'form-to-raw' | 'raw-to-form' | null>(null);
   const pendingActionRef = useRef<NavigationAction | null>(null);
   const [allowLeave, setAllowLeave] = useState(false);
-  const [maskEpoch, setMaskEpoch] = useState(0);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -275,10 +267,6 @@ function ConfigBody({ navigation, profile, botName }: {
     focusedRef.current = true;
     return () => { focusedRef.current = false; };
   }, []));
-
-  const authorized = useCallback(async (message: string) => {
-    return authorizeRaw(message, stillHereForeground);
-  }, [authorizeRaw, stillHereForeground]);
 
   const groups = useMemo<ConfigGroup[]>(() => (schema ? groupConfigFields(schema) : []), [schema]);
   const visibleGroups = useMemo(() => filterConfigGroups(groups, search), [groups, search]);
@@ -300,7 +288,7 @@ function ConfigBody({ navigation, profile, botName }: {
   const busy = saving || savingRaw || rawBusy || reloading;
   const formLocked = saving || savingRaw || reloading || staleAfterSave;
 
-  const loadAll = useCallback(async (mode: 'initial' | 'after-save' | 'refresh'): Promise<boolean> => {
+  const loadAll = useCallback(async (mode: 'initial' | 'after-save'): Promise<boolean> => {
     const token = loadGate.next();
     if (mode === 'initial') {
       setLoading(true);
@@ -359,13 +347,13 @@ function ConfigBody({ navigation, profile, botName }: {
     return () => { loadGate.invalidate(); };
   }, [loadAll, reloadNonce, loadGate]);
 
-  const reloadAfterSave = useCallback(async (requireFresh: boolean): Promise<boolean> => {
+  const reloadAfterSave = useCallback(async () => {
     if (reloadingRef.current) return false;
     reloadingRef.current = true;
     if (aliveRef.current) setReloading(true);
     try {
       const ok = await loadAll('after-save');
-      if (requireFresh && aliveRef.current && stillHere()) setStaleAfterSave(!ok);
+      if (stillHere()) setStaleAfterSave(!ok);
       return ok;
     } finally {
       reloadingRef.current = false;
@@ -389,8 +377,8 @@ function ConfigBody({ navigation, profile, botName }: {
       setConfirmApprovalOff(false);
       setDiscardAsk(null);
       pendingActionRef.current = null;
-      setMaskEpoch((value) => value + 1);
-      if (rawRef.current) setRawHidden(true);
+      setMaskEpoch(++backgroundEpoch.current);
+      setRawHidden(true);
     });
     return () => sub.remove();
   }, [rawGate]);
@@ -406,14 +394,6 @@ function ConfigBody({ navigation, profile, botName }: {
     setRawConflict(false);
     setConfirmRaw(false);
   }, [rawGate]);
-
-  // Leaving the screen or unmounting drops every fetched secret and typed draft.
-  useFocusEffect(useCallback(() => () => {
-    loadGate.invalidate();
-    discardRaw();
-    setDrafts({});
-    setMaskEpoch((value) => value + 1);
-  }, [discardRaw, loadGate]));
 
   const requestTab = (next: Tab) => {
     if (next === tab || busy || savingRef.current || savingRawRef.current || rawBusyRef.current) return;
@@ -473,78 +453,39 @@ function ConfigBody({ navigation, profile, botName }: {
     if (kind === 'leave') setAllowLeave(true);
   };
 
-  const setTextDraft = (entry: ConfigFieldEntry, text: string) => {
+  // configDraftChanges compares to the baseline; clearing a masked field means keeping its saved value.
+  const changeDraft = (entry: ConfigFieldEntry, draft: ConfigDraft) => {
     if (!effective || formLocked) return;
-    const rawValue = configValueAt(effective, entry.path);
-    const baseline = entry.secret
-      ? (rawValue === undefined || rawValue === null ? '' : typeof rawValue === 'string' ? rawValue : String(rawValue))
-      : configInputText(entry, rawValue, false);
-    setDrafts((prev) => {
-      const next = { ...prev };
-      if (text === baseline || (entry.secret && text === '')) delete next[entry.path];
-      else next[entry.path] = { kind: 'text', text };
+    setDrafts(prev => {
+      const next = { ...prev, [entry.path]: draft };
+      if (entry.secret && draft.kind === 'text' && !draft.text) delete next[entry.path];
       return next;
     });
-    if (actionError) setActionError(null);
+    setActionError(null);
   };
 
-  const setBooleanDraft = (entry: ConfigFieldEntry, value: boolean) => {
-    if (!effective || formLocked) return;
-    const rawValue = configValueAt(effective, entry.path);
-    setDrafts((prev) => {
-      const next = { ...prev };
-      if (value === (rawValue === true)) delete next[entry.path];
-      else next[entry.path] = { kind: 'boolean', value };
-      return next;
-    });
-    if (actionError) setActionError(null);
-  };
-
-  const setSelectDraft = (entry: ConfigFieldEntry, value: unknown) => {
-    if (!effective || formLocked) return;
-    const rawValue = configValueAt(effective, entry.path);
-    setDrafts((prev) => {
-      const next = { ...prev };
-      if (Object.is(rawValue, value)) delete next[entry.path];
-      else next[entry.path] = { kind: 'select', value };
-      return next;
-    });
-    if (actionError) setActionError(null);
-  };
-
-  const requestSaveForm = () => {
-    if (savingRef.current || loading || !effective || !canWrite || formLocked) {
-      if (!canWrite) toast.show(TEST_MODE_NOTICE);
-      return;
-    }
-    if (invalidCount > 0 || draftResult.changes.length === 0 || !stillHere()) return;
-    if (configNeedsApprovalOffConfirmation(effective, draftResult.changes)) {
+  const saveForm = async (confirmed = false) => {
+    if (savingRef.current || loading || !effective || !canWrite || formLocked || !stillHereForeground()) return;
+    if (invalidCount > 0 || draftResult.changes.length === 0) return;
+    const turnsOffApproval = configNeedsApprovalOffConfirmation(effective, draftResult.changes);
+    if (turnsOffApproval && !confirmed) {
       setConfirmApprovalOff(true);
       return;
     }
-    void saveForm();
-  };
-
-  const saveForm = async () => {
-    if (savingRef.current || loading || !effective || !canWrite || formLocked) {
-      if (!canWrite) toast.show(TEST_MODE_NOTICE);
-      return;
-    }
-    if (invalidCount > 0 || draftResult.changes.length === 0 || !stillHere()) return;
     savingRef.current = true;
     setSaving(true);
     setActionError(null);
     try {
-      if (configNeedsApprovalOffConfirmation(effective, draftResult.changes)) {
+      if (turnsOffApproval) {
         const ok = await authorizeForm(`${displayName}のコマンドの承認をオフにする`, stillHereForeground);
-        if (!ok || !stillHere()) return;
+        if (!ok || !stillHereForeground() || backgroundEpoch.current !== maskEpoch) return;
       }
       const result = await api.saveConfigPatch(profile, draftResult.changes, { baseline: effective });
       if (!stillHere()) return;
       setEffective(result.effective);
       setDrafts({});
       toast.show('保存しました');
-      await loadAll('after-save');
+      await reloadAfterSave();
     } catch (error) {
       if (!stillHere()) return;
       const mapped = toConfigLogsError(error);
@@ -564,15 +505,19 @@ function ConfigBody({ navigation, profile, botName }: {
     }
   };
 
-  const readRaw = async () => {
+  const revealRaw = async () => {
     if (rawBusyRef.current || !stillHereForeground()) return;
     rawBusyRef.current = true;
     setRawBusy(true);
     setRawError(null);
     const token = rawGate.next();
     try {
-      const ok = await authorized('生の設定（Raw YAML）を表示する');
+      const ok = await authorizeRaw('生の設定（Raw YAML）を表示する', stillHereForeground);
       if (!ok || !stillHereForeground() || !rawGate.isCurrent(token)) return;
+      if (raw) {
+        setRawHidden(AppState.currentState !== 'active');
+        return;
+      }
       const result = await rawApi.fetchRaw(profile, true);
       if (!stillHereForeground() || !rawGate.isCurrent(token)) return;
       setRaw(result);
@@ -590,28 +535,6 @@ function ConfigBody({ navigation, profile, botName }: {
     }
   };
 
-  const revealRaw = async () => {
-    if (rawBusyRef.current || !stillHereForeground()) return;
-    if (!rawRef.current) {
-      await readRaw();
-      return;
-    }
-    rawBusyRef.current = true;
-    setRawBusy(true);
-    const token = rawGate.next();
-    try {
-      const ok = await authorized('生の設定（Raw YAML）を再表示する');
-      if (ok && stillHereForeground() && rawGate.isCurrent(token)) {
-        setRawHidden(AppState.currentState !== 'active');
-      }
-    } finally {
-      if (rawGate.isCurrent(token)) {
-        rawBusyRef.current = false;
-        if (aliveRef.current) setRawBusy(false);
-      }
-    }
-  };
-
   const requestSaveRaw = async () => {
     if (!raw || rawHidden || rawConflict || rawBusyRef.current || savingRawRef.current || !canWrite
       || !stillHereForeground()) return;
@@ -621,7 +544,7 @@ function ConfigBody({ navigation, profile, botName }: {
     setRawBusy(true);
     setRawError(null);
     try {
-      const ok = await authorized('生の設定（Raw YAML）を保存する');
+      const ok = await authorizeRaw('生の設定（Raw YAML）を保存する', stillHereForeground);
       if (!ok || !stillHereForeground() || !rawGate.isCurrent(token) || rawHidden
         || AppState.currentState !== 'active') return;
       setConfirmRaw(true);
@@ -635,7 +558,8 @@ function ConfigBody({ navigation, profile, botName }: {
 
   const confirmSaveRaw = async () => {
     setConfirmRaw(false);
-    if (!raw || rawHidden || savingRawRef.current || !canWrite || !stillHereForeground()) return;
+    if (!confirmRaw || !raw || rawHidden || rawConflict || savingRawRef.current || !canWrite
+      || !stillHereForeground() || backgroundEpoch.current !== maskEpoch) return;
     const expected = raw;
     const text = yamlText;
     savingRawRef.current = true;
@@ -649,7 +573,7 @@ function ConfigBody({ navigation, profile, botName }: {
       setDrafts({});
       setActionError(null);
       toast.show('保存しました');
-      await reloadAfterSave(true);
+      await reloadAfterSave();
     } catch (error) {
       if (!stillHere()) return;
       const mapped = toConfigLogsError(error);
@@ -670,7 +594,7 @@ function ConfigBody({ navigation, profile, botName }: {
   const action = tab === 'form'
     ? {
       label: '保存',
-      onPress: requestSaveForm,
+      onPress: () => { void saveForm(); },
       disabled: !canWrite || loading || formLocked || invalidCount > 0 || draftResult.changes.length === 0,
       busy: saving || reloading,
     }
@@ -734,7 +658,7 @@ function ConfigBody({ navigation, profile, botName }: {
                   ? '最新の設定を再読み込みしています…'
                   : `${actionError ?? '最新の設定を読み込めませんでした。'} 読み込み直すまで編集できません。`}
                 action={!reloading ? '再読み込み' : undefined}
-                onAction={() => { void reloadAfterSave(true); }} />
+                onAction={() => { void reloadAfterSave(); }} />
             ) : actionError ? (
               <NoticeBar icon="circle-alert" tone="warn" text={actionError} style={{ marginTop: 12 }} />
             ) : null}
@@ -850,7 +774,7 @@ function ConfigBody({ navigation, profile, botName }: {
                           <>
                             <BooleanConfigRow entry={entry} sourceText={source} disabled={disabled}
                               value={draft?.kind === 'boolean' ? draft.value : rawValue === true}
-                              onChange={(value) => setBooleanDraft(entry, value)} />
+                              onChange={(value) => changeDraft(entry, { kind: 'boolean', value })} />
                             {error ? <View style={{ paddingBottom: 8 }}><FieldNote alert>{error}</FieldNote></View> : null}
                           </>
                         ) : entry.kind === 'select' ? (
@@ -871,7 +795,7 @@ function ConfigBody({ navigation, profile, botName }: {
                             sourceText={source}
                             maskEpoch={maskEpoch}
                             profile={profile}
-                            onChange={(text) => setTextDraft(entry, text)}
+                            onChange={(text) => changeDraft(entry, { kind: 'text', text })}
                           />
                         )}
                       </View>
@@ -887,12 +811,12 @@ function ConfigBody({ navigation, profile, botName }: {
           {raw && !rawHidden ? (
             <>
               <NoticeBar icon="triangle-alert" tone="warn"
-                text={`${maskRawPath(raw.path)} のファイル全体を置き換えます。コメントと書式は保持されません。`} />
+                text="保存するとファイル全体を置き換えます。コメントと書式は保持されません。" />
               {!canWrite ? <NoticeBar icon="lock" text={TEST_MODE_NOTICE} /> : null}
               {rawErrorNotice}
               <View style={{ gap: 6 }}>
                 <Text selectable style={{ ...fontStyle('400', true), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
-                  {maskRawPath(raw.path)}
+                  {configValueText(raw.path)}
                 </Text>
                 <View style={{ borderRadius: 18, backgroundColor: theme.codebg, padding: 14 }}>
                   <TextInput
@@ -922,11 +846,11 @@ function ConfigBody({ navigation, profile, botName }: {
           ) : (
             <>
               <NoticeBar icon="triangle-alert" tone="warn"
-                text="Raw YAML は設定ファイル全体を置き換えます。コメントと書式は保持されません。編集前からこの点に注意してください。" />
+                text="Raw YAML は設定ファイル全体を置き換えます。省略した項目は削除され、コメントと書式は保持されません。" />
               {rawErrorNotice}
               <View style={{ alignItems: 'flex-start' }}>
                 <PrimaryButton
-                  label={rawBusy ? '本人確認しています…' : raw && rawHidden ? '本人確認して再表示' : '本人確認して読み込む'}
+                  label={rawBusy ? '確認中…' : raw && rawHidden ? 'Raw YAML を再表示' : 'Raw YAML を読み込む'}
                   icon="shield"
                   busy={rawBusy}
                   disabled={rawBusy}
@@ -934,7 +858,7 @@ function ConfigBody({ navigation, profile, botName }: {
                 />
               </View>
               <Text style={{ paddingHorizontal: 4, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-                本人確認に成功したときだけ、サーバーの生の設定を表示します。画面を離れるかアプリを背景にすると表示を解除します。
+                秘密情報も含めて表示します。「重要操作の生体認証」がオンの場合、表示と保存の前に本人確認します。
               </Text>
             </>
           )}
@@ -960,7 +884,7 @@ function ConfigBody({ navigation, profile, botName }: {
                     title={option.label}
                     checked={checked}
                     onPress={() => {
-                      setSelectDraft(selectEntry, option.value);
+                      changeDraft(selectEntry, { kind: 'select', value: option.value });
                       setSelectEntry(null);
                     }}
                   />
@@ -974,7 +898,7 @@ function ConfigBody({ navigation, profile, botName }: {
       <ConfirmDialog
         visible={confirmRaw}
         title="Raw YAML を保存しますか？"
-        body={`${raw ? maskRawPath(raw.path) : ''} のファイル全体を置き換えます。\nコメントと書式は保持されません。\n${RAW_SAVE_APPROVAL_RISK}\nこの操作は元に戻せません。`}
+        body={`${raw ? configValueText(raw.path) : ''} のファイル全体を置き換えます。\nコメントと書式は保持されません。\n${RAW_SAVE_APPROVAL_RISK}\nこの操作は元に戻せません。`}
         confirmLabel="保存"
         confirmIcon="check"
         onCancel={() => setConfirmRaw(false)}
@@ -987,7 +911,7 @@ function ConfigBody({ navigation, profile, botName }: {
         confirmLabel="確認しない"
         confirmIcon="shield-ban"
         onCancel={() => setConfirmApprovalOff(false)}
-        onConfirm={() => { setConfirmApprovalOff(false); void saveForm(); }}
+        onConfirm={() => { setConfirmApprovalOff(false); void saveForm(true); }}
       />
       <ConfirmDialog
         visible={discardAsk !== null}
@@ -1003,9 +927,4 @@ function ConfigBody({ navigation, profile, botName }: {
       {toast.node}
     </MockPage>
   );
-}
-
-/** Raw paths and values are shown only in this screen; keep a path from leaking a credential-shaped token. */
-function maskRawPath(path: string): string {
-  return configValueText(path);
 }

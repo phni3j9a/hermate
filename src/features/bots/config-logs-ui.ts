@@ -1,7 +1,7 @@
 // Pure presentation, form-draft and log-request logic for the Bot Config & Logs screens (#293).
 // Kept free of React Native imports so `poc/test-config-logs.ts` can exercise the safety rules directly.
 import {
-  configPathSegments, configValueAt, isMaskedText, isSecretConfigKey, maskSensitiveText, SECRET_MASK,
+  configValueAt, isMaskedText, isSecretConfigKey, maskSensitiveText, SECRET_MASK,
   type ConfigField, type ConfigIssue, type ConfigLogLevel, type ConfigSchema, type ConfigValues,
 } from '../../hermes/config/config-logs-api';
 import { needsOffConfirmation, normalizeApprovalMode } from '../chat/logic/model-controls';
@@ -103,24 +103,13 @@ export function groupConfigFields(schema: ConfigSchema): ConfigGroup[] {
     if (list) list.push(entry);
     else byCategory.set(category, [entry]);
   }
-  const ordered: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of schema.category_order) {
-    const id = typeof raw === 'string' ? raw.trim() : '';
-    if (!id || seen.has(id) || !byCategory.has(id)) continue;
-    seen.add(id);
-    ordered.push(id);
-  }
-  for (const id of byCategory.keys()) {
-    if (seen.has(id) || id === 'other') continue;
-    seen.add(id);
-    ordered.push(id);
-  }
-  if (byCategory.has('other')) ordered.push('other');
-  return ordered.map((id) => ({
+  const ordered = new Set([...schema.category_order, ...byCategory.keys()]);
+  ordered.delete('other');
+  ordered.add('other');
+  return [...ordered].filter(id => byCategory.has(id)).map(id => ({
     id,
-    label: CONFIG_CATEGORY_LABELS[id] ?? (id === 'other' ? 'その他' : maskSensitiveText(id)),
-    fields: byCategory.get(id) ?? [],
+    label: Object.hasOwn(CONFIG_CATEGORY_LABELS, id) ? CONFIG_CATEGORY_LABELS[id] : maskSensitiveText(id),
+    fields: byCategory.get(id)!,
   }));
 }
 
@@ -130,25 +119,15 @@ export function filterConfigGroups(groups: readonly ConfigGroup[], query: string
   if (!needle) return [...groups];
   const filtered: ConfigGroup[] = [];
   for (const group of groups) {
-    const fields = group.fields.filter((entry) => {
-      const description = typeof entry.field.description === 'string' ? entry.field.description : '';
-      return `${entry.path} ${entry.title} ${description} ${group.label} ${group.id}`.toLowerCase().includes(needle);
-    });
+    const fields = group.fields.filter(entry =>
+      `${entry.path} ${entry.title} ${group.label} ${group.id}`.toLowerCase().includes(needle));
     if (fields.length) filtered.push({ ...group, fields });
   }
   return filtered;
 }
 
-export function hasConfigValue(config: ConfigValues, path: string): boolean {
-  const segments = configPathSegments(path);
-  if (!segments) return false;
-  let node: unknown = config;
-  for (const segment of segments) {
-    if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
-    if (!Object.prototype.hasOwnProperty.call(node, segment)) return false;
-    node = (node as Record<string, unknown>)[segment];
-  }
-  return true;
+function hasConfigValue(config: ConfigValues, path: string): boolean {
+  return configValueAt(config, path) !== undefined;
 }
 
 /** Distinguishes an explicit config.yaml value from an effective default. */
@@ -173,19 +152,9 @@ export function configValueText(value: unknown, secret = false): string {
 
 /** Text shown in a non-revealed input; secret fields start blank so the server value is never resent by accident. */
 export function configInputText(entry: ConfigFieldEntry, value: unknown, revealed = false): string {
-  if (entry.secret && entry.kind !== 'string') return '';
-  if (entry.secret && !revealed) return '';
-  if (entry.kind === 'number') {
-    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-    if (typeof value === 'string') return revealed && entry.secret ? value : maskSensitiveText(value);
-    return '';
-  }
-  if (entry.kind === 'string') {
-    if (typeof value === 'string') return revealed && entry.secret ? value : maskSensitiveText(value);
-    if (value === undefined || value === null) return '';
-    return maskSensitiveText(String(value));
-  }
-  return '';
+  if (entry.secret && (!revealed || entry.kind !== 'string')) return '';
+  if (value == null) return '';
+  return revealed && entry.secret ? String(value) : maskSensitiveText(String(value));
 }
 
 export function configSelectOptions(field: ConfigField, secret = false): ConfigOptionView[] {
@@ -204,27 +173,18 @@ export function configSelectOptions(field: ConfigField, secret = false): ConfigO
 /** A field whose displayed/edited value is unsafe in the typed form; the UI keeps it read-only and points to Raw. */
 export function configFieldRawOnly(entry: ConfigFieldEntry, effective: ConfigValues, explicit: ConfigValues): boolean {
   if (entry.kind === 'complex') return true;
-  const effectiveValue = configValueAt(effective, entry.path);
-  if (entry.secret) {
-    if (entry.kind !== 'string') return true;
-    if (hasConfigValue(explicit, entry.path)) {
-      return !Object.is(configValueAt(explicit, entry.path), effectiveValue);
-    }
-    return false;
-  }
-  if (hasConfigValue(explicit, entry.path)) {
-    if (!Object.is(configValueAt(explicit, entry.path), effectiveValue)) return true;
-  }
-  if (typeof effectiveValue === 'string') {
-    return maskSensitiveText(effectiveValue) !== effectiveValue || isMaskedText(effectiveValue);
-  }
-  return effectiveValue !== undefined && effectiveValue !== null
-    && typeof effectiveValue !== 'number' && typeof effectiveValue !== 'boolean';
+  const value = configValueAt(effective, entry.path);
+  const saved = configValueAt(explicit, entry.path);
+  if (value != null && typeof value === 'object') return true;
+  // Do not turn an expanded environment variable into a literal by editing the effective value.
+  if (saved !== undefined && !Object.is(saved, value)) return true;
+  if (entry.secret) return entry.kind !== 'string';
+  return typeof value === 'string' && (maskSensitiveText(value) !== value || isMaskedText(value));
 }
 
 /** Safe summary for a Raw-only row: compound values keep their shape, everything else never shows the effective value. */
 export function configRawOnlyText(entry: ConfigFieldEntry, value: unknown): string {
-  if (entry.kind === 'complex') return configValueText(value, entry.secret);
+  if (entry.kind === 'complex' && typeof value === 'object') return configValueText(value, entry.secret);
   return value === undefined || value === null ? '未設定' : SECRET_MASK;
 }
 
@@ -244,10 +204,6 @@ export function configNeedsApprovalOffConfirmation(
 }
 
 export const RAW_SAVE_APPROVAL_RISK = 'コマンドの承認設定も置き換わります。確認なしで危険なコマンドが実行される可能性があります。';
-
-export function isMaskedInput(value: string): boolean {
-  return isMaskedText(value);
-}
 
 /** Builds the PUT payload and a safe diff from drafts; unchanged, masked and invalid entries never become changes. */
 export function configDraftChanges(
@@ -309,7 +265,7 @@ export function configDraftChanges(
         fail('モデル名を入力してください。');
         continue;
       }
-      if (isMaskedInput(text)) {
+      if (isMaskedText(text)) {
         fail('伏せ字の値は保存できません。元の値を入力してください。');
         continue;
       }

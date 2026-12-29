@@ -11,9 +11,9 @@ import { switchAccount } from '../src/storage/account-data';
 import { UnsafeProfileTargetError } from '../src/hermes/transport/profile-guard';
 import {
   buildConfigPatch, configEffectivePath, configExplicitPath, configIssuesPath, configLogsErrorMessage,
-  configLogsSupport, configPatchMismatches, configPathSegments, configRawPath, configSchemaPath,
-  configValueAt, containsMaskedText, createConfigLogsApi, isMaskedText, isSafeConfigPath,
-  isSecretConfigKey, logsPath, maskConfigForDisplay, maskLogLines, maskSensitiveText, SECRET_MASK,
+  configLogsSupport, configPathSegments, configRawPath, configSchemaPath,
+  configValueAt, createConfigLogsApi, isMaskedText, isSafeConfigPath,
+  isSecretConfigKey, logsPath, maskLogLines, maskSensitiveText, SECRET_MASK,
   toConfigLogsError, ConfigLogsApiError,
   type ConfigLogsClient, type ConfigSchema, type ConfigValues, type RawConfig,
 } from '../src/hermes/config/config-logs-api';
@@ -62,8 +62,8 @@ for (const bad of ['', '   ', 'current', ' Current ']) {
 for (const query of [
   { file: 'errors' as never }, { lines: 50 as never }, { level: 'TRACE' as never }, { search: 5 as never },
 ]) assert.throws(() => logsPath('default', query), (error: unknown) => error instanceof ConfigLogsApiError && error.kind === 'invalid');
-deep(buildConfigPatch({}), {});
-assert.throws(() => buildConfigPatch(null as never), (error: unknown) => error instanceof ConfigLogsApiError && error.kind === 'invalid');
+deep(buildConfigPatch([], {}), {});
+assert.throws(() => buildConfigPatch(null as never, {}), (error: unknown) => error instanceof ConfigLogsApiError && error.kind === 'invalid');
 
 // ---------------------------------------------------------------- error classification (no server detail leaks)
 const secretDetail = 'Invalid YAML: api_key=sk-super-secret-value Bearer topsecret';
@@ -95,7 +95,7 @@ deep(configLogsSupport({ capabilities: ['chat'] } as never), { nano: true, suppo
 
 // ---------------------------------------------------------------- config key / path / patch decisions
 for (const key of [
-  'api_key', 'model.api_key', 'providers.openai.api_key', 'gateway.token', 'access_token', 'client_secret',
+  'key', 'bearer', 'jwt', 'api_key', 'model.api_key', 'providers.openai.api_key', 'gateway.token', 'access_token', 'client_secret',
   'auth.password', 'private_key', 'encryptionKey', 'x-api-key', 'credentials', 'cookie', 'authorization',
 ]) eq(isSecretConfigKey(key), true, key);
 for (const key of [
@@ -119,30 +119,21 @@ const baseline = { agent: { reasoning_effort: 'medium' }, model: 'Luna Mini' };
 deep(buildConfigPatch([{ path: 'agent.reasoning_effort', value: 'high' }], baseline),
   { agent: { reasoning_effort: 'high' } });
 deep(buildConfigPatch([{ path: 'agent.reasoning_effort', value: 'medium' }, { path: 'model', value: 'Luna Mini' }], baseline), {});
-deep(buildConfigPatch({ 'display.language': 'en', 'memory.memory_char_limit': 3000 }),
+deep(buildConfigPatch([{ path: 'display.language', value: 'en' }, { path: 'memory.memory_char_limit', value: 3000 }], {}),
   { display: { language: 'en' }, memory: { memory_char_limit: 3000 } });
-deep(buildConfigPatch({ model: 'Luna Mini', agent: { reasoning_effort: 'high', service_tier: 'normal' } },
-  { model: 'Luna Mini', agent: { reasoning_effort: 'medium', service_tier: 'normal' } }),
-{ agent: { reasoning_effort: 'high' } });
-deep(buildConfigPatch({ model: 'Luna Mini', agent: { reasoning_effort: 'medium' } },
-  { model: 'Luna Mini', agent: { reasoning_effort: 'medium' } }), {});
-deep(buildConfigPatch([{ path: 'agent.reasoning_effort', value: 'high' }, { path: 'agent.service_tier', value: 'fast' }]),
+assert.throws(() => buildConfigPatch(baseline as never, {}), 'a config snapshot cannot be passed as edits');
+deep(buildConfigPatch([{ path: 'agent.reasoning_effort', value: 'high' }, { path: 'agent.service_tier', value: 'fast' }], {}),
   { agent: { reasoning_effort: 'high', service_tier: 'fast' } });
 for (const changes of [
+  [{ path: 'model', value: '  ' }], [{ path: 'agent', value: 'x' }, { path: 'agent.nested', value: 'y' }],
+  [{ path: 'approvals', value: { mode: 'off' } }],
   [{ path: '__proto__.x', value: 1 }], [{ path: 'agent.__proto__.x', value: 1 }], [{ path: 'agent..x', value: 1 }],
   [{ path: 'a b', value: 1 }], [{ path: 'model', value: undefined as never }],
   [{ path: 'model', value: Number.NaN as never }], [{ path: 'model', value: Infinity as never }],
   [{ path: 'display', value: new Date() as never }], [{ path: 'model', value: '••••' }],
   [{ path: 'model', value: '***' }], [{ path: 'agent', value: { text: maskSensitiveText('sk-abcdefghijklmnop') } }],
   [{ path: 'model', value: 'a' }, { path: 'model', value: 'b' }],
-]) assert.throws(() => buildConfigPatch(changes), (error: unknown) => error instanceof ConfigLogsApiError && error.kind === 'invalid', JSON.stringify(changes));
-const circular: Record<string, unknown> = {};
-circular.self = circular;
-assert.throws(() => buildConfigPatch([{ path: 'x', value: circular }]), (error: unknown) => error instanceof ConfigLogsApiError && error.kind === 'invalid');
-deep(configPatchMismatches({ agent: { reasoning_effort: 'medium' } }, { agent: { reasoning_effort: 'high' } }), ['agent.reasoning_effort']);
-deep(configPatchMismatches({ agent: { reasoning_effort: 'high' }, memory: { memory_char_limit: 3000 } },
-  { agent: { reasoning_effort: 'high' }, memory: { memory_char_limit: 3000 } }), []);
-deep(configPatchMismatches({ agent: 'broken' }, { agent: { reasoning_effort: 'high' } }), ['agent.reasoning_effort']);
+]) assert.throws(() => buildConfigPatch(changes, {}), (error: unknown) => error instanceof ConfigLogsApiError && error.kind === 'invalid', JSON.stringify(changes));
 assert(!('polluted' in Object.prototype));
 
 // ---------------------------------------------------------------- display masking (pure, never mutates)
@@ -159,7 +150,7 @@ const rawText = [
   '-----BEGIN RSA PRIVATE KEY-----',
   'MIIEowIBAAKCAQEAsecretkeybody',
   '-----END RSA PRIVATE KEY-----',
-  'after key: normal line',
+  'after pem: normal line',
   'standalone sk-abcdefghijklmnopqrstuvwxyz token',
 ].join('\n');
 const masked = maskSensitiveText(rawText);
@@ -168,7 +159,7 @@ for (const secret of [
   'my secret pass', 'secret123', 'xyz12345', 'secretkeybody',
 ]) assert(!masked.includes(secret), `leaked ${secret}\n${masked}`);
 assert(masked.includes('request ok'));
-assert(masked.includes('after key: normal line'));
+assert(masked.includes('after pem: normal line'));
 assert(masked.includes('model":"Luna Mini"'));
 assert(masked.includes('https://••••@example.com/a?x=1'));
 assert(masked.includes(SECRET_MASK));
@@ -179,30 +170,24 @@ eq(maskSensitiveText('plain text without secrets'), 'plain text without secrets'
 assert(maskSensitiveText('api_key=abc123').includes(SECRET_MASK));
 assert(!maskSensitiveText('api_key=abc123').includes('abc123'));
 deep(maskLogLines([]), []);
+for (const line of [
+  'ValueError: demo failure password=hidden123', 'profile=foo token=hidden123',
+  'INFO message: --flag --api-key hidden123', 'INFO: {"type":"config", "api_key":"hidden123"}',
+  'GET https://example.org/?page=1&api_key=hidden123', 'password="hidden123" cookie=hidden123',
+]) assert(!maskSensitiveText(line).includes('hidden123'), `credential leaked: ${line}`);
+const pemLines = ['ok\n', '-----BEGIN OPENSSH PRIVATE KEY-----\n', 'body-secret\n', 'body-secret2\n', '-----END OPENSSH PRIVATE KEY-----\n', 'done\n'];
+const scrubbed = maskLogLines(pemLines);
+eq(scrubbed.length, pemLines.length);
+eq(scrubbed[0], 'ok\n'); eq(scrubbed.at(-1), 'done\n');
+assert(!scrubbed.join('').includes('body-secret'));
+assert(!maskLogLines(pemLines.slice(2)).join('').includes('body-secret'), 'tail may begin mid-key');
+assert(!maskLogLines(pemLines.slice(0, 4)).join('').includes('body-secret'), 'key may not have ended yet');
+
 deep(maskLogLines(['ok', 'password=hunter2']), ['ok', 'password=••••']);
 eq(isMaskedText('••••'), true);
 eq(isMaskedText('«redacted:sk-a»'), true);
 eq(isMaskedText('***'), true);
 eq(isMaskedText('normal'), false);
-eq(containsMaskedText({ a: ['x', 'api_key=••••'] }), true);
-eq(containsMaskedText({ a: ['x', 'normal'] }), false);
-
-const displaySource: ConfigValues = {
-  model: 'Luna Mini',
-  api_key: 'sk-abcdefghijklmnopqrstuvwxyz',
-  agent: { reasoning_effort: 'medium', note: 'Authorization: Bearer abcdef' },
-  nested: [{ password: 'hunter2', keep: 'ok' }],
-  empty_secret: '',
-};
-const display = maskConfigForDisplay(displaySource);
-eq(display.model, 'Luna Mini');
-eq(display.api_key, SECRET_MASK);
-eq((display.agent as ConfigValues).reasoning_effort, 'medium');
-assert(!String((display.agent as ConfigValues).note).includes('abcdef'));
-eq(((display.nested as unknown[])[0] as ConfigValues).password, SECRET_MASK);
-eq(((display.nested as unknown[])[0] as ConfigValues).keep, 'ok');
-eq(display.empty_secret, '');
-eq(displaySource.api_key, 'sk-abcdefghijklmnopqrstuvwxyz', 'display masking does not mutate the source');
 
 // ---------------------------------------------------------------- fake client + API contract
 type Call = { method: string; path: string; body: unknown; init?: RequestInit };
@@ -274,7 +259,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     for (const call of [
       () => api.fetchSchema(bad), () => api.fetchConfig(bad), () => api.fetchIssues(bad),
       () => api.fetchRaw(bad, true), () => api.fetchRaw(bad, false), () => api.fetchLogs(bad),
-      () => api.saveConfigPatch(bad, { model: 'x' }),
+      () => api.saveConfigPatch(bad, [{ path: 'model', value: 'x' }], { baseline: {} }),
       () => api.saveRaw(bad, { expected: { yaml: '', path: '' }, yamlText: 'a: 1\n', stepUp: true, confirmed: true }),
     ]) await rejectsWithKind(call(), 'request');
   }
@@ -303,7 +288,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
   await rejectsWithKind(read, 'stale');
   // Writes are refused before being sent once the screen is gone.
   const beforeCalls = liveClient.calls.length;
-  await rejectsWithKind(liveApi.saveConfigPatch('default', { model: 'Mine' }, { baseline: { model: 'Luna Mini' } }), 'stale');
+  await rejectsWithKind(liveApi.saveConfigPatch('default', [{ path: 'model', value: 'Mine' }], { baseline: { model: 'Luna Mini' } }), 'stale');
   eq(liveClient.calls.length, beforeCalls);
 
   // A nano check via /api/status caches support and then blocks data calls.
@@ -322,7 +307,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     const { client } = fakeClient(() => reply);
     await rejectsWithKind(createConfigLogsApi(client).fetchSchema('default'), 'request');
   }
-  for (const reply of [null, {}, [], { lines: 'x' }, { lines: [1] }]) {
+  for (const reply of [null, {}, [], { lines: 'x' }, { file: 'agent', lines: [1] }, { file: 'gateway', lines: [] }]) {
     const { client } = fakeClient(() => reply);
     await rejectsWithKind(createConfigLogsApi(client).fetchLogs('default'), 'request');
   }
@@ -604,7 +589,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
 
   // Invalid raw bodies/YAML are 400; the previous config is untouched.
   const rawBeforeInvalid = (await getJson('/api/config/raw?profile=default')).yaml;
-  for (const badYaml of [': [', '- one\n- two\n', 'just a scalar\n', '', 'a: &a\n  self: *a\n']) {
+  for (const badYaml of [': [', '- one\n- two\n', 'just a scalar\n', '', 'a: &a\n  self: *a\n', 'a: &a [1]\nb: [*a, *a]\n']) {
     assert.throws(() => putJson('/api/config/raw?profile=default', { yaml_text: badYaml }), (error: unknown) => {
       const err = error as { status?: number; detail?: string };
       eq(err.status, 400, JSON.stringify(badYaml));
@@ -704,6 +689,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
   assert(logs.lines.length >= 1);
   assert(logs.lines.every((line) => !line.includes('demo-bearer-token-12345') && !line.includes('demo-api-key-abcdef123456')));
   assert(logs.lines.some((line) => line.includes(SECRET_MASK)));
+  assert(!(await api.fetchLogs('default')).lines.join('').includes('demo-error-secret-999'));
   const emptySearch = await api.fetchLogs('default', { file: 'gateway', lines: 100, level: 'CRITICAL', search: 'no-such-term' });
   deep(emptySearch, { file: 'gateway', lines: [] });
   const viaClientRawLogs = await client.requestJson<{ lines: string[] }>('/api/logs?profile=default&file=agent&lines=100&level=ALL&search=' + encodeURIComponent('Authorization'));
@@ -1300,6 +1286,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     let localFocused = true;
     const outer = createRenderer();
     let body: any = null;
+    let bodyKey: string | undefined;
     let children: any = { children: new Map(), visited: new Set<string>() };
     activeNavigation = { goBack: noop, dispatch: noop, navigate: noop, isFocused: () => true };
     const cleanupChildren = () => {
@@ -1311,6 +1298,8 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
       const screen = outer.render(() => Component({ navigation: activeNavigation, route: { params } }));
       const bodyEl = rawFind(screen, (el: any) => typeof el.type === 'function' && el.type.name === bodyName);
       if (bodyEl) {
+        if (body && bodyKey !== bodyEl.key) { body.unmount(); body = null; cleanupChildren(); }
+        bodyKey = bodyEl.key;
         if (!body) {
           body = createRenderer();
           children = { children: new Map(), visited: new Set<string>() };
@@ -1395,7 +1384,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
       findType(els, 'SegmentedControl').props.onChange('raw');
       els = screen.draw();
     }
-    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('Raw YAML を読み込む')).props.onPress();
     await waitFor(() => findRawInput(screen.draw()) !== undefined);
     return screen.draw();
   };
@@ -1552,7 +1541,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     const rawGets = () => backend.calls.filter((call) => call.method === 'GET' && call.path.startsWith('/api/config/raw')).length;
     const getsBefore = rawGets();
     authHandler = async () => false;
-    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('Raw YAML を読み込む')).props.onPress();
     await settle();
     els = screen.draw();
     eq(authCalls.at(-1)?.message, '生の設定（Raw YAML）を表示する');
@@ -1560,7 +1549,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     eq(rawGets(), getsBefore, 'Raw is never fetched without step-up');
     eq(findRawInput(els), undefined);
     authHandler = async () => true;
-    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('Raw YAML を読み込む')).props.onPress();
     await waitFor(() => findRawInput(screen.draw()) !== undefined);
     els = screen.draw();
     let rawInput = findRawInput(els);
@@ -1586,12 +1575,12 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     els = screen.draw();
     eq(findDialog(els, 'Raw YAML を保存しますか？'), undefined);
     eq(findRawInput(els), undefined);
-    assert(findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示'));
+    assert(findType(els, 'PrimaryButton', (el) => el.props.label === 'Raw YAML を再表示'));
     emitAppState('active');
     els = screen.draw();
-    assert(findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示'),
+    assert(findType(els, 'PrimaryButton', (el) => el.props.label === 'Raw YAML を再表示'),
       'Raw stays hidden after returning to foreground');
-    findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示').props.onPress();
+    findType(els, 'PrimaryButton', (el) => el.props.label === 'Raw YAML を再表示').props.onPress();
     await waitFor(() => findRawInput(screen.draw()) !== undefined);
     eq(findRawInput(screen.draw()).props.value, 'model: Edited\n');
     screen.unmount();
@@ -1607,7 +1596,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     const rawGets = () => backend.calls.filter((call) => call.method === 'GET' && call.path.startsWith('/api/config/raw')).length;
     findType(els, 'SegmentedControl').props.onChange('raw');
     els = screen.draw();
-    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('Raw YAML を読み込む')).props.onPress();
     await settle();
     emitAppState('background');
     els = screen.draw();
@@ -1623,7 +1612,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     authHandler = () => true;
     const readHold = deferred<void>();
     backend.deferNextRawGet = readHold.promise;
-    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('Raw YAML を読み込む')).props.onPress();
     await waitFor(() => backend.deferNextRawGet === null);
     emitAppState('background');
     els = screen.draw();
@@ -1635,8 +1624,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     assert(!renderedStrings(els).includes('model: Luna Mini'));
 
     // Pending Raw save: background during the pre-save re-GET stops before PUT and keeps the edit.
-    findRawInput; // no raw yet
-    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('Raw YAML を読み込む')).props.onPress();
     await waitFor(() => findRawInput(screen.draw()) !== undefined);
     els = screen.draw();
     findRawInput(els).props.onChangeText('model: Kept\n');
@@ -1648,6 +1636,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     findDialog(screen.draw(), 'Raw YAML を保存しますか？').props.onConfirm();
     await waitFor(() => backend.deferNextRawGet === null);
     emitAppState('background');
+    emitAppState('active');
     saveHold.resolve(undefined);
     await settle();
     els = screen.draw();
@@ -1655,8 +1644,8 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
       'background during pre-save re-GET stops the Raw PUT');
     emitAppState('active');
     els = screen.draw();
-    assert(findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示'));
-    findType(els, 'PrimaryButton', (el) => el.props.label === '本人確認して再表示').props.onPress();
+    assert(findType(els, 'PrimaryButton', (el) => el.props.label === 'Raw YAML を再表示'));
+    findType(els, 'PrimaryButton', (el) => el.props.label === 'Raw YAML を再表示').props.onPress();
     await waitFor(() => findRawInput(screen.draw()) !== undefined);
     eq(findRawInput(screen.draw()).props.value, 'model: Kept\n');
     screen.unmount();
@@ -1715,7 +1704,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     eq(findType(els, 'SegmentedControl').props.value, 'form');
     findType(els, 'SegmentedControl').props.onChange('raw');
     els = screen.draw();
-    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('本人確認して読み込む')).props.onPress();
+    findType(els, 'PrimaryButton', (el) => String(el.props.label).includes('Raw YAML を読み込む')).props.onPress();
     await waitFor(() => findRawInput(screen.draw())?.props.value.includes('# remote') === true);
     screen.unmount();
   }
@@ -1840,6 +1829,17 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     screen.draw();
     assert(!logText().includes('hidden-token-123') && logText().includes(SECRET_MASK), 'background remasks logs');
 
+    const pendingAuth = deferred<boolean>();
+    authHandler = () => pendingAuth.promise;
+    const countBeforeAuth = logCalls.length;
+    revealButton().props.onPress();
+    emitAppState('background');
+    emitAppState('active');
+    pendingAuth.resolve(true);
+    await settle();
+    eq(logCalls.length, countBeforeAuth, 'background invalidates even a pending prompt');
+    authHandler = () => true;
+
     // An in-flight unmasked response arriving after background must not restore the reveal.
     const hold = deferred<void>();
     holdLogs = hold.promise;
@@ -1861,6 +1861,11 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
     screen.setFocused(true);
     await waitFor(() => logText().includes(SECRET_MASK));
     assert(!logText().includes('hidden-token-123'));
+    revealButton().props.onPress();
+    await waitFor(() => logText().includes('hidden-token-123'));
+    await switchAccount('different-account', cleanup);
+    assert(!logText().includes('hidden-token-123'), 'account change remounts the screen without log data');
+    await waitFor(() => logText().includes(SECRET_MASK));
     screen.unmount();
     eq(appState.listeners.size, 0, 'background listeners are removed on unmount');
   }

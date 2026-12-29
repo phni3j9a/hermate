@@ -1,20 +1,3 @@
-// Bot config & logs data layer (#293): pure TS over the signed-in HermesClient HTTP API.
-// - All URLs carry the target profile only in `?profile=` (never omitted, never in a body); empty / `current`
-//   aliases are refused before any request by the shared profile guard. Writes stay behind HermesClient's own
-//   TEST_PROFILE_ONLY guard (never loosened here).
-// - Reads: /api/config/schema (flat dot-path fields + category_order), /api/config (effective values and the
-//   explicit include_defaults=false values), /api/config/issues, /api/logs. A missing log file is `{lines: []}`,
-//   not an error. Log lines are masked for display; nothing here persists config or log contents.
-// - Writes: PUT /api/config sends only `{config: patch}` built from the changed dot-keys (never the whole GET),
-//   and reads the effective config back to catch a key silently dropped as managed. Raw YAML GET/PUT require the
-//   UI's step-up success; raw PUT also requires explicit confirmation and re-reads config.yaml first, aborting on
-//   a path/yaml mismatch. A raw save never accepts masked (`••••` / redacted) text as the original.
-// - nanoHermes is unsupported up front where known, 404/405 unsupported, 401/403 auth, 409 conflict (managed or
-//   non-file backend), 400 invalid (YAML for raw), network/502/503/504 temporary. Server-supplied details are never copied
-//   into errors: FastAPI/YAML details can quote secrets, paths or log text.
-// - A screen passes `isAlive` (mounted/focused/profile still current). The API also captures currentAccount() at
-//   creation; any account/epoch change or false isAlive aborts reads after their await and writes before they are
-//   sent, so a stale screen cannot receive or save into the new account/profile.
 import type { HermesClient, ServerStatus } from '../transport/client';
 import { TEST_PROFILE_ONLY } from '../transport/client';
 import { isOwnProfileAlias, UnsafeProfileTargetError } from '../transport/profile-guard';
@@ -42,7 +25,7 @@ export class ConfigLogsApiError extends Error {
 
 const AUTH_TEXT = 'サインインが必要です。接続を確認してからもう一度お試しください。';
 const UNSUPPORTED_TEXT = 'このサーバーは設定とログの表示に対応していません。';
-const CONFLICT_TEXT = 'この設定は管理されているか、保存できない形式のため変更できません。';
+const CONFLICT_TEXT = '管理対象の環境、または設定ファイルを使わない環境では、この操作はできません（HTTP 409）。';
 const TEMPORARY_TEXT = 'サーバーと一時的に通信できませんでした。時間をおいて再度お試しください。';
 const STALE_TEXT = '接続先または画面が変わったため操作を中断しました。画面を開き直してください。';
 const READ_ONLY_TEXT = 'テストモード中はこの設定を変更できません。';
@@ -74,15 +57,7 @@ export function toConfigLogsError(error: unknown): ConfigLogsApiError {
 }
 
 export function configLogsErrorMessage(error: unknown): string {
-  const err = toConfigLogsError(error);
-  switch (err.kind) {
-    case 'auth': return AUTH_TEXT;
-    case 'temporary': return TEMPORARY_TEXT;
-    case 'stale': return STALE_TEXT;
-    case 'read-only': return READ_ONLY_TEXT;
-    case 'unsupported': return err.message;
-    default: return err.message || '操作に失敗しました。';
-  }
+  return toConfigLogsError(error).message;
 }
 
 // ---------------------------------------------------------------- nanoHermes support
@@ -135,7 +110,7 @@ export interface LogQuery {
 export interface LogResult { file: ConfigLogFile; lines: string[] }
 
 export type ConfigChange = { path: string; value: unknown };
-export type ConfigChanges = readonly ConfigChange[] | Record<string, unknown>;
+export type ConfigChanges = readonly ConfigChange[];
 
 // ---------------------------------------------------------------- URL builders (profile only in the query)
 const UNSAFE_SEGMENTS = new Set(['__proto__', 'prototype', 'constructor']);
@@ -204,20 +179,21 @@ const SECRET_WORD_EXCEPTIONS = new Set(['max', 'min', 'limit', 'count', 'length'
 /** True when a config key's name says its value is a credential / token / secret (display masking only). */
 export function isSecretConfigKey(key: string): boolean {
   if (typeof key !== 'string' || !key.trim()) return false;
-  const leaf = key.split('.').filter(Boolean).at(-1) ?? key;
-  const words = leaf
+  if (key.includes('.')) return key.split('.').some(isSecretConfigKey);
+  const words = key
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
   if (!words.length) return false;
   const joined = words.join('');
+  if (joined === 'key' || joined === 'bearer' || joined === 'jwt') return true;
   if (joined.includes('apikey') || joined.includes('privatekey') || joined.includes('accesskey')
     || joined.includes('secretkey') || joined.includes('clientsecret') || joined.includes('passphrase')
     || joined.includes('password') || joined.includes('passwd') || joined.includes('authheader')) return true;
   if (words.some((word) => word === 'secret' || word === 'credential' || word === 'credentials'
     || word === 'authorization' || word === 'cookie' || word === 'cookies')) return true;
-  if (words.some((word) => word === 'token')) {
+  if (words.some((word) => word === 'token' || word === 'tokens')) {
     return !words.some((word) => SECRET_WORD_EXCEPTIONS.has(word));
   }
   if (words.length > 1 && words.at(-1) === 'key'
@@ -251,21 +227,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a)) {
-    const bb = b as unknown[];
-    return a.length === bb.length && a.every((item, index) => deepEqual(item, bb[index]));
-  }
-  const ar = a as Record<string, unknown>;
-  const br = b as Record<string, unknown>;
-  const keys = Object.keys(ar);
-  if (keys.length !== Object.keys(br).length) return false;
-  return keys.every((key) => Object.prototype.hasOwnProperty.call(br, key) && deepEqual(ar[key], br[key]));
-}
-
 /** Reads a dot-path value from a nested config object (`undefined` when absent). */
 export function configValueAt(config: ConfigValues, path: string): unknown {
   const segments = configPathSegments(path);
@@ -288,21 +249,31 @@ export function isMaskedText(text: string): boolean {
   return trimmed === '***' || /^[•*]+$/.test(trimmed) || /^.{4}\.\.\..{4}$/s.test(trimmed);
 }
 
-export function containsMaskedText(value: unknown): boolean {
-  if (typeof value === 'string') return isMaskedText(value);
-  if (Array.isArray(value)) return value.some(containsMaskedText);
-  if (isPlainRecord(value)) return Object.values(value).some(containsMaskedText);
-  return false;
-}
-
 const PRIVATE_KEY_BLOCK = /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)([\s\S]*?)(?=-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g;
 const AUTH_HEADER = /\b((?:Proxy-)?Authorization\s*:\s*)[^\r\n]*/gi;
 const COOKIE_HEADER = /\b((?:Set-)?Cookie\s*:\s*)[^\r\n]*/gi;
 const BEARER = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi;
 const BASIC = /\b(Basic)\s+[A-Za-z0-9+/=]{8,}/gi;
-const URL_AUTH = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s@]+)@/g;
-const KEY_VALUE = /(["']?)([A-Za-z_][A-Za-z0-9_.-]*)\1(\s*[:=]\s*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\r\n]+)/g;
-const CLI_SECRET = /(--?[A-Za-z][A-Za-z0-9_.-]*)(\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s]+)/g;
+const URL_AUTH = /\b([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s@]+)@/g;
+// Match the name first: a non-secret prefix like `INFO:` must not consume a later `password=`.
+const ASSIGNMENT = /(["']?)\b([a-z_][\w.-]*)\1[ \t]*[:=][ \t]*|(--?[a-z_][\w.-]*)[ \t]+/gi;
+const VALUE = /^(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\r\n]*)/;
+
+function maskAssignments(text: string): string {
+  let result = '', offset = 0;
+  for (const match of text.matchAll(ASSIGNMENT)) {
+    const name = match[2] ?? match[3];
+    if (match.index < offset || !isSecretConfigKey(name)) continue;
+    const start = match.index + match[0].length;
+    const value = text.slice(start).match(VALUE)?.[0];
+    if (!value) continue;
+    const quote = value.startsWith('"') || value.startsWith("'") ? value[0] : '';
+    result += text.slice(offset, start) + quote + SECRET_MASK + quote;
+    offset = start + value.length;
+  }
+  return result + text.slice(offset);
+}
+
 const KNOWN_TOKENS = [
   /\bsk-[A-Za-z0-9_-]{8,}\b/g,
   /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{6,}\b/g,
@@ -332,192 +303,51 @@ export function maskSensitiveText(text: string): string {
   out = out.replace(BEARER, (_match, scheme: string) => `${scheme} ${SECRET_MASK}`);
   out = out.replace(BASIC, (_match, scheme: string) => `${scheme} ${SECRET_MASK}`);
   out = out.replace(URL_AUTH, (_match, scheme: string) => `${scheme}${SECRET_MASK}@`);
-  out = out.replace(CLI_SECRET, (match, flag: string, space: string, value: string) => {
-    if (!isSecretConfigKey(flag.replace(/^-+/, ''))) return match;
-    return `${flag}${space}${SECRET_MASK}`;
-  });
-  out = out.replace(KEY_VALUE, (match, quote: string, key: string, sep: string, rawValue: string) => {
-    if (!isSecretConfigKey(key)) return match;
-    const valueQuote = rawValue.startsWith('"') ? '"' : rawValue.startsWith("'") ? "'" : '';
-    if (!valueQuote && !rawValue.trim()) return match;
-    return `${quote}${key}${quote}${sep}${valueQuote}${SECRET_MASK}${valueQuote}`;
-  });
+  out = maskAssignments(out);
   for (const token of KNOWN_TOKENS) out = out.replace(token, SECRET_MASK);
   return out;
 }
 
-/** Masks log lines for display; an empty array stays empty. */
+/** File tails may start or end in the middle of a PEM block. Preserve the line count. */
 export function maskLogLines(lines: readonly string[]): string[] {
-  return lines.map((line) => (typeof line === 'string' ? maskSensitiveText(line) : line));
+  const boundary = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/g;
+  const first = lines.find(line => line.includes('PRIVATE KEY-----'));
+  let inside = first?.match(/-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/)?.[1] === 'END';
+  return lines.map(line => {
+    const continued = inside;
+    for (const marker of line.matchAll(boundary)) inside = marker[1] === 'BEGIN';
+    return continued || inside ? SECRET_MASK + (line.endsWith('\n') ? '\n' : '') : maskSensitiveText(line);
+  });
 }
 
-function maskDisplayValue(key: string, value: unknown, seen: WeakSet<object>): unknown {
-  if (isSecretConfigKey(key)) {
-    return value === '' || value === null || value === undefined ? value : SECRET_MASK;
-  }
-  if (typeof value === 'string') return maskSensitiveText(value);
-  if (Array.isArray(value)) {
-    if (seen.has(value)) return value;
-    seen.add(value);
-    const out = value.map((item) => maskDisplayValue('', item, seen));
-    seen.delete(value);
-    return out;
-  }
-  if (isPlainRecord(value)) {
-    if (seen.has(value)) return value;
-    seen.add(value);
-    const out: ConfigValues = {};
-    for (const [childKey, child] of Object.entries(value)) out[childKey] = maskDisplayValue(childKey, child, seen);
-    seen.delete(value);
-    return out;
-  }
-  return value;
-}
-
-/** Deep display copy of config values: secret-named keys become `••••`, free text is credential-masked. Display only. */
-export function maskConfigForDisplay(config: ConfigValues): ConfigValues {
-  if (!isPlainRecord(config)) return {};
-  return maskDisplayValue('', config, new WeakSet()) as ConfigValues;
-}
-
-// ---------------------------------------------------------------- config patch construction
-function validatePatchValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    if (typeof value === 'string' && isMaskedText(value)) {
-      throw new ConfigLogsApiError('伏せ字の値は保存できません。元の値を入力してください。', 'invalid');
-    }
-    return value;
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new ConfigLogsApiError('数値の設定値が正しくありません。', 'invalid');
-    return value;
-  }
-  if (depth > 64) throw new ConfigLogsApiError('設定値の入れ子が深すぎます。', 'invalid');
-  if (Array.isArray(value)) {
-    if (seen.has(value)) throw new ConfigLogsApiError('設定値に循環があります。', 'invalid');
-    seen.add(value);
-    const out = value.map((item) => validatePatchValue(item, seen, depth + 1));
-    seen.delete(value);
-    return out;
-  }
-  if (isPlainRecord(value)) {
-    if (seen.has(value)) throw new ConfigLogsApiError('設定値に循環があります。', 'invalid');
-    seen.add(value);
-    const out: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value)) {
-      if (UNSAFE_SEGMENTS.has(key) || key.startsWith('_') || !key.trim() || /[\s\u0000-\u001f\u007f[\]{}]/.test(key)) {
-        throw new ConfigLogsApiError('設定値に安全でないキーが含まれています。', 'invalid');
-      }
-      out[key] = validatePatchValue(child, seen, depth + 1);
-    }
-    seen.delete(value);
-    return out;
-  }
-  throw new ConfigLogsApiError('設定値に保存できない型が含まれています。', 'invalid');
-}
-
-function changeEntries(changes: ConfigChanges): ConfigChange[] {
-  if (Array.isArray(changes)) {
-    return changes.map((change) => {
-      if (!isPlainRecord(change) || typeof change.path !== 'string' || !Object.prototype.hasOwnProperty.call(change, 'value')) {
-        throw new ConfigLogsApiError('設定の変更内容が正しくありません。', 'invalid');
-      }
-      return { path: change.path, value: change.value };
-    });
-  }
-  if (isPlainRecord(changes)) {
-    return Object.entries(changes).map(([path, value]) => ({ path, value }));
-  }
-  throw new ConfigLogsApiError('設定の変更内容が正しくありません。', 'invalid');
-}
-
-/**
- * Builds the PUT /api/config `{config: patch}` payload from changed dot-keys only. When `baseline` is given,
- * values equal to `baseline` at that path are dropped. Unsafe paths, duplicate paths, undefined/non-finite
- * values and masked/redacted strings are refused; the full GET object is never accepted here.
- */
-function expandChange(path: string, segments: string[], value: unknown, out: ConfigChange[]): void {
-  if (isPlainRecord(value)) {
-    const entries = Object.entries(value);
-    if (entries.length) {
-      for (const [key, child] of entries) {
-        expandChange(`${path}.${key}`, [...segments, key], child, out);
-      }
-      return;
-    }
-  }
-  out.push({ path, value });
-}
-
-export function buildConfigPatch(changes: ConfigChanges, baseline?: ConfigValues): ConfigValues {
-  if (baseline !== undefined && !isPlainRecord(baseline)) {
-    throw new ConfigLogsApiError('比較元の設定が正しくありません。', 'invalid');
-  }
-  const expanded: ConfigChange[] = [];
-  for (const entry of changeEntries(changes)) {
-    const segments = configPathSegments(entry.path);
-    if (!segments) throw new ConfigLogsApiError('安全でない設定のパスは保存できません。', 'invalid');
-    const clean = validatePatchValue(entry.value, new WeakSet(), 0);
-    expandChange(entry.path, segments, clean, expanded);
+// Accept only individual scalar edits, never a config snapshot or an unvalidated subtree.
+export function buildConfigPatch(changes: ConfigChanges, baseline: ConfigValues): ConfigValues {
+  if (!Array.isArray(changes) || !isPlainRecord(baseline)) {
+    throw new ConfigLogsApiError('変更項目と比較元の設定が必要です。', 'invalid');
   }
   const patch: ConfigValues = {};
-  const seenPaths = new Set<string>();
-  for (const entry of expanded) {
-    const segments = configPathSegments(entry.path);
+  for (const change of changes) {
+    const segments = configPathSegments(change?.path);
     if (!segments) throw new ConfigLogsApiError('安全でない設定のパスは保存できません。', 'invalid');
-    if (seenPaths.has(entry.path)) throw new ConfigLogsApiError('同じ設定の変更が重複しています。', 'invalid');
-    seenPaths.add(entry.path);
-    const clean = validatePatchValue(entry.value, new WeakSet(), 0);
-    if (baseline && deepEqual(configValueAt(baseline, entry.path), clean)) continue;
-    let node = patch;
-    for (let index = 0; index < segments.length; index += 1) {
-      const segment = segments[index];
-      if (index === segments.length - 1) {
-        node[segment] = clean;
-      } else {
-        const existing = node[segment];
-        if (!isPlainRecord(existing)) node[segment] = {};
-        node = node[segment] as ConfigValues;
-      }
+    const { path, value } = change;
+    if ((typeof value !== 'boolean' && !Number.isFinite(value) && typeof value !== 'string')
+      || (typeof value === 'string' && isMaskedText(value))
+      || (path === 'model' && (typeof value !== 'string' || !value.trim()))) {
+      throw new ConfigLogsApiError('設定値が正しくありません。', 'invalid');
     }
+    if (Object.is(configValueAt(baseline, path), value)) continue;
+    let node = patch;
+    const leaf = segments.pop()!;
+    for (const segment of segments) {
+      if (!Object.hasOwn(node, segment)) node[segment] = {};
+      const child = node[segment];
+      if (!isPlainRecord(child)) throw new ConfigLogsApiError('設定のパスが重複しています。', 'invalid');
+      node = child;
+    }
+    if (Object.hasOwn(node, leaf)) throw new ConfigLogsApiError('設定のパスが重複しています。', 'invalid');
+    node[leaf] = value;
   }
   return patch;
-}
-
-function flattenPatch(patch: ConfigValues, prefix: string, out: ConfigChange[]): void {
-  const entries = Object.entries(patch);
-  if (!entries.length && prefix) {
-    out.push({ path: prefix, value: {} });
-    return;
-  }
-  for (const [key, value] of entries) {
-    const path = prefix ? `${prefix}.${key}` : key;
-    if (isPlainRecord(value)) flattenPatch(value, path, out);
-    else out.push({ path, value });
-  }
-}
-
-/** Dot-paths in `patch` whose value is missing or different in the effective config after a save. */
-export function configPatchMismatches(effective: ConfigValues, patch: ConfigValues): string[] {
-  if (!isPlainRecord(effective) || !isPlainRecord(patch)) return [];
-  const changes: ConfigChange[] = [];
-  flattenPatch(patch, '', changes);
-  const mismatches: string[] = [];
-  for (const change of changes) {
-    const segments = configPathSegments(change.path);
-    if (!segments) continue;
-    let node: unknown = effective;
-    let present = true;
-    for (const segment of segments) {
-      if (!isPlainRecord(node) || !Object.prototype.hasOwnProperty.call(node, segment)) {
-        present = false;
-        break;
-      }
-      node = node[segment];
-    }
-    if (!present || !deepEqual(node, change.value)) mismatches.push(change.path);
-  }
-  return mismatches;
 }
 
 // ---------------------------------------------------------------- response parsing
@@ -533,10 +363,10 @@ function parseSchema(raw: unknown): ConfigSchema {
   if (!raw.category_order.every((item) => typeof item === 'string')) {
     throw new ConfigLogsApiError('設定スキーマの応答を解釈できませんでした。', 'request');
   }
-  const fields: Record<string, ConfigField> = {};
+  const fields: Record<string, ConfigField> = Object.create(null);
   for (const [key, value] of Object.entries(raw.fields)) {
     if (!isPlainRecord(value)) throw new ConfigLogsApiError('設定スキーマの応答を解釈できませんでした。', 'request');
-    fields[key] = value as ConfigField;
+    if (isSafeConfigPath(key)) fields[key] = value as ConfigField;
   }
   return { fields, category_order: raw.category_order as string[] };
 }
@@ -609,37 +439,18 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
   const owner = currentAccount();
   let cachedSupport: ConfigLogsSupport | null = null;
 
-  const stale = () => new ConfigLogsApiError(STALE_TEXT, 'stale');
-  const screenAlive = (): boolean => {
-    if (!options.isAlive) return true;
-    try { return options.isAlive() !== false; } catch { return false; }
-  };
   const checkAlive = () => {
-    if (currentAccount() !== owner) throw stale();
-    if (!screenAlive()) throw stale();
-  };
-  const supportNow = (): ConfigLogsSupport => {
-    if (cachedSupport) return cachedSupport;
-    if (options.serverStatus) {
-      const support = configLogsSupport(options.serverStatus);
-      if (support.nano) return support;
+    if (currentAccount() !== owner || (options.isAlive && !options.isAlive())) {
+      throw new ConfigLogsApiError(STALE_TEXT, 'stale');
     }
-    const snap = typeof client.getSnapshot === 'function' ? client.getSnapshot() : null;
-    if (snap?.server) {
-      const support = configLogsSupport(snap.server as unknown as ServerSystemStatus);
-      if (support.nano) return support;
-    }
-    return { nano: false, supported: true };
   };
-  const assertSupported = () => {
-    const support = supportNow();
-    if (!support.supported) throw new ConfigLogsApiError('nanoHermes では設定とログを利用できません。', 'unsupported');
-  };
+  const supportNow = () => configLogsSupport(options.serverStatus ?? client.getSnapshot?.().server);
   const call = async <T>(path: string, init?: RequestInit, mapError: (error: unknown) => ConfigLogsApiError = toConfigLogsError): Promise<T> => {
     checkAlive();
-    assertSupported();
+    if (cachedSupport?.nano || supportNow().nano) throw new ConfigLogsApiError('nanoHermes では設定とログを利用できません。', 'unsupported');
+    if (TEST_PROFILE_ONLY && init?.method === 'PUT') throw new ConfigLogsApiError(READ_ONLY_TEXT, 'read-only');
     try {
-      const result = await client.requestJson<T>(path, init);
+      const result = await client.requestJson<T>(path, init ?? { headers: { 'Cache-Control': 'no-cache, no-store' } });
       checkAlive();
       return result;
     } catch (error) {
@@ -650,26 +461,18 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
   const fetchSupport = async (): Promise<ConfigLogsSupport> => {
     checkAlive();
     if (cachedSupport) return cachedSupport;
-    const snap = typeof client.getSnapshot === 'function' ? client.getSnapshot() : null;
-    if (options.serverStatus || snap?.server) {
-      cachedSupport = supportNow();
-      return cachedSupport;
-    }
+    if (options.serverStatus || client.getSnapshot?.().server) return supportNow();
     const raw = await call<unknown>('/api/status');
     cachedSupport = configLogsSupport(isPlainRecord(raw) ? (raw as ServerSystemStatus) : null);
     return cachedSupport;
   };
 
-  const assertProfile = (profile: string) => { profileQuery(profile); };
-
   const fetchSchema = async (profile: string): Promise<ConfigSchema> => {
-    assertProfile(profile);
     const path = configSchemaPath(profile);
     return parseSchema(await call<unknown>(path));
   };
 
   const fetchConfig = async (profile: string): Promise<ConfigSnapshot> => {
-    assertProfile(profile);
     const effectivePath = configEffectivePath(profile);
     const explicitPath = configExplicitPath(profile);
     const [effectiveRaw, explicitRaw] = await Promise.all([
@@ -683,37 +486,32 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
   };
 
   const fetchIssues = async (profile: string): Promise<ConfigIssue[]> => {
-    assertProfile(profile);
     const path = configIssuesPath(profile);
     return parseIssues(await call<unknown>(path));
   };
 
   const fetchRaw = async (profile: string, stepUp: boolean): Promise<RawConfig> => {
-    assertProfile(profile);
-    if (stepUp !== true) throw new ConfigLogsApiError('生の設定を表示するには本人確認が必要です。', 'confirmation');
     const path = configRawPath(profile);
+    if (stepUp !== true) throw new ConfigLogsApiError('生の設定を表示するには本人確認が必要です。', 'confirmation');
     return parseRaw(await call<unknown>(path));
   };
 
   const saveConfigPatch = async (
     profile: string,
     changes: ConfigChanges,
-    saveOptions: { baseline?: ConfigValues } = {},
+    saveOptions: { baseline: ConfigValues },
   ): Promise<ConfigSaveResult> => {
-    assertProfile(profile);
-    if (!isPlainRecord(saveOptions.baseline)) {
-      throw new ConfigLogsApiError('比較元の設定が必要です。保存前に設定を読み込んでください。', 'invalid');
-    }
+    const path = configEffectivePath(profile);
+    if (!saveOptions?.baseline) throw new ConfigLogsApiError('比較元の設定が必要です。', 'invalid');
     const patch = buildConfigPatch(changes, saveOptions.baseline);
     if (!Object.keys(patch).length) throw new ConfigLogsApiError('変更された設定がありません。', 'invalid');
-    const path = configEffectivePath(profile);
     const rawResult = await call<unknown>(path, jsonPut({ config: patch }), configWriteError);
     if (!isPlainRecord(rawResult) || rawResult.ok !== true) {
       throw new ConfigLogsApiError('保存結果を確認できませんでした。', 'request');
     }
     const effective = requireConfigRecord(await call<unknown>(path), '保存後の設定を確認できませんでした。');
-    const mismatches = configPatchMismatches(effective, patch);
-    if (mismatches.length) {
+    // The server can silently drop managed keys despite returning {ok: true}.
+    if (changes.some(({ path, value }) => configValueAt(patch, path) !== undefined && !Object.is(configValueAt(effective, path), value))) {
       throw new ConfigLogsApiError('設定がサーバーに反映されませんでした（管理者が固定している可能性があります）。', 'not-applied');
     }
     checkAlive();
@@ -721,7 +519,7 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
   };
 
   const saveRaw = async (profile: string, input: RawConfigSaveInput): Promise<{ ok: true }> => {
-    assertProfile(profile);
+    const path = configRawPath(profile);
     if (!isPlainRecord(input) || input.stepUp !== true || input.confirmed !== true) {
       throw new ConfigLogsApiError('生の設定を保存するには本人確認と確認が必要です。', 'confirmation');
     }
@@ -732,7 +530,6 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
     if (isMaskedText(input.yamlText)) {
       throw new ConfigLogsApiError('伏せ字に置き換わった内容は保存できません。元の設定を読み込み直してください。', 'invalid');
     }
-    const path = configRawPath(profile);
     const fresh = parseRaw(await call<unknown>(path));
     if (fresh.path !== input.expected.path || fresh.yaml !== input.expected.yaml) {
       throw new ConfigLogsApiError('別の場所で設定が変更されました。読み込み直してください。', 'conflict');
@@ -748,21 +545,16 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
 
   /** Log lines are masked unless `stepUp` is exactly true (the screen's step-up success for this profile). */
   const fetchLogs = async (profile: string, query: LogQuery = {}, stepUp = false): Promise<LogResult> => {
-    assertProfile(profile);
     if (typeof stepUp !== 'boolean') {
       throw new ConfigLogsApiError('ログの表示解除の指定が正しくありません。', 'invalid');
     }
     const file = normalizeLogFile(query.file);
     const path = logsPath(profile, query);
     const raw = await call<unknown>(path);
-    if (!isPlainRecord(raw) || !Array.isArray(raw.lines)) {
+    if (!isPlainRecord(raw) || raw.file !== file || !Array.isArray(raw.lines) || !raw.lines.every(line => typeof line === 'string')) {
       throw new ConfigLogsApiError('ログの応答を解釈できませんでした。', 'request');
     }
-    const lines = raw.lines.map((line) => {
-      if (typeof line !== 'string') throw new ConfigLogsApiError('ログの応答を解釈できませんでした。', 'request');
-      return line;
-    });
-    return { file, lines: stepUp ? lines : maskLogLines(lines) };
+    return { file, lines: stepUp ? raw.lines : maskLogLines(raw.lines) };
   };
 
   return {

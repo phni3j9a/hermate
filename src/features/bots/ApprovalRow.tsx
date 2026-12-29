@@ -68,11 +68,9 @@ export function ApprovalRow({ profile, agentName, connected, disabled, first, no
   // Returning from another screen (for example Config after changing approvals.mode) reads the value again.
   const loadRef = useRef(load);
   loadRef.current = load;
-  const connectedRef = useRef(connected);
-  connectedRef.current = connected;
   const leftOnce = useRef(false);
   useFocusEffect(useCallback(() => {
-    if (leftOnce.current && connectedRef.current) void loadRef.current();
+    if (leftOnce.current && target.current.connected) void loadRef.current();
     return () => { leftOnce.current = true; };
   }, []));
 
