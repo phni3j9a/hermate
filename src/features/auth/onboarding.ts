@@ -1,4 +1,5 @@
 import { normalizeOrigin, type ConnectionState } from '../../hermes/transport/client';
+import { MIN_SERVER_VERSION } from '../settings/app-info';
 
 export function shouldShowOnboarding({ state, origin, onboardingSeen, prefsLoaded }: {
   state: ConnectionState;
@@ -48,12 +49,13 @@ export function classifyServerInput(text: string): 'empty' | 'ok' | 'http' | 'fo
 export type SetupMode = 'fresh' | 'existing';
 
 export function setupPrompt(mode: SetupMode): string {
+  const target = `v${MIN_SERVER_VERSION}`;
   const task = mode === 'fresh'
-    ? 'この PC に Hermes Agent をインストールし、スマホの Hermate から接続できるようにしてください。'
-    : '既存の Hermes Agent の設定や動作を壊さずに、スマホの Hermate から接続できるようにしてください。';
+    ? `この PC に Hermes Agent ${target} 以上をインストールし、スマホの Hermate から接続できるようにしてください。`
+    : `既存の Hermes Agent の設定や動作を壊さずに、スマホの Hermate から接続できるようにしてください。Hermes Agent が ${target} より古い場合は、${target} 以上への更新を提案してください。`;
   return `${task}
 
-まず OS、Hermes の導入状況と既存設定、Tailscale の利用可否を読み取り専用で確認してください。インストールやファイル・サービスの変更前に、作業内容を説明して私の承認を得てください。
+まず OS、Hermes のバージョンと導入状況、既存設定、Tailscale の利用可否を読み取り専用で確認してください。インストールやファイル・サービスの変更前に、作業内容を説明して私の承認を得てください。
 
 Hermes Gateway の Webapp listener を有効にしてください（webapp.enabled: true、例: host: 127.0.0.1、port: 9120、public_url は最終的な接続 URL）。旧スタンドアロン Dashboard（hermes dashboard、ポート 9119）は使いません。Gateway の認証（basic のパスワードまたは対応する認証プロバイダー）を必ず有効にしてください。認証なしの公開は禁止です。特に未認証での tailscale funnel や 0.0.0.0 での外部公開はしないでください。
 

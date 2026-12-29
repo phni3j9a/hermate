@@ -3,5 +3,5 @@ import appJson from '../../../app.json';
 /** The app version as built (app.json expo.version). */
 export const APP_VERSION: string = appJson.expo.version;
 
-/** The oldest Hermes Agent this app is made for: the vendored shared client's tag. */
-export const MIN_SERVER_VERSION = '0.23.6';
+/** Stable release targeted by the shared client. Used for guidance, not access control. */
+export const MIN_SERVER_VERSION = '1.1.2';

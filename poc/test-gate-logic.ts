@@ -42,13 +42,22 @@ assert.match(urlNotice('down')!.text, /URL、HTTPS の設定、VPN やネット�
 assert.equal(urlNotice('idle'), null); assert.equal(urlNotice('look'), null); assert.equal(urlNotice('up'), null);
 for (const stage of ['idle', 'http', 'path', 'look', 'up', 'down'] as const) {
   const notice = urlNotice(stage);
-  if (notice) assert(!/moon\.example|0\.23\.6|9:38/.test(notice.text));
+  if (notice) assert(!/moon\.example|1\.1\.2|9:38/.test(notice.text));
   assert.equal(isUrlErrorStage(stage), stage === 'http' || stage === 'path' || stage === 'down');
 }
 
 assert.equal(serverOptionsLine({ server: { version: '1.2.3', authRequired: true, authProviders: [], authFlows: [], latencyMs: 1 } }),
   'Hermes Agent 1.2.3・接続できます');
 assert.equal(serverOptionsLine({ server: { version: ' ', authRequired: false, authProviders: [], authFlows: [], latencyMs: 0 } }), '接続できます');
+const oldServer = { version: '1.1.1', authRequired: true, authProviders: [], authFlows: [], latencyMs: 1 };
+assert.equal(serverOptionsLine({ server: oldServer }), 'Hermes Agent 1.1.1・接続できます');
+assert.match(urlNotice('up', oldServer.version)!.text, /v1\.1\.2 以上への更新をおすすめ/);
+assert.equal(isUrlErrorStage('up'), false);
+assert.equal(urlNotice('look', oldServer.version), null, 'a new probe must not keep a stale notice');
+for (const version of ['1.1.2', '1.1.10', 'v1.1.2', 'demo', 'unknown', '', 'bad']) {
+  assert.equal(urlNotice('up', version), null, version);
+  assert.match(serverOptionsLine({ server: { ...oldServer, version } }), /接続できます$/);
+}
 
 assert.equal(probeSmiles('look', 'up'), true);
 assert.equal(probeSmiles('down', 'up'), true);
@@ -167,7 +176,7 @@ assert.match(auth.body, /サインインの有効期限が切れました/);
 assert.deepEqual(auth.primary, { kind: 'signin', label: 'サインイン' });
 assert.equal(auth.checks, undefined); assert.equal(auth.lastConnection, undefined);
 assert(!JSON.stringify([down, trying, back, auth]).includes('moon.example'));
-assert(!JSON.stringify([down, trying, back, auth]).includes('0.23.6'));
+assert(!JSON.stringify([down, trying, back, auth]).includes('1.1.2'));
 
 // Lock presentation: covered states always win over a stale celebration timer.
 const base: LockPresentationInput = {
@@ -337,7 +346,7 @@ for (const bad of [
     origin: null, username: null, problem: 'path',
   });
   // Embedded version numbers/file names are not picked as a server.
-  assert.deepEqual(parseSignInPaste('Hermes Agent 0.23.6\nログイン方法: パスワード\nユーザー名: moonbase'), {
+  assert.deepEqual(parseSignInPaste('Hermes Agent 1.1.2\nログイン方法: パスワード\nユーザー名: moonbase'), {
     origin: null, username: null, problem: null,
   });
   // Usernames that are really method/password words are refused.

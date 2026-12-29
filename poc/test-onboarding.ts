@@ -135,12 +135,14 @@ assert.equal(getPrefs().firstAskTipPending, false);
 assert.equal(getPrefs().firstPushOfferPending, false);
 
 const fresh = setupPrompt('fresh'), existing = setupPrompt('existing');
-assert.match(fresh, /Hermes Agent をインストール/);
+assert.match(fresh, /Hermes Agent v1\.1\.2 以上をインストール/);
 assert.match(existing, /既存の Hermes Agent .*壊さず/);
 assert.doesNotMatch(existing, /Hermes Agent をインストール/);
+assert.match(existing, /Hermes Agent が v1\.1\.2 より古い場合は、v1\.1\.2 以上への更新を提案/);
 for (const prompt of [fresh, existing]) {
   for (const phrase of [
-    'OS', '既存設定', 'Tailscale の利用可否', 'ファイル・サービスの変更前に', '承認を得て',
+    'OS', 'Hermes のバージョン', '既存設定', 'Tailscale の利用可否', 'ファイル・サービスの変更前に', '承認を得て',
+    'v1.1.2 以上',
     'Webapp listener', 'webapp.enabled: true', 'host: 127.0.0.1', 'port: 9120', 'public_url',
     'hermes dashboard、ポート 9119）は使いません', 'basic', '認証プロバイダー',
     '未認証での tailscale funnel や 0.0.0.0 での外部公開はしない',
@@ -153,6 +155,7 @@ for (const prompt of [fresh, existing]) {
   ]) assert.ok(prompt.includes(phrase), phrase);
   assert.ok(prompt.indexOf('tailscale serve') < prompt.indexOf('Cloudflare Tunnel'));
   assert.ok(prompt.indexOf('Cloudflare Tunnel') < prompt.indexOf('adb reverse'));
+  assert.ok(prompt.indexOf('承認を得て') < prompt.indexOf('Webapp listener'), 'approval comes before changes');
 }
 
 console.log('onboarding: OK');

@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  NOTIFY_ROWS, diagnosticsText, formatRegisteredAt, lockSummary, pushDeliveryRows, pushServerNote,
-  pushStatusView, versionLabel, type PushViewInput,
+  NOTIFY_ROWS, compareServerVersion, diagnosticsText, formatRegisteredAt, lockSummary, pushDeliveryRows,
+  pushServerNote, pushStatusView, serverUpdateNotice, versionLabel, type PushViewInput,
 } from '../src/features/settings/settings-logic';
+import { MIN_SERVER_VERSION } from '../src/features/settings/app-info';
 
 // ---------------------------------------------------------------- notification categories (moved from Settings)
 assert.deepEqual(NOTIFY_ROWS.map((r) => r.key), ['reply', 'ask', 'routine']);
@@ -22,8 +23,31 @@ assert.equal(lockSummary({ enabled: true, grace: '5' }), '5分');
 assert.equal(versionLabel('0.1.0'), '0.1.0');
 assert.equal(versionLabel('0.1.0', 26), '0.1.0 (26)');
 assert.equal(versionLabel('0.1.0', 0), '0.1.0 (0)');
-assert.equal(diagnosticsText({ appVersion: '0.1.0', serverVersion: 'Hermes Agent 0.23.6', os: 'android', osVersion: 36, model: 'Pixel 10' }),
-  'Hermate 0.1.0\nサーバー: Hermes Agent 0.23.6\nOS: android 36\n機種: Pixel 10');
+assert.equal(MIN_SERVER_VERSION, '1.1.2');
+
+// Numeric SemVer comparison: 1.1.10 > 1.1.2, optional v, prerelease below stable, build/date ignored.
+for (const [version, expected] of [
+  ['1.1.2', 0], ['v1.1.2', 0], ['  v1.1.2 (2026.9.24)  ', 0], ['1.1.2+build.5', 0],
+  ['1.1.2+abc (2026.9.24)', 0], ['1.1.2-rc1', -1], ['v1.1.2-rc1+abc (2026.9.24)', -1],
+  ['1.1.1', -1], ['1.1.0', -1], ['1.0.99', -1], ['1.1.10', 1], ['v1.1.10', 1], ['1.2.0', 1], ['2.0.0', 1],
+] as const) assert.equal(compareServerVersion(version), expected, version);
+for (const unknown of [null, undefined, '', '   ', 'demo', 'unknown', '1.1', '1.1.2.3', '1.1.x',
+  '1.1.2-', '1.1.2+', '1.1.2 (bad)', 'Hermes Agent 1.1.2', '1.1.2-rc1 extra',
+  '1.1.1-rc..1', '1.1.1+build.', '01.1.1', '1.1.1-01', '0.1.9007199254740992']) {
+  assert.equal(compareServerVersion(unknown), null, String(unknown));
+}
+
+// Only a known strictly older version gets the shared non-blocking update notice.
+const updateNotice = 'Hermes Agent v1.1.2 以上への更新をおすすめします。';
+assert.equal(serverUpdateNotice('1.1.1'), updateNotice);
+assert.equal(serverUpdateNotice('1.1.2-rc1'), updateNotice);
+assert.equal(serverUpdateNotice('v1.1.1'), updateNotice);
+for (const fine of ['1.1.2', 'v1.1.2', '1.1.2+build', '1.1.10', '1.2.0', 'demo', 'unknown', '', null, undefined, 'bad']) {
+  assert.equal(serverUpdateNotice(fine), null, String(fine));
+}
+
+assert.equal(diagnosticsText({ appVersion: '0.1.0', serverVersion: 'Hermes Agent 1.1.2', os: 'android', osVersion: 36, model: 'Pixel 10' }),
+  'Hermate 0.1.0\nサーバー: Hermes Agent 1.1.2\nOS: android 36\n機種: Pixel 10');
 assert.equal(diagnosticsText({ appVersion: '0.1.0', serverVersion: null, os: 'ios', osVersion: '18.0' }),
   'Hermate 0.1.0\nサーバー: 不明\nOS: ios 18.0');
 // Only versions/OS/model; no address, user name or secret fields are accepted at all.
@@ -118,8 +142,12 @@ assert.match(files.settings, /タブバー/);
 assert.match(files.settings, /このアプリについて/);
 assert.match(files.server, /接続を確認/);
 assert.match(files.server, /別のサーバーに接続/);
+assert.match(files.server, /serverUpdateNotice\(snap\.server\?\.version\)/);
+assert.match(files.server, /versionNotice \? <Note icon="info"/);
 assert.match(files.about, /オープンソースライセンス/);
 assert.match(files.about, /診断情報をコピー/);
+assert.match(files.about, /serverUpdateNotice\(snap\.server\?\.version\)/);
+assert.match(files.about, /versionNotice \? <Note icon="info"/);
 assert.ok(!files.about.includes('BottomSheet'));
 assert.match(files.push, /syncPushPrefs/);
 assert.match(files.push, /syncBotMutes/);
@@ -131,6 +159,11 @@ assert.match(files.push, /この端末への通知を止める/);
 assert.match(files.push, /通知のペアリングをすべて解除/);
 assert.match(files.push, /通知するエージェント/);
 assert.match(files.push, /!creds \? switchNotice/);
+assert.match(files.push, /v1\.1\.2/);
+assert.match(files.push, /自動でインストール/);
+assert.match(files.push, /hermes plugins install/);
+assert.match(files.push, /hermes plugins enable/);
+assert.match(files.push, /hermes gateway restart --detach/);
 assert.ok(files.push.includes("operator_config: 'サーバー側の設定で固定されているプロファイルは、解除できませんでした。'"));
 
 console.log('OK: settings / server / about / push logic and source structure');

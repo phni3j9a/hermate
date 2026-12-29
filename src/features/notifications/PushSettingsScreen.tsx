@@ -25,7 +25,11 @@ import {
 import { ToggleRow } from '../settings/rows';
 import { syncBotMutes, syncPushPrefs, usePush } from './use-push';
 
-const PLUGIN_COMMAND = 'hermes plugins install hermes-mobile-app-connector';
+const PLUGIN_COMMANDS = [
+  'hermes plugins install hermes-mobile-app-connector',
+  'hermes plugins enable hermes-mobile-app-connector',
+  'hermes gateway restart --detach',
+];
 
 const ERROR_TEXT: Partial<Record<PushError, string>> = {
   relay_unreachable: '通知サーバーにつながりません。\n時間をおいて、もう一度お試しください。',
@@ -80,7 +84,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const broken = phase === 'off' && (!!creds || !!error);
 
   const copy = () => {
-    void Clipboard.setStringAsync(PLUGIN_COMMAND).then(() => {
+    void Clipboard.setStringAsync(PLUGIN_COMMANDS.join(' && ')).then(() => {
       setCopied(true);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), 1500);
@@ -156,12 +160,11 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
 
             {phase === 'plugin' ? (
               <View style={{ gap: 10 }}>
-                <Text style={para}>{'サーバーに通知用のプラグインが入っていません。次のコマンドを実行してください。'}</Text>
+                <Text style={para}>{'Hermes Agent v1.1.2 では通常、通知用のプラグインは自動でインストールされます。サーバーで hermes plugins list を確認し、未導入または無効なら次の手順で有効にして Gateway を再起動してください。'}</Text>
                 <View style={{ borderRadius: 14, backgroundColor: theme.surface, paddingVertical: 4, paddingRight: 4, paddingLeft: 14,
                   flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  {/* the break keeps the package name whole; the copy button gives the one-line command */}
                   <Text style={{ flex: 1, minWidth: 0, paddingVertical: 8, ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>
-                    {'hermes plugins install\nhermes-mobile-app-connector'}
+                    {PLUGIN_COMMANDS.join('\n\n')}
                   </Text>
                   <Tap accessibilityLabel={copied ? 'コピーしました' : 'コマンドをコピー'} onPress={copy}
                     style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
