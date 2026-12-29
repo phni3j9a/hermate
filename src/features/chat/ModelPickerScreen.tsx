@@ -12,7 +12,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as components from '../../components';
-import { AppIcon, ConfirmDialog, PillButton, PressableRow, Spinner, Tap, TextField } from '../../components';
+import { AppIcon, ConfirmDialog, PillButton, PressableRow, Spinner } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ModelOptionProvider, ModelOptionsResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
@@ -20,6 +20,7 @@ import type { ReasoningLevel } from '../../storage/prefs-store';
 import { usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { liveBotSession } from '../bots/use-bot';
+import { SearchField } from '../connectors/parts';
 import { useModelOptions } from './hooks/useModelOptions';
 import { saveDefaultModel } from './default-model';
 import {
@@ -382,14 +383,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
         ) : null}
 
         <View style={{ marginTop: effortState.kind !== 'hidden' ? 14 : 0 }}>
-          <TextField label="モデルを検索" placeholder="モデルを検索" value={query} onChangeText={setQuery}
-            returnKeyType="search" autoCorrect={false} autoCapitalize="none"
-            right={query ? (
-              <Tap accessibilityLabel="入力を消す" onPress={() => setQuery('')}
-                style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-                <ChatIcon name="circle-x" size={18} strokeWidth={2} color={theme.fg2} />
-              </Tap>
-            ) : undefined} />
+          <SearchField flat height={50} value={query} onChangeText={setQuery} placeholder="モデルを検索" />
         </View>
 
         <View style={{ marginTop: 8 }}>

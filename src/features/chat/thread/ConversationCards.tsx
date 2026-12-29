@@ -115,7 +115,11 @@ export function ApprovalCardView({
           {card.command}
         </Text>
       ) : null}
-      {scopes.length ? (
+      {scopes.length === 1 ? (
+        <Text style={{ marginTop: 14, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
+          {`許可の範囲：${APPROVAL_SCOPE_LABELS[scopes[0]]}`}
+        </Text>
+      ) : scopes.length ? (
         <View accessibilityRole="radiogroup" accessibilityLabel="許可の範囲"
           style={{ flexDirection: 'row', marginTop: 14, padding: 4, borderRadius: 17, backgroundColor: theme.fill }}>
           {scopes.map((option) => {

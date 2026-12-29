@@ -394,10 +394,11 @@ function TrayBody({ nav, on }: { nav: Nav; on: boolean }) {
                   onToggle={() => { if (!lock.current) setTrayCard(isOpen ? '' : item.id); }}
                   onLayout={isOpen ? (e) => { box.current = e.nativeEvent.layout; } : undefined}>
                   {item.kind === 'approval' ? (
-                    <ApprovalBody id={item.id} command={item.card.command} description={item.card.description} choices={item.card.choices} active={on}
+                    <ApprovalBody row={rowOf(item.profile)} id={item.id} command={item.card.command} description={item.card.description}
+                      choices={item.card.choices} active={on}
                       onAnswer={(choice) => answerApproval(item, choice as InboxChoice)} onOpen={() => openChat(item.card.profile, item.card.sessionId)} />
                   ) : item.kind === 'room' ? (
-                    <ApprovalBody id={item.id} command={item.ask.action.command} description={item.ask.action.description}
+                    <ApprovalBody row={rowOf(item.profile)} id={item.id} command={item.ask.action.command} description={item.ask.action.description}
                       choices={[item.ask.action.allow && 'once', item.ask.action.deny && 'deny'].filter((c) => typeof c === 'string')} active={on}
                       onAnswer={(choice) => answerRoom(item, choice)}
                       onOpen={() => go(() => nav.navigate('Main', homeLink({ screen: 'Group', params: { groupId: item.ask.room.room_id } }), { pop: true }))} />

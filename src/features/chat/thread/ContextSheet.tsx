@@ -240,7 +240,7 @@ export function ContextSheet({
       <ScrollView style={{ maxHeight: height * 0.74 }} contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: 4, gap: 16 }}
         showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {subtitle ? (
-          <Text style={{ marginTop: -8, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{subtitle}</Text>
+          <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{subtitle}</Text>
         ) : null}
 
         {hasModel || hasReasoning ? (

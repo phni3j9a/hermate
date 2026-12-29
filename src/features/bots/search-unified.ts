@@ -20,7 +20,7 @@ export const SEARCH_CATEGORIES: readonly { value: SearchCategory; label: string 
 ];
 
 export type UnifiedRoute =
-  | 'Vault' | 'Managers' | 'ApiKeys' | 'Providers' | 'ModelManage' | 'Server' | 'Push' | 'About'
+  | 'Vault' | 'Managers' | 'ApiKeys' | 'Providers' | 'ModelPicker' | 'ModelManage' | 'Server' | 'Push' | 'About'
   | 'Connectors' | 'RateLimits' | 'LockSettings' | 'Routines';
 
 export type SearchTarget =
@@ -162,6 +162,7 @@ export function settingsShortcuts({ push = true }: { push?: boolean } = {}): Uni
     setting('vault', '保管庫', 'パスワード ログイン カード 住所 vault', { kind: 'route', route: 'Vault' }, 'lock'),
     setting('managers', '外部パスワード管理', '1Password Bitwarden managers', { kind: 'route', route: 'Managers' }, 'key-round'),
     setting('keys', 'API キー', '環境変数 keys env api', { kind: 'route', route: 'ApiKeys' }, 'terminal'),
+    setting('model', '既定のモデル', 'モデル変更 default model', { kind: 'route', route: 'ModelPicker' }, 'brain'),
     setting('models', '表示するモデル', 'モデル管理 モデルの表示 非表示 models model manage', { kind: 'route', route: 'ModelManage' }, 'eye'),
     setting('providers', 'AI プロバイダー', 'モデル サインイン providers', { kind: 'route', route: 'Providers' }, 'server'),
     ...(push ? [setting('push', 'プッシュ通知', '通知 お知らせ push', { kind: 'route', route: 'Push' }, 'bell-ring')] : []),

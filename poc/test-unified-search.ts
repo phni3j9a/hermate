@@ -184,5 +184,7 @@ for (const route of ['Vault', 'Managers', 'ApiKeys', 'Providers', 'ModelManage',
   openSearchTarget(nav, { kind: 'route', route });
   assert.deepEqual(takeCall(), ['navigate', route]);
 }
+openSearchTarget(nav, { kind: 'route', route: 'ModelPicker' });
+assert.deepEqual(takeCall(), ['navigate', 'ModelPicker', { scope: 'app' }], "the app's default, not an Agent's");
 
 console.log('OK: 統合検索の集約・分類・インライン件数・設定ショートカット・会話結果・結果遷移');

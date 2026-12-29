@@ -47,7 +47,7 @@ import {
 import { deviceIO, discard as discardFile } from '../chat/thread/pickers';
 import type { ToolPart } from '../chat/logic/thread';
 import { Fill } from '../chat/thread/Fill';
-import { FaceCluster, GroupIcon, LeadChip, MemberFace, RadioRow, useMemberTag } from './group-parts';
+import { FaceCluster, GroupIcon, LeadChip, MemberFace, RadioRow, useMemberTag, useRowOf } from './group-parts';
 import { actionCardCopy, groupSubtitle, mentionPrefix, recipientTargets, routingSummary, type RecipientTarget } from './group-view';
 import { useRoom } from './use-room';
 import { noteFirstRealSend } from '../notifications/first-push-offer';
@@ -116,6 +116,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const activeTarget = targets.find((t) => t.handle === to) ?? targets[0]!;
   const activeHandle = activeTarget.handle;
   const tagOf = useMemberTag();
+  const rowOf = useRowOf();
   const sendable = !!room && !blocked && !!(text.trim() || draft.items.length) && !draft.preparing && !busy;
   const canStop = !!room && !blocked && !busy;
   /** at-sign for 指名しない, users for 全員, else the member's face. */
@@ -243,7 +244,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           <Text style={{ marginTop: 6, ...fontStyle(), fontSize: 15, lineHeight: 25, color: theme.fg }}>{copy.body}</Text>
         ) : null}
         {a.kind === 'approval' ? (
-          <ApprovalBody id={a.request} command={a.command} description={a.description} active={focused}
+          <ApprovalBody row={rowOf(member)} id={a.request} command={a.command} description={a.description} active={focused}
             choices={blocked ? [] : [a.allow && 'once', a.deny && 'deny'].filter((c) => typeof c === 'string')}
             onAnswer={(choice) => run(() => api.approve(room!, a.attempt, a.request, choice === 'once' ? 'once' : 'deny'))} />
         ) : (

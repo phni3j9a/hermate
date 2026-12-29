@@ -10,7 +10,7 @@ import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { holdsBotSession, liveBotSession } from '../bots/use-bot';
 import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held, type InboxChoice } from './inbox-api';
 import {
-  overlayWrites, setReadLocal, unreadIds, type ApprovalCard, type InboxEntry,
+  overlayWrites, setReadLocal, unreadIds, withoutAnswered, type ApprovalCard, type InboxEntry,
 } from './inbox-model';
 
 export interface InboxSnapshot extends Awaited<ReturnType<typeof fetchWaiting>> {
@@ -152,17 +152,21 @@ class InboxStore {
 
   answer = async (card: ApprovalCard, choice: InboxChoice) => {
     const status = await answerApproval(this.client, card, choice, heldByBotChat);
-    this.set({ approvals: this.snap.approvals.filter(a =>
-      a.profile !== card.profile || a.sessionId !== card.sessionId || a.requestId !== card.requestId) });
-    this.soon();
+    this.settled(card);
     return status;
   };
 
   answerClarify = async (card: ApprovalCard, answer: string) => {
     const status = await answerClarify(this.client, card, answer, heldByBotChat);
-    this.soon();
+    this.settled(card);
     return status;
   };
+
+  /** Answered here: gone at once, confirmed by the next list. */
+  private settled(card: ApprovalCard) {
+    this.set(withoutAnswered(this.snap, card));
+    this.soon();
+  }
 }
 
 let stores = new WeakMap<HermesClient, Map<string, InboxStore>>();

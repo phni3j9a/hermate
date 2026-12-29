@@ -107,7 +107,7 @@ export function GroupIcon({ name, size = 20, strokeWidth = 2, color }: { name: G
   );
 }
 
-function useRowOf() {
+export function useRowOf() {
   const profiles = useProfiles();
   // A peer member's profile name may collide with a local Bot: never borrow the local face or role for it.
   const local = (m?: RoomMember) => m?.target == null || m.target.kind === 'local';

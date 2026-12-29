@@ -6,7 +6,7 @@ import {
   type BlockedTask, type RoomAsk,
 } from '../src/features/notifications/waiting-model';
 import { blockedOf, fetchBlockedTasks, fetchRoomAsks, noteBoardRead, roomAsks, waitingStore, WaitingStore } from '../src/features/notifications/waiting-store';
-import { otherWaitingSessions, type ApprovalCard } from '../src/features/notifications/inbox-model';
+import { otherWaitingSessions, withoutAnswered, type ApprovalCard } from '../src/features/notifications/inbox-model';
 import { enterDemoAccount } from '../src/storage/account-data';
 
 // ---------------------------------------------------------------- the list
@@ -47,10 +47,21 @@ assert.deepEqual(items.map(waitingTitle), [
 assert.deepEqual(items.map(waitingFrom), [
   '会話', 'ルーティン「朝の点検」', 'メインチャット', 'サイドチャット', 'グループ「観測会」', 'グループ「観測会」', 'タスク・仕事', 'タスク・仕事', '会話',
 ]);
+const peerRoom = room('g9');
+peerRoom.members[0].target = { kind: 'peer' };
+const [peer] = buildWaiting({ approvals: [], questions: [], rooms: roomAsks(peerRoom, [rawApproval('q')]), tasks: [], inputs: [] });
+assert.deepEqual([peer.profile, waitingEyebrow(peer, (peer as any).name)], ['', '広報が許可を待っています'], "a peer never borrows a local Agent's face");
 assert.equal(waitingFrom({ ...items[0], card: card({ title: '旅の相談' }) } as any), '会話「旅の相談」');
 // a waiting session is an input only when nothing here can answer it
 const waiting = [{ id: 's1', profile: 'luna' }, { id: 's2', profile: 'luna' }, { id: 's3', profile: 'luna' }, { id: 's4', profile: 'mech' }];
 assert.deepEqual(otherWaitingSessions(waiting, [waiting[1]], [card()], (s) => s.id === 's3'), [waiting[3]]);
+// answered: its conversation does not turn into an unknown input until the next list
+const two = { approvals: [card(), card({ requestId: 'r2' }), card({ sessionId: 's2' })], waiting };
+const first = withoutAnswered(two, card());
+assert.deepEqual([first.approvals.map((a) => a.requestId), first.waiting.length], [['r2', 'r1'], 4], 'its other approval still waits');
+const both = withoutAnswered(first, card({ requestId: 'r2' }));
+assert.deepEqual(both.waiting.map((s) => s.id), ['s2', 's3', 's4']);
+assert.deepEqual(otherWaitingSessions(both.waiting, [], both.approvals, (s) => s.id === 's3'), [waiting[3]]);
 
 // ---------------------------------------------------------------- the slip and the open card
 assert.deepEqual(slipLabels(3, 2, 1), { sub: '新着 2', label: '受信トレイを開く。対応待ち 3件、新着 2件' });

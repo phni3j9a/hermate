@@ -41,8 +41,10 @@ export function buildWaiting(input: {
     ...input.questions.map((note): WaitingItem => ({ kind: 'question', id: questionItemId(note.profile, note.sessionId), profile: note.profile, note })),
     ...input.rooms.map((ask): WaitingItem => {
       const member = ask.room.members?.find((m) => m.member_id === ask.action.attempt.member_id);
+      // a peer's profile name may be a local Agent's too: it never stands for that one
+      const local = member && (member.target == null || member.target.kind === 'local');
       return {
-        kind: 'room', id: `r:${ask.room.room_id}\u0000${ask.action.request}`, profile: member?.profile ?? '',
+        kind: 'room', id: `r:${ask.room.room_id}\u0000${ask.action.request}`, profile: (local && member.profile) || '',
         name: member?.display_name || member?.handle || member?.profile || ask.action.attempt.member_id, ask,
       };
     }),

@@ -1037,7 +1037,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
   const dateText = dateLabel(now);
   const headerLeft = (
-    <View style={{ height: 44, justifyContent: 'center' }}>
+    <View style={{ height: 44, paddingLeft: 10, justifyContent: 'center' }}>
       <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg }}>{dateText}</Text>
     </View>
   );

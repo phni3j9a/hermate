@@ -90,6 +90,15 @@ export function otherWaitingSessions(
     && !approvals.some(a => a.sessionId === id && a.profile === profile) && !isQuestion({ id, profile }));
 }
 
+/** What is left once `card` is answered: its session waits on nothing else, unless another approval of it does. */
+export function withoutAnswered(
+  { approvals, waiting }: { approvals: ApprovalCard[]; waiting: WaitingSession[] }, card: ApprovalCard,
+) {
+  const same = (profile: string, session: string) => profile === card.profile && session === card.sessionId;
+  const left = approvals.filter((a) => !same(a.profile, a.sessionId) || a.requestId !== card.requestId);
+  return { approvals: left, waiting: left.some((a) => same(a.profile, a.sessionId)) ? waiting : waiting.filter((s) => !same(s.profile, s.id)) };
+}
+
 /** Answering from the Inbox is refused while the test-mode read-only guard locks writes. */
 export function inboxAnswerBlocked(testProfileOnly: boolean, connected: boolean): string | null {
   if (testProfileOnly) return 'テストモードでは回答できません';

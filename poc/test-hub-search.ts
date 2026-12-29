@@ -41,7 +41,7 @@ for (const [q, target] of [
   ['使用状況', 'RateLimits'], [' Rate Limits ', 'RateLimits'], ['ＡＰＩキー', 'ApiKeys'],
   ['inbox', 'inbox'], ['受信トレイ', 'inbox'], ['対応待ち', 'inbox'], ['Agents', 'HomeTab'], ['ボット', 'HomeTab'], ['チーム', 'HomeTab'],
   ['Kanban', 'BoardTab'], ['カンバン', 'BoardTab'], ['タスク', 'BoardTab'], ['今日', 'TodayTab'], ['ルーティン', 'TodayTab'],
-  ['連携', 'Connectors'], ['設定', 'Hub'], ['ダーク', 'Hub'], ['利用枠', 'RateLimits'], ['モデル管理', 'ModelManage'], ['表示するモデル', 'ModelManage'],
+  ['連携', 'Connectors'], ['設定', 'Hub'], ['ダーク', 'Hub'], ['利用枠', 'RateLimits'], ['モデル管理', 'ModelManage'], ['表示するモデル', 'ModelManage'], ['既定のモデル', 'ModelPicker'],
 ]) {
   assert(searchSections('all', q, results).sections.at(-1)?.data.some(r => r.target === target), `${q} -> ${target}`);
 }

@@ -62,7 +62,8 @@ export function openSearchTarget(
       navigation.navigate('McpDetail', { name: target.name });
       break;
     case 'route':
-      navigation.navigate(target.route);
+      if (target.route === 'ModelPicker') navigation.navigate('ModelPicker', { scope: 'app' });
+      else navigation.navigate(target.route);
       break;
   }
 }

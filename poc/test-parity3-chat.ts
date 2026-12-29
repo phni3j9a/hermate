@@ -76,6 +76,7 @@ mock.module('../src/features/chat/thread/Icon', () => ({ Icon: 'Icon' }));
 mock.module('../src/features/chat/parts', () => ({
   ChatIcon: 'ChatIcon', PopRow: 'PopRow', RoundRow: 'RoundRow', useSettled: (loading: boolean) => !loading,
 }));
+mock.module('../src/features/connectors/parts', () => ({ SearchField: 'SearchField' }));
 mock.module('../src/features/artifacts/files', () => ({ saveLocal: async () => {} }));
 const menuOptions = {
   providers: [{
@@ -297,7 +298,7 @@ const textOf = (tree: any, value: string) => walk(tree).find((n) => n.type === '
   const allowed = modelEfforts(menuOptions as never, 'luna-mini', 'moon');
   assert.deepEqual(pill.props.options.map((o: any) => [o.value, o.label]),
     allowed.map((l) => [l, effortLabels[toHermesEffort(l)]]));
-  assert.ok(byType(tree, 'TextField').length >= 1, 'search field rendered in the same paper');
+  assert.ok(byType(tree, 'SearchField').length >= 1, 'search field rendered in the same paper');
   assert.ok(byType(tree, 'PressableRow').some((r) => r.props.accessibilityRole === 'radio' && r.props.accessibilityLabel?.includes('luna-mini')),
     'flat model rows rendered in the same paper');
   // Changing 思考の深さ writes only reasoning, never the model.

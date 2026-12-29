@@ -101,6 +101,7 @@ function ResultList(props: ListProps & { connectors: Results }) {
       switch (target) {
         case 'HomeTab': case 'TodayTab': case 'BoardTab': case 'Hub': return navigation.navigate('Main', tabLink(target));
         case 'inbox': return openInboxTray();
+        case 'ModelPicker': return navigation.navigate(target, { scope: 'app' });
         default: return navigation.navigate(target);
       }
     }

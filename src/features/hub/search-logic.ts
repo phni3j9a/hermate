@@ -9,7 +9,7 @@ export const FILTERS = { all: 'すべて', agents: 'エージェント', connect
 export type Category = keyof typeof FILTERS;
 type Source = Exclude<Category, 'all'>;
 type Shortcut = TabRoute | 'inbox' | 'Connectors' | 'RateLimits' | 'Server' | 'ApiKeys' | 'Vault' | 'Managers' | 'Providers'
-  | 'ModelManage' | 'LockSettings' | 'About';
+  | 'ModelPicker' | 'ModelManage' | 'LockSettings' | 'About';
 export interface Result {
   key: string;
   title: string;
@@ -59,6 +59,7 @@ const shortcuts: [Shortcut, string, IconName, string, Source?][] = [
   ['Vault', '保管庫', 'lock', 'vault パスワード ログイン passwords', 'connectors'],
   ['Managers', '外部パスワード管理', 'key-round', 'password managers', 'connectors'],
   ['Providers', 'AI プロバイダー', 'server', 'AIプロバイダー AI providers'],
+  ['ModelPicker', '既定のモデル', 'brain', 'default model モデル変更'],
   ['ModelManage', '表示するモデル', 'eye', 'モデル管理 manage models model management'],
   ['LockSettings', 'ロックと本人確認', 'shield', 'アプリロック 指紋 lock'],
   ['About', 'このアプリについて', 'info', 'バージョン ライセンス プライバシー about'],
