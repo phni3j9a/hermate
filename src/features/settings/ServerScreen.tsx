@@ -57,6 +57,8 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
   const testing = check.kind === 'testing';
   const value = { ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg } as const;
   const versionNotice = serverUpdateNotice(snap.server?.version, snap.server?.backend ?? snap.kind);
+  // Server is also on the auth-expired stack, where the app-only ServerSystem route is not registered.
+  const canOpenSystem = snap.state !== 'auth_expired' && snap.state !== 'signed_out';
   const host = snap.origin ? new URL(snap.origin).host : displayHost(snap) || 'このサーバー';
   const locked = snap.demo;
   const addServer = () => {
@@ -143,6 +145,25 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
             { label: '方法', value: authMethod(snap) || '—' },
             { label: 'サインイン情報', value: snap.devAttach ? '保存していません' : lockLine },
           ]} />
+
+          {canOpenSystem ? (
+            <>
+              <PageSection title="サーバー管理" />
+              <PressableRow accessibilityLabel="システム管理" accessibilityRole="button"
+                onPress={() => navigation.navigate('ServerSystem')}
+                style={{ minHeight: 64, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 24, backgroundColor: theme.fill,
+                  flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <AppIcon name="settings" size={20} strokeWidth={2} color={theme.fg} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>システム管理</Text>
+                  <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
+                    {snap.kind === 'nanohermes' ? '基本情報のみ' : '状態、再起動、更新'}
+                  </Text>
+                </View>
+                <AppIcon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
+              </PressableRow>
+            </>
+          ) : null}
 
           <View style={{ marginTop: 20, borderTopWidth: 1, borderTopColor: theme.line }}>
             <PressableRow accessibilityLabel="別のサーバーを追加" accessibilityState={{ disabled: locked || adding, busy: adding }}
