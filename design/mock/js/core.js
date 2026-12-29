@@ -24,6 +24,7 @@ const I = {
   board: '<rect x="3.500" y="8.500" width="17" height="12" rx="3"/><path d="M6.500 5.200h11"/>',
   tools: '<path d="M8 3v5M16 3v5M5.500 8h13v3.500a6.500 6.500 0 0 1-13 0V8ZM12 18v3"/>',
   back: '<path d="m14.500 5-7 7 7 7"/>', go: '<path d="m9.500 5 7 7-7 7"/>', dn: '<path d="m5 9.500 7 7 7-7"/>', upc: '<path d="m5 14.500 7-7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', up: '<path d="M12 19V5.500M5.500 12 12 5.500l6.500 6.500"/>',
+  heap: '<circle cx="8.600" cy="8.800" r="4.900"/><circle cx="18" cy="14.900" r="3"/><circle cx="9.600" cy="18.900" r="2"/>',
   threads: '<path d="M20.500 11.500c0 3.600-3.400 6.500-7.500 6.500-.8 0-1.700-.1-2.400-.3L6 20l.9-3.800C5.400 15 4.500 13.300 4.500 11.500 4.500 7.900 8 5 12.500 5s8 2.900 8 6.500Z"/>', list: '<path d="M8.500 6.500h12M8.500 12h12M8.500 17.500h12M4 6.500h.01M4 12h.01M4 17.500h.01"/>',
   play: '<path d="M8 5.500v13l10.500-6.500L8 5.500Z" fill="currentColor"/>', pause: '<path d="M8.500 6v12M15.500 6v12" stroke-width="3.400"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>', ok: '<path d="m5 12.500 4.500 4.500L19 7.500"/>', ok2: '<path d="m2.500 12.500 4 4L14 8M11.500 15.500l1.500 1.500L21.500 8"/>',
   lock: '<rect x="5" y="10.500" width="14" height="10" rx="3"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/>', unlock: '<rect x="5" y="10.500" width="14" height="10" rx="3"/><path d="M8.500 10.500V7.500a3.500 3.500 0 0 1 6.700-1.400"/>', clip: '<path d="m20 11-8.300 8.300a5 5 0 0 1-7-7L13 4a3.300 3.300 0 0 1 4.700 4.700l-8.300 8.200a1.700 1.700 0 0 1-2.400-2.300L14.500 7"/>',
@@ -50,7 +51,7 @@ const bots = () => mates.filter((m) => !m.members);
 const nameOf = (id) => by(id)?.name || MATES.find((m) => m.id === id)?.name || id || '未割当';
 const S = { scr: 'home', root: 'home', m: null, dark: false, pick: null, pickedByHand: false, chips: [], view: 'ok', test: false, demo: false };
 // 設定など、画面をまたいで残る値
-const V = { tabs: ['home', 'today', 'board'], hub: ['limits', 'connect', 'vault', 'brains', 'app'], theme: 'auto', bio: true, applock: true, lockAfter: '1分', 'n.reply': true, 'n.ask': true, 'n.routine': true, 'n.body': false, autoLive: true, home: 'body', folder: 'all', push: 'on' };
+const V = { theme: 'auto', bio: true, applock: true, lockAfter: '1分', 'n.reply': true, 'n.ask': true, 'n.routine': true, 'n.body': false, autoLive: true, home: 'body', team: 'body', folder: 'all', push: 'on' };
 const thread = (m) => m.threads[m.th];
 const NAMELESS = '新しいサイドチャット';
 const titleOf = (m, i = m.th) => i === 0 ? (m.members ? 'グループチャット' : 'メインチャット') : m.threads[i].title || NAMELESS;
@@ -128,28 +129,31 @@ function paint() {
 function setMe(m) { app.style.setProperty('--me', skin(m ? m.color : PALETTE[0])); }
 
 /* ---------- 画面の行き来 ---------- */
-const ROOTS = {
-  home: { n: 'チーム', i: 'mates' }, today: { n: '今日', i: 'today' }, board: { n: 'タスク', i: 'board' }, inbox: { n: '受信', i: 'inbox', page: 'inbox' }, connect: { n: '連携', i: 'link', page: 'connect' },
-  limits: { n: '利用枠', i: 'gauge', page: 'limits' }, setup: { n: '設定', i: 'gear', page: 'setup' }, tools: { n: '管理', i: 'tools' },
-};
+// 下の帯の4つ。並びは変えられない。いつも同じ場所にあるほうが、見ずに押せる
+const ROOTS = { home: { n: 'チーム', i: 'mates' }, today: { n: '今日', i: 'today' }, board: { n: 'タスク', i: 'board' }, tools: { n: '管理', i: 'tools' } };
 const hist = [];
 const DOCKS = { home: 'tabs', today: 'tabs', board: 'tabs', tools: 'tabs', chat: 'chat' };
 function show(name) {
-  const prev = S.scr; S.scr = name; app.dataset.scr = name; $$('.scr').forEach((s) => s.classList.toggle('on', s.id === `s-${name}`));
-  world.scene = SC[name]; world.mates = name === 'intro' ? intro.L : mates; tipOff(); world.press.t = name === 'home' && V.home === 'body' || name === 'gate' && gate.heap ? 1 : 0; closeSide(true);
+  const prev = S.scr; if (prev === 'home' && name !== 'home' && listing()) home.wake(); S.scr = name; app.dataset.scr = name; $$('.scr').forEach((s) => s.classList.toggle('on', s.id === `s-${name}`));
+  world.scene = SC[name]; world.mates = name === 'intro' ? intro.L : mates; tipOff(); world.press.t = name === 'home' && V.home === 'body' || name === 'gate' && gate.heap ? 1 : 0; closeSide(true); closeTray(true);
   for (const m of mates) { m.look = null; m.awake = false; m.wide.t = 0; if (name !== 'today') m.rot.t = 0; m.eyeUp.t = 1; m.eyeK.t = 1; m.stuck = false; }
   setDock(DOCKS[name] || 'none'); markTabs(); if (SC[name].enter) SC[name].enter(prev); paint(); mapMark(); refresh();
 }
 function toRoot(name, keep) {
-  for (const m of mates) { m.e.t = 0; m.z = 0; } S.m = null; setMe(null); hist.length = 0; S.root = name; const r = ROOTS[name] || ROOTS.home;
-  if (r.page) openPage(r.page, undefined, { root: true }); else show(name);
+  for (const m of mates) { m.e.t = 0; m.z = 0; } S.m = null; setMe(null); hist.length = 0; S.root = ROOTS[name] ? name : 'home'; show(S.root);
   if (!keep) try { history.replaceState(null, '', '#' + name); } catch {}
 }
-/** 今の場所へ戻るスキルをしまっておく。 */
-function here() {
+/** タブの中で見ていた位置。戻ったときに、同じところから続けられるようにする。 */
+const SPOTS = {
+  home: () => { const n = $('#homeList'), y = n.scrollTop; return () => { n.scrollTop = y; }; }, tools: () => { const n = $('#toolScroll'), y = n.scrollTop; return () => { n.scrollTop = y; }; },
+  today: () => { const { rot, goal } = td, n = $('#tdList'), y = n.scrollTop; return () => { td.v = 0; td.rot = rot; td.h = hourAt(rot); td.goal = goal ?? EVENTS[nearest(rot)].p; n.scrollTop = y; }; }, board: () => () => {},
+};
+/** 今の場所へ戻る方法をしまっておく。受信トレイを開いていたら、それも元の位置で開き直す。 */
+function here() { const back = spot(), t = trayOn() ? { ...TR.v, y: $('#trayB').scrollTop } : null; return () => { back(); if (t) openTray(t); }; }
+function spot() {
   const s = S.scr, m = S.m; if (s === 'page') { const c = pg.cur; c.y = $('#pageScroll').scrollTop; return () => { pg.cur = c; showPage(-1); }; }
   if (s === 'chat') { const th = m.th; return () => { m.th = th; openChat(m, true); }; } if (s === 'self') return () => openSelf(m, true); if (s === 'live') return () => openLive(m, true); if (s === 'web') return () => openWeb(m, true); if (s === 'mem') return () => openMem(m, true); if (s === 'gate') { const k = gate.k; return () => openGate(k); }
-  return () => toRoot(S.root);
+  const r = S.root, y = SPOTS[r](); return () => { toRoot(r); y(); };
 }
 const goBack = () => { closeSheet(); (hist.pop() || (() => toRoot(S.root)))(); };
 const JUMP = {}; // ページ以外の行き先
@@ -158,9 +162,9 @@ function goTo(id, arg) { if (PAGES[id]) openPage(id, arg); else if (JUMP[id]) JU
 /* ---------- 重ねる紙（ページ） ---------- */
 const PAGES = {}, pg = { cur: null }, pageS = $('#pageScroll');
 const val = (f, c) => typeof f === 'function' ? f(c) : f;
-function openPage(id, arg, o = {}) {
-  if (!o.root) hist.push(here()); const p = PAGES[id]; pg.cur = { id, p, arg, y: 0, v: {}, root: o.root, on: p.on || {}, redraw: () => drawPage() }; p.init?.(pg.cur); showPage(1);
-  if (id && !o.root) try { history.replaceState(null, '', '#' + id); } catch {}
+function openPage(id, arg) {
+  hist.push(here()); const p = PAGES[id]; pg.cur = { id, p, arg, y: 0, v: {}, on: p.on || {}, redraw: () => drawPage() }; p.init?.(pg.cur); showPage(1);
+  if (id) try { history.replaceState(null, '', '#' + id); } catch {}
 }
 function showPage(dir) {
   const c = pg.cur; c.who = [val(c.p.who, c) ?? []].flat().map((w) => typeof w === 'string' ? w === 'all' ? null : by(w) : w).filter(Boolean);
@@ -169,9 +173,9 @@ function showPage(dir) {
   const s = $('#pageSlab'); if (!calm.matches) s.animate(dir < 0 ? [{ transform: 'translateY(-14px)', opacity: .4 }, { transform: 'none', opacity: 1 }] : [{ transform: 'translateY(90px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: dir < 0 ? 260 : 420, easing: 'cubic-bezier(.2,.9,.25,1)' });
 }
 function drawPage() {
-  const c = pg.cur, p = c.p, s = $('#pageSlab'); if (!c || S.scr !== 'page') return; VS = c.v;
+  if (!pg.cur || S.scr !== 'page') return; const c = pg.cur, p = c.p, s = $('#pageSlab'); VS = c.v;
   const f = document.activeElement, fid = s.contains(f) ? f.id : null, sel = fid ? f.selectionStart : 0, hs = $$('.hs', s).map((n) => n.scrollLeft);
-  $('#pageBar').innerHTML = `${c.root ? '<span></span>' : `<button class="round" data-do="back" aria-label="${esc(val(p.backLabel, c) || '戻る')}">${ico(I[p.close ? 'x' : 'back'], 26)}</button>`}<b>${esc(val(p.t, c))}</b><span class="pr">${val(p.right, c) || ''}</span>`;
+  $('#pageBar').innerHTML = `<button class="round" data-do="back" aria-label="${esc(val(p.backLabel, c) || '戻る')}">${ico(I[p.close ? 'x' : 'back'], 26)}</button><b>${esc(val(p.t, c))}</b><span class="pr">${val(p.right, c) || ''}</span>`;
   const n = c.who.length; $('#pageHead').innerHTML = `<h2>${phrase(val(p.t, c))}</h2>${p.s ? `<p>${phrase(val(p.s, c) || '')}</p>` : ''}`; $('#pageHead').classList.toggle('calm', !n); $('#pageHead').style.paddingRight = `${n ? 30 + n * 58 : 22}px`;
   let b = ''; if (S.test && p.write !== false) b += notice('テストモードです。表示だけで、書き込みは止めています。', { i: 'lock' });
   if (p.data !== false && S.view === 'off') b += notice('サーバーに接続していません。前回の内容を表示しています。', { i: 'warn', t: '再接続', do: 'reconnect' });
@@ -179,7 +183,7 @@ function drawPage() {
   else if (p.data !== false && S.view === 'err') b += blank('読み込めませんでした', '接続を確認して、もう一度お試しください。', btn('再試行', { do: 'reconnect', i: 'redo' }));
   else if (p.empty && S.view === 'empty') { const e = val(p.empty, c); b += blank(e[0], e[1], e[2] || ''); } else b += p.body(c);
   s.innerHTML = b; $$('.hs', s).forEach((n, i) => { n.scrollLeft = hs[i] || 0; });
-  const a = S.view === 'load' || S.view === 'err' ? null : val(p.act, c), D = $('.actb'); if (a) { D.innerHTML = `${a.alt ? `<button class="alt"${bind(a.alt)}>${esc(a.alt.t)}</button>` : ''}<button class="main"${bind(a)}${a.off ? ' disabled' : ''}>${a.i ? ico(I[a.i], 22, 2.5) : ''}${esc(a.t)}</button>`; setDock('act'); } else setDock(c.root ? 'tabs' : 'none');
+  const a = S.view === 'load' || S.view === 'err' ? null : val(p.act, c), D = $('.actb'); if (a) { D.innerHTML = `${a.alt ? `<button class="alt"${bind(a.alt)}>${esc(a.alt.t)}</button>` : ''}<button class="main"${bind(a)}${a.off ? ' disabled' : ''}>${a.i ? ico(I[a.i], 22, 2.5) : ''}${esc(a.t)}</button>`; setDock('act'); } else setDock('none');
   if (fid) { const g = $('#' + CSS.escape(fid), s); if (g) { g.focus({ preventScroll: true }); try { g.setSelectionRange(sel, sel); } catch {} } }
   p.after?.(c, s);
 }
@@ -188,7 +192,7 @@ wire($('#s-page'), () => ({ ...pg.cur, on: { ...baseOn, ...pg.cur.on }, redraw: 
 const pageBar = () => $('#pageBar').classList.toggle('stuck', pageS.scrollTop > 34); pageS.addEventListener('scroll', pageBar, { passive: true });
 async function reconnect() { setView('load'); await wait(1100); setView('ok'); say('接続が戻りました'); mates.forEach((m) => m.smile(1.4)); }
 /** 読み込み中・空・エラー・オフラインを、どの画面でも見られるようにする。 */
-function setView(v) { S.view = v; app.dataset.view = v; for (const m of mates) if (!m.members) { m.dozing = v === 'off'; } LV.link = v === 'off' || v === 'err' ? 'lost' : v === 'load' ? 'busy' : 'ok'; if (S.scr === 'page') drawPage(); else { SC[S.scr].enter?.(S.scr); refresh(); } if (S.scr === 'chat') livePill(); stateMark(); }
+function setView(v) { S.view = v; app.dataset.view = v; for (const m of mates) if (!m.members) { m.dozing = v === 'off'; } LV.link = v === 'off' || v === 'err' ? 'lost' : v === 'load' ? 'busy' : 'ok'; if (S.scr === 'page') drawPage(); else { SC[S.scr].enter?.(S.scr); refresh(); } if (S.scr === 'chat') livePill(); if (trayOn()) drawTray(); stateMark(); }
 const lineUp = (y, dt, list = mates.filter((m) => !m.away)) => { const n = list.length; list.forEach((m, i) => { const R = n > 9 ? 26 : 34 + (i % 3) * 5; toward(m, 38 + (world.W - 76) * (n > 1 ? i / (n - 1) : .5), y - R * .2 + (i % 2) * 7, R, dt, 130, 17); m.eyeUp.t = .95; m.eyeK.t = 1; }); };
 const page = {
   tick(dt) {
@@ -207,15 +211,16 @@ const page = {
 const notify = (t) => { if (S.scr !== 'intro' && S.scr !== 'gate' && !(S.scr === 'page' && pg.cur.id === 'guide')) say(t); };
 let sayT; function say(t) { const b = $('#say'); b.textContent = t; b.classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => b.classList.remove('on'), 2600); }
 function drawTabs() {
-  const T = [...V.tabs, 'tools']; $('.tabs').dataset.n = T.length; $('.tabs').innerHTML = T.map((t) => `<button data-t="${t}">${ico(I[ROOTS[t].i], 24, 2.2)}<span>${ROOTS[t].n}</span></button>`).join('') + '<button class="askb" id="askb">依頼</button>';
+  $('.tabs').innerHTML = Object.keys(ROOTS).map((t) => `<button data-t="${t}">${ico(I[ROOTS[t].i], 24, 2.2)}<span>${ROOTS[t].n}</span></button>`).join('') + '<button class="askb" id="askb">依頼</button>';
   $$('.tabs button[data-t]').forEach((b) => { b.onclick = () => { buzz(5); if (S.root !== b.dataset.t || S.scr !== b.dataset.t || hist.length) toRoot(b.dataset.t); else if (b.dataset.t === 'home') SC.home.top?.(); }; }); $('#askb').onclick = () => startAsk(); markTabs();
 }
-function markTabs() { $$('.tabs button[data-t]').forEach((b) => b.dataset.t === S.root ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); const n = mates.some((m) => m.state === 'wait'), h = $('.tabs [data-t=inbox]'); h?.classList.toggle('dot', n); }
+function markTabs() { $$('.tabs button[data-t]').forEach((b) => b.dataset.t === S.root ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); drawSlip(); }
 function setDock(mode) {
   if (mode !== 'tabs') tipOff();
   if (dock.dataset.mode === mode && mode !== 'chat') return; dock.dataset.mode = mode; if (mode !== 'ask') $('#hits').hidden = true;
   $('#askL').innerHTML = ico(mode === 'ask' ? I.x : I.plus); $('#askL').setAttribute('aria-label', mode === 'ask' ? 'キャンセル' : '添付する');
   if (mode === 'chat' && S.m) dockChat(); if (mode === 'ask') { askT.placeholder = '依頼や検索したいことを入力'; }
+  drawSlip();
 }
 
 /* ---------- 重なる紙（シート） ---------- */
@@ -225,10 +230,16 @@ function sheet(html, on = {}, v = {}) {
   const draw = () => { const y = sh.scrollTop, a = document.activeElement, id = sh.contains(a) ? a.id : null, hs = $$('.hs', sh).map((n) => n.scrollLeft); VS = v; sh.innerHTML = fn(v); sh.scrollTop = y; $$('.hs', sh).forEach((n, i) => { n.scrollLeft = hs[i] || 0; }); if (id) $('#' + CSS.escape(id), sh)?.focus({ preventScroll: true }); };
   SX = { v, on: { close: () => closeSheet(), ...on }, redraw: draw }; draw(); sh.scrollTop = 0; void sh.offsetWidth; sh.classList.add('on'); shade.classList.add('on'); sh.tabIndex = -1; if (!sh.contains(document.activeElement)) sh.focus({ preventScroll: true });
 }
-function closeSheet() { if (!sh.classList.contains('on')) return; sh.classList.remove('on'); shade.classList.remove('on'); shTimer = setTimeout(() => { if (!sh.classList.contains('on')) sh.hidden = true; }, calm.matches ? 10 : 380); shBack?.focus?.({ preventScroll: true }); }
+function closeSheet() { if (!sh.classList.contains('on')) return; sh.classList.remove('on'); if (!sd.classList.contains('on') && !trayOn()) shade.classList.remove('on'); shTimer = setTimeout(() => { if (!sh.classList.contains('on')) sh.hidden = true; }, calm.matches ? 10 : 380); shBack?.focus?.({ preventScroll: true }); }
 wire(sh, () => SX);
-shade.onclick = () => { closeSheet(); closeSide(); };
-{ let y0 = null; sh.addEventListener('pointerdown', (e) => { y0 = sh.scrollTop < 1 && e.clientY - sh.getBoundingClientRect().top < 40 ? e.clientY : null; }); sh.addEventListener('pointermove', (e) => { if (y0 !== null) { sh.style.transition = 'none'; sh.style.transform = `translateY(${Math.max(0, e.clientY - y0)}px)`; } }); const up = (e) => { if (y0 === null) return; const d = e.clientY - y0; y0 = null; sh.style.transition = sh.style.transform = ''; if (d > 80) closeSheet(); }; sh.addEventListener('pointerup', up); sh.addEventListener('pointercancel', up); }
+// 重なっているときは、上の1枚だけを閉じる
+shade.onclick = () => { if (sh.classList.contains('on')) closeSheet(); else { closeSide(); closeTray(); } };
+/** 上のふちをつまんで下ろすと閉じる。 */
+function pullDown(n, grab, close) {
+  let y0 = null; n.addEventListener('pointerdown', (e) => { y0 = grab(e) ? e.clientY : null; }); n.addEventListener('pointermove', (e) => { if (y0 !== null) { n.style.transition = 'none'; n.style.transform = `translateY(${Math.max(0, e.clientY - y0)}px)`; } });
+  const up = (e) => { if (y0 === null) return; const d = e.clientY - y0; y0 = null; n.style.transition = n.style.transform = ''; if (d > 80) close(); }; n.addEventListener('pointerup', up); n.addEventListener('pointercancel', up);
+}
+pullDown(sh, (e) => sh.scrollTop < 1 && e.clientY - sh.getBoundingClientRect().top < 40, closeSheet);
 /** 取り消しにくい操作の確認。 */
 const sure = (t, d, yes, go, o = {}) => sheet(`${o.face ? `<div class="shface">${o.face}</div>` : ''}<h2>${phrase(t)}</h2><p class="d">${d}</p>${o.more || ''}<div class="acts"><button class="obtn" data-do="close">${o.no || 'キャンセル'}</button><button class="ibtn ${o.danger === false ? '' : 'danger'}" style="flex:1" data-do="yes">${esc(yes)}</button></div>`, { yes: (x, c) => { closeSheet(); go(c); }, ...o.on }, o.v);
 /** 項目を並べたメニュー。 items: [文字, アイコン, 動き, {danger, s, off, on}] */

@@ -14,7 +14,7 @@ const NIGHTLY = { '#7ABADC': '#6AA8DA', '#E5C98B': '#D9BC82', '#B3D6A9': '#9CC38
 /** HTML や SVG に置く色。テーマを切り替えると、描き直さなくても変わる。 */
 const skin = (hex) => NIGHTLY[hex] ? `var(--x${hex.slice(1)}, ${hex})` : hex;
 
-// state: wait=返信待ち / news=新しい結果 / work=作業中 / idle=手があいている / sleep=おやすみ
+// state: wait=対応待ち / news=新しい結果 / work=作業中 / idle=手があいている / sleep=おやすみ
 // threads[0] がメインチャット、それ以外がサイドチャット。archived はしまった会話。
 // 発言: me=あなた / a=返信 / steps=途中経過 / ask=承認 / q=質問 / files=成果物 / code / table / live / web / day / sum
 const MATES = [

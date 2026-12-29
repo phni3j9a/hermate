@@ -224,7 +224,7 @@ class Mate {
 
 const world = {
   W: 390, H: 780, t: 0, ptr: { x: 0, y: 0, t: -9 }, press: new Spring(1, 90, 18), dark: new Spring(0, 90, 19),
-  face: { x: 195, y: 90, h: 42, gap: 31 }, ground: WHITE, groundTo: WHITE, mates: [], scene: null, canvas: null,
+  face: { x: 195, y: 90, h: 42, gap: 31 }, ground: WHITE, groundTo: WHITE, mates: [], scene: null, canvas: null, rest: false,
   init(canvas) {
     this.canvas = canvas; this.c = canvas.getContext('2d');
     let last = performance.now();
@@ -259,6 +259,9 @@ const world = {
     this.press.step(dt); this.dark.step(dt);
     if (S.tick) S.tick(dt);
     if (S.covers) return;
+    // 動くものがない画面では、canvas を隠して、体の計算も描画もしない
+    const rest = !!S.rest?.(); if (rest !== this.rest) { this.rest = rest; this.canvas.style.visibility = rest ? 'hidden' : ''; }
+    if (rest) { this.ground = this.groundTo; this.dark.set(this.dark.t); this.press.set(this.press.t); return; }
     this.contacts(S.region && S.region());
     this.ground = mix(this.ground, this.groundTo, ease(8, dt));
     c.fillStyle = css(this.ground); c.fillRect(0, 0, this.W, this.H);
