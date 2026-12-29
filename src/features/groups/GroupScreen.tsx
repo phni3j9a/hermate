@@ -39,7 +39,9 @@ import { AttachMenu } from '../chat/thread/Attachments';
 import { FlashNote, InputBar, useComposerDraft, useFlash } from '../chat/thread/InputBar';
 import { InkUserBubble } from '../chat/thread/ConversationMessages';
 import { FindBar } from '../chat/thread/FindBar';
-import { chatHeaderLayout, findCountLabel } from '../chat/logic/chat-shell';
+import {
+  CHAT_FACE_HEIGHT, CHAT_NAME_HEIGHT, CHAT_SUB_ROW, CHAT_SUB_TARGET, CHAT_TITLE_HEIGHT, CHAT_TITLE_WIDTH, chatHeaderLayout, findCountLabel,
+} from '../chat/logic/chat-shell';
 import { deviceIO, discard as discardFile } from '../chat/thread/pickers';
 import type { ToolPart } from '../chat/logic/thread';
 import { Fill } from '../chat/thread/Fill';
@@ -463,30 +465,24 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           accessibilityRole="button"
           accessibilityLabel={search ? '検索を閉じる' : '戻る'}
           onPress={search ? closeSearch : navigation.goBack}
-          style={{ position: 'absolute', left: 8, top: top + 4, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
+          // above the title button, which grows sideways with a long name
+          style={{ position: 'absolute', zIndex: 1, left: 8, top: top + 4, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
         >
           <AppIcon name="arrow-left" size={26} strokeWidth={2} color={theme.fg} />
         </Tap>
-        <Tap
-          accessibilityRole="button"
-          accessibilityLabel="グループの詳細を開く"
-          accessibilityState={{ disabled: !room }}
-          disabled={!room}
-          onPress={() => navigation.navigate('GroupDetail', { groupId, profile })}
-          style={{ position: 'absolute', left: '50%', marginLeft: -70, top: layout.faceTop, width: 140, height: 70, borderRadius: 35, alignItems: 'center', justifyContent: 'center' }}
-        >
-          {room ? <FaceCluster members={room.members ?? []} size={48} /> : null}
-        </Tap>
-        <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.nameTop, left: 22, right: 22, alignItems: 'center' }}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.faceTop, left: 22, right: 22, alignItems: 'center' }}>
           <Tap
             accessibilityRole="button"
             accessibilityLabel={`${room?.name || 'グループ'}の詳細を開く`}
             accessibilityState={{ disabled: !room }}
             disabled={!room}
             onPress={() => navigation.navigate('GroupDetail', { groupId, profile })}
-            style={{ minHeight: 34, maxWidth: '100%', paddingHorizontal: 14, borderRadius: 17, alignItems: 'center', justifyContent: 'center' }}
+            style={{ minWidth: CHAT_TITLE_WIDTH, minHeight: CHAT_TITLE_HEIGHT, maxWidth: '100%', paddingHorizontal: 14, borderRadius: 32, alignItems: 'center' }}
           >
-            <Text numberOfLines={1} style={{ fontSize: 18, ...fontStyle('800'), lineHeight: 30, color: theme.fg }}>{room?.name || 'グループ'}</Text>
+            <View style={{ height: CHAT_FACE_HEIGHT, justifyContent: 'center' }}>
+              {room ? <FaceCluster members={room.members ?? []} size={48} /> : null}
+            </View>
+            <Text numberOfLines={1} style={{ fontSize: 18, ...fontStyle('800'), lineHeight: CHAT_NAME_HEIGHT, color: theme.fg }}>{room?.name || 'グループ'}</Text>
           </Tap>
         </View>
         <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.subTop, left: 12, right: 12, alignItems: 'center' }}>
@@ -496,7 +492,8 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
             accessibilityState={{ disabled: !room }}
             disabled={!room}
             onPress={() => navigation.navigate('GroupDetail', { groupId, profile })}
-            style={{ minHeight: 34, maxWidth: '100%', paddingHorizontal: 12, borderRadius: 17, flexDirection: 'row', alignItems: 'center', gap: 7 }}
+            style={{ minHeight: CHAT_SUB_TARGET, paddingBottom: CHAT_SUB_TARGET - CHAT_SUB_ROW, maxWidth: '100%', paddingHorizontal: 12, borderRadius: 17,
+              flexDirection: 'row', alignItems: 'center', gap: 7 }}
           >
             <GroupIcon name="users" size={15} strokeWidth={2.2} color={theme.fg2} />
             <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('700'), lineHeight: 20, color: theme.fg2 }}>

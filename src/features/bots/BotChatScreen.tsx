@@ -54,6 +54,7 @@ import { botCompletions, botSlashNeed, directiveStep, routeSlash, slashErrorText
 import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
 import { useRestoredContext } from '../chat/hooks/useRestoredContext';
 import {
+  CHAT_FACE_HEIGHT, CHAT_NAME_HEIGHT, CHAT_SUB_ROW, CHAT_SUB_TARGET, CHAT_TITLE_HEIGHT, CHAT_TITLE_WIDTH,
   chatHeaderLayout, chatSwipeExpansion, chatSwipeFade, findCountLabel, shouldCloseChatSwipe, withAlpha,
 } from '../chat/logic/chat-shell';
 import { AttachMenu } from '../chat/thread/Attachments';
@@ -404,8 +405,8 @@ function ChatShell({ navigation, route }: BotsStackScreenProps<'BotChat'>) {
             style={{ position: 'absolute', left: 8, top: top + 4, ...HEADER_SIDE }}>
             <AppIcon name="arrow-left" size={26} strokeWidth={2} color={theme.fg} />
           </Tap>
-          <Text numberOfLines={1} style={{ position: 'absolute', top: chatHeaderLayout(top).nameTop + 2,
-            left: 22, right: 22, textAlign: 'center', fontSize: 18, ...fontStyle('800'), lineHeight: 30, color: theme.fg }}>
+          <Text numberOfLines={1} style={{ position: 'absolute', top: chatHeaderLayout(top).nameTop,
+            left: 22, right: 22, textAlign: 'center', fontSize: 18, ...fontStyle('800'), lineHeight: CHAT_NAME_HEIGHT, color: theme.fg }}>
             {bot.name}
           </Text>
           {stage >= 3 && <View accessible accessibilityLabel="読み込んでいます"
@@ -2073,6 +2074,11 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       resetSwipe();
     },
   });
+  const openProfile = () => {
+    world.mates.find((m) => m.id === profile)?.smile(0.6);
+    invalidate();
+    navigation.navigate('BotDetail', { profile });
+  };
   const eating = cardMotions.some((m) => m.kind === 'eat');
   const headerFade = useAnimatedStyle(() => ({ opacity: eating ? 0 : swipe.value }));
   const reveal = useSharedValue(0);
@@ -2268,25 +2274,25 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         <View collapsable={false} style={{ position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, height: headerBottom }}>
           <Tap accessibilityRole="button" accessibilityLabel={search ? '検索を閉じる' : 'チームに戻る'}
             onPress={search ? closeSearch : () => { if (navigation.canGoBack()) closeConversation(); }}
-            style={{ position: 'absolute', left: 8, top: top + 4, ...HEADER_SIDE }}>
+            // above the title button, which grows sideways with a long name
+            style={{ position: 'absolute', zIndex: 1, left: 8, top: top + 4, ...HEADER_SIDE }}>
             <AppIcon name="arrow-left" size={26} strokeWidth={2} color={theme.fg} />
           </Tap>
-          <Tap accessibilityRole="button" accessibilityLabel={`${bot.name}の記憶を見る`} accessibilityHint="タップで記憶を開く"
-            onPress={() => navigation.navigate('Memory', { profile })}
-            style={{ position: 'absolute', left: '50%', marginLeft: -70, top: layout.faceTop, width: 140, height: 70, borderRadius: 35 }} />
           <Animated.View pointerEvents={eating ? 'none' : 'box-none'} style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, headerFade]}>
-            <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.nameTop, left: 22, right: 22, alignItems: 'center' }}>
-              <Tap accessibilityRole="button" accessibilityLabel={`${bot.name}、プロフィールを開く`}
-                onPress={() => navigation.navigate('BotDetail', { profile })}
-                style={{ minHeight: 34, maxWidth: '100%', paddingHorizontal: 14, borderRadius: 17, alignItems: 'center', justifyContent: 'center' }}>
-                <Text numberOfLines={1} style={{ fontSize: 18, ...fontStyle('800'), lineHeight: 30, color: theme.fg }}>{bot.name}</Text>
+            {/* The face (drawn by the shared canvas) and the name are one button, so a near miss still lands on it. */}
+            <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.faceTop, left: 22, right: 22, alignItems: 'center' }}>
+              <Tap accessibilityRole="button" accessibilityLabel={`${bot.name}のプロフィールを開く`} onPress={openProfile}
+                style={{ minWidth: CHAT_TITLE_WIDTH, minHeight: CHAT_TITLE_HEIGHT, maxWidth: '100%', paddingTop: CHAT_FACE_HEIGHT,
+                  paddingHorizontal: 14, borderRadius: 32, alignItems: 'center' }}>
+                <Text numberOfLines={1} style={{ fontSize: 18, ...fontStyle('800'), lineHeight: CHAT_NAME_HEIGHT, color: theme.fg }}>{bot.name}</Text>
               </Tap>
             </View>
             <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.subTop, left: 12, right: 12, alignItems: 'center' }}>
               <Tap accessibilityRole="button"
                 accessibilityLabel={`${conversationTitle}。使用率${displayUsage ? `${displayUsage.estimated ? '約' : ''}${displayUsage.percent}%${displayUsage.percent >= 90 ? '、ほぼ上限' : displayUsage.percent >= 70 ? '、残りわずか' : ''}` : '未取得'}。${modelLabel ? `モデル ${modelLabel}。` : ''}この会話の設定を開く`}
                 onPress={() => setContextOpen(true)}
-                style={{ minHeight: 34, maxWidth: '100%', paddingHorizontal: 12, borderRadius: 17, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                style={{ minHeight: CHAT_SUB_TARGET, paddingBottom: CHAT_SUB_TARGET - CHAT_SUB_ROW, maxWidth: '100%', paddingHorizontal: 12, borderRadius: 17,
+                  flexDirection: 'row', alignItems: 'center', gap: 7 }}>
                 <ContextIndicator usage={displayUsage} inline />
                 <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('700'), lineHeight: 20, color: theme.fg2 }}>{conversationTitle}</Text>
                 {modelLabel ? (
