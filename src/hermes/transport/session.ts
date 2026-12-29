@@ -70,6 +70,9 @@ export class GatewaySession {
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
+  // Includes persistence of the rotated credentials, not just the HTTP exchange.
+  get pendingRefresh() { return this.refreshing; }
+
   private refresh(used: Bearer): Promise<void> {
     if (this.refreshing) return this.refreshing;
     if (used !== this.bearer) return Promise.resolve(); // Another request already rotated this token.

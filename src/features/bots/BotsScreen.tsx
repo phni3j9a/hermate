@@ -29,6 +29,7 @@ import { currentAccount } from '../../storage/account-data';
 import { setTeamView, updatePrefs, usePrefs, type TeamView as TeamViewPref } from '../../storage/prefs-store';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { headline, TeamScene, type MateState, type ViewState } from '../agent-world';
+import { supportsFeature } from '../backend-features';
 import { TeamView, useAgentWorld, type TeamItem, type TeamRowTarget } from '../agent-world/react';
 import type { FeedPoint } from '../agent-world/team-feed';
 import { useTeamFeed } from '../agent-world/use-team-feed';
@@ -369,7 +370,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const client = useHermesClient();
   const { world, invalidate } = useAgentWorld();
   const api = useGroups();
-  const { state, profiles: rows, origin, username } = useAuthState();
+  const auth = useAuthState();
+  const { state, profiles: rows, origin, username } = auth;
+  const groupsSupported = supportsFeature(auth, 'groups');
+  const displaySupported = supportsFeature(auth, 'display');
   const prefs = usePrefs();
   const focused = useIsFocused();
   const local = useBotsLocal();
@@ -931,6 +935,12 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       setRoomStatus('loading');
       return;
     }
+    if (!groupsSupported) {
+      setRoomStatus('ready');
+      setRooms([]);
+      setPreviews({});
+      return;
+    }
     let active = true, generation = 0, timer: ReturnType<typeof setTimeout> | undefined;
     const load = loadRooms.current = async () => {
       const n = ++generation;
@@ -967,7 +977,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       timer = setTimeout(() => void load(), 500);
     });
     return () => { active = false; clearTimeout(timer); loadRooms.current = async () => {}; off(); };
-  }, [api, client, state, account, refreshDelay]));
+  }, [api, client, state, account, refreshDelay, groupsSupported]));
 
   useEffect(() => {
     if (!filter.startsWith('folder:')) return;
@@ -1054,7 +1064,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     <FloatingPopover visible={create.open} onClose={closeCreate} anchor={create.anchor} align="right" width={260} accessibilityLabel="作成">
       <View style={{ padding: 6 }}>
         <PopRow icon="face" label="エージェントを作成" onPress={createAnd(() => navigation.navigate('BotEdit'))} />
-        <PopRow icon="users" label="グループを作成" onPress={createAnd(() => navigation.navigate('GroupNew'))} />
+        {groupsSupported ? <PopRow icon="users" label="グループを作成" onPress={createAnd(() => navigation.navigate('GroupNew'))} /> : null}
       </View>
     </FloatingPopover>
   );
@@ -1339,7 +1349,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         onChat={() => startNew(menu.profile)}
         onEdit={() => navigation.navigate('BotEdit', { profile: menu.profile })}
         onDetail={() => openDetail(menu.profile)}
-        onComputer={() => navigation.navigate('Computer', { profile: menu.profile })}
+        onComputer={displaySupported ? () => navigation.navigate('Computer', { profile: menu.profile }) : undefined}
         onNotify={toast.show}
       />
       <GroupMenuSheet

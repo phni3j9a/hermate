@@ -72,7 +72,7 @@ const client = {
   readRpc: async (method: string, params: any) => { readCalls.push({ method, params }); return readImpl(method, params); },
   writeRpc: async (method: string, params: any) => { writeCalls.push({ method, params }); return writeImpl(method, params); },
 };
-const auth = { state: 'connected', profiles };
+const auth = { state: 'connected', profiles, kind: 'hermes', capabilities: [] };
 
 let roomHook: any;
 let attachment = '';
@@ -116,6 +116,7 @@ mock.module('lucide-react-native/icons/at-sign', () => ({ default: 'AtSign' }));
 mock.module('lucide-react-native/icons/corner-down-right', () => ({ default: 'CornerDownRight' }));
 mock.module('lucide-react-native/icons/users', () => ({ default: 'Users' }));
 mock.module('../src/components', () => ({
+  HeaderBack: 'HeaderBack', ScreenHeader: 'ScreenHeader',
   AppIcon: 'AppIcon', BottomSheet: 'BottomSheet', ConfirmDialog: 'ConfirmDialog', CrewPicker: 'CrewPicker',
   FieldNote: 'FieldNote', MockPage: 'MockPage', PressableRow: 'PressableRow', PrimaryButton: 'PrimaryButton',
   SecondaryButton: 'SecondaryButton', Spinner: 'Spinner', Tap: 'Tap', TextButton: 'TextButton', TextField: 'TextField',
@@ -223,6 +224,18 @@ assert.equal(groupSubtitle(3), 'グループチャット · 3人');
   assert.equal(member.props.accessibilityLabel, 'ルナ、観測係、リーダー');
   assert.ok(elements(member).some((el) => el.type === 'Text' && el.props.children === '観測係'), 'role tag is the sub line');
   assert.ok(elements(member).some((el) => el.type === 'Text' && el.props.children === 'リーダー'), 'leader is plain text');
+}
+
+// Group management must not probe unsupported methods, including the member editor's capabilities.
+{
+  auth.kind = 'nanohermes';
+  resetCalls();
+  mount();
+  assert.equal(GroupNewScreen({ navigation: nav } as any).props.feature, 'groups');
+  mount();
+  assert.equal(GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any).props.feature, 'groups');
+  assert.deepEqual(readCalls, []);
+  auth.kind = 'hermes';
 }
 
 // ---------------------------------------------------------------- GroupNew: MockPage, 3-column grid, dynamic bottom action, create

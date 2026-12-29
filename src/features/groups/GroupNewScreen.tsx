@@ -7,8 +7,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { FieldNote, MockPage, Spinner, TextField } from '../../components';
 import { displayName } from '../../hermes/bots/bot-meta';
-import { useProfiles } from '../../hermes/client-context';
+import { useAuthState, useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
+import { supportsFeature } from '../backend-features';
+import { FeatureUnavailable } from '../FeatureUnavailable';
 import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
@@ -19,6 +21,8 @@ import {
 } from './group-view';
 
 export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
+  const snap = useAuthState();
+  const groupsSupported = supportsFeature(snap, 'groups');
   const { theme } = useTheme(),
     rows = useProfiles(),
     api = useGroups();
@@ -33,6 +37,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
     let active = true;
     setSeatable(undefined);
     setCanEditMembers(false);
+    if (!groupsSupported) return;
     api.capabilities().then((caps) => {
       if (!active) return;
       const { seatable_profiles: profiles } = caps;
@@ -41,7 +46,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
       if (profiles) setSelected((s) => s.filter((id) => profiles.includes(id)));
     }).catch(() => { if (active) setSeatable(null); });
     return () => { active = false; };
-  }, [api]);
+  }, [api, groupsSupported]);
   const choices = useMemo(() => rows.filter((r) => !seatable || seatable.includes(r.name)), [rows, seatable]);
   const names = selected.map(id => choices.find(row => row.name === id)).filter(row => !!row);
   const groupName = name.trim() || Array.from(names.map(row => displayName(row)).join('・')).slice(0, 14).join('');
@@ -84,6 +89,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
   ]
     .filter(Boolean)
     .join('\n');
+  if (!groupsSupported) return <FeatureUnavailable feature="groups" onBack={() => navigation.goBack()} />;
   return (
     <MockPage
       title="グループを作成"

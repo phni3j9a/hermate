@@ -24,8 +24,10 @@ import type {
   GroupsCapabilitiesResult, GroupsStateResult, Room, RoomContext, RoomMember,
 } from '../../hermes/vendor/gateway-contract.generated';
 import { memberName } from '../../hermes/groups/group-format';
-import { useProfiles } from '../../hermes/client-context';
+import { useAuthState, useProfiles } from '../../hermes/client-context';
 import { rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
+import { supportsFeature } from '../backend-features';
+import { FeatureUnavailable } from '../FeatureUnavailable';
 import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
@@ -50,6 +52,8 @@ const NO_MEMBERS: RoomMember[] = [];
 const leaderReselectNotice = '選択していたリーダーがグループから外れたため、保存済みの回答者設定に戻しました。リーダーを選び直してください。';
 
 export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupDetail'>) {
+  const snap = useAuthState();
+  const groupsSupported = supportsFeature(snap, 'groups');
   const { groupId: id, profile } = route.params,
     api = useGroups(profile),
     { theme } = useTheme(),
@@ -67,6 +71,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
     let active = true;
     setError('');
     setState(undefined);
+    if (!groupsSupported) return () => { active = false; };
     api
       .state(id)
       .then((s) => {
@@ -79,10 +84,11 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
     return () => {
       active = false;
     };
-  }, [api, id, load]);
+  }, [api, id, load, groupsSupported]);
   useEffect(() => {
     let active = true;
     setCapabilities(null);
+    if (!groupsSupported) return;
     api
       .capabilities()
       .then((caps) => {
@@ -94,7 +100,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
     return () => {
       active = false;
     };
-  }, [api, load]);
+  }, [api, load, groupsSupported]);
   async function run(action: () => Promise<void>) {
     if (busy) return;
     setDialog('');
@@ -167,6 +173,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
   const options = routingOptions(state?.driver_status?.routing_modes, draft.routing);
   const routeMode = draft.routing || 'everyone';
   const leadId = routeMode === 'lead' ? draft.lead_member_id || '' : '';
+  if (!groupsSupported) return <FeatureUnavailable feature="groups" onBack={() => navigation.goBack()} />;
   const editButton = room ? (
     <Tap
       accessibilityRole="button"

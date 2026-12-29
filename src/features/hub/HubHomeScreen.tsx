@@ -160,6 +160,8 @@ export function HubHomeScreen() {
             </ScrollView>
           ) : <LoadingLine label="連携を読み込んでいます" />}
           {!links.length && !connected ? <EmptyLine>接続すると連携を表示します</EmptyLine> : null}
+          <Row first={!links.length} icon="puzzle" label="プラグイン" sub="エージェントごとに追加・有効化・更新"
+            onPress={() => navigation.navigate('Plugins')} />
 
           <PageSection title="保管庫" />
           <Row first icon="lock" label="パスワード・カード・住所" value={countValue(vault.data?.length, vault.error)}

@@ -2,8 +2,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type WebView from 'react-native-webview';
 import { digestStringAsync, CryptoDigestAlgorithm } from 'expo-crypto';
-import { useHermesClient } from '../../hermes/client-context';
+import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import * as api from '../../hermes/computer/display-api';
+import { supportsFeature } from '../backend-features';
 import { rfbHtml } from '../../hermes/computer/rfb-html';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { DisplayLease, DisplayLeasePayload, DisplayStatus } from '../../hermes/vendor/gateway-contract.generated';
@@ -25,6 +26,8 @@ export interface DisplayViewerOptions {
 
 export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayViewerOptions) {
   const client = useHermesClient();
+  const snap = useAuthState();
+  const displaySupported = supportsFeature(snap, 'display');
   const bot = useBot(profile);
   const { theme } = useTheme();
   const restricted = TEST_PROFILE_ONLY && profile !== TEST_PROFILE;
@@ -64,7 +67,7 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
     setStatusFailed(false);
   }
   function lease(l: DisplayLease) { if (current.current) apply({ ...current.current, lease: l }); }
-  async function refresh() { apply(await api.displayStatus(client, profile)); }
+  async function refresh() { if (displaySupported) apply(await api.displayStatus(client, profile)); }
   function updateLive(value: boolean) { liveRef.current = value; setLive(value); }
   function drop() { setZoom(1); setMods({ ctrl: false, alt: false }); pendingKeyboard.current = false; session.current = ''; setUrl(''); updateLive(false); }
   // Keep the last RFB frame on screen after a disconnect (same WebView/source); retry drops it explicitly.
@@ -117,6 +120,11 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
   useEffect(() => {
     if (!engaged) { setConfirm(false); return; }
     alive.current = true; setBusy(lock.current); setStatusFailed(false);
+    if (!displaySupported) {
+      setStatusFailed(true);
+      setLost('このサーバーは画面に対応していません。');
+      return () => { alive.current = false; };
+    }
     void refresh().catch(() => { if (alive.current) { setStatusFailed(true); setLost('状態を取得できませんでした。'); } });
     const offEvent = client.onEvent(e => {
       if (e.type !== 'display.status' && e.type !== 'display.lease') return;
@@ -130,7 +138,7 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
       const { id, digest } = viewer.current; viewer.current = { id: '', digest: '' };
       if (api.holdsLease(current.current?.lease, digest)) void api.displayRelease(client, profile, id).catch(() => {});
     };
-  }, [client, profile, engaged]);
+  }, [client, profile, engaged, displaySupported]);
 
   useEffect(() => {
     let active = true; setThumb(undefined);

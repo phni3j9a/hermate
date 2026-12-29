@@ -1,7 +1,7 @@
 // D-Server: where the app is connected, a reachability check, how it signed in, and leaving the server.
-// Following design/mock PAGES.server: a wash server card, the check button, kv rows for サーバー / サインイン,
-// then 別のサーバーに接続 and サインアウト with their confirmations and the one-server note.
-import React, { useCallback, useEffect, useState } from 'react';
+// Following design/mock PAGES.server: a wash server card, the check button, the shared saved-server list, kv rows for
+// サーバー / サインイン, then adding another server (non-destructive) and active-only sign-out with confirmation.
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -10,8 +10,10 @@ import {
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { backendKindLabel } from '../backend-features';
 import { authMethod, connectionStatus, displayHost, signOutBody } from '../connection';
 import { MainButton, Note, PageHead, PageSection, PageSlab } from '../connectors/parts';
+import { SavedServersList } from './SavedServers';
 import { KVList } from './rows';
 import { serverUpdateNotice } from './settings-logic';
 
@@ -24,7 +26,14 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
   const client = useHermesClient();
   const snap = useAuthState();
   const [check, setCheck] = useState<Check>({ kind: 'idle' });
-  const [ask, setAsk] = useState<'out' | 'switch' | null>(null);
+  const [ask, setAsk] = useState<'out' | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const ping = useCallback(() => {
     setCheck({ kind: 'testing' });
@@ -47,9 +56,25 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
   const https = snap.origin?.startsWith('https://');
   const testing = check.kind === 'testing';
   const value = { ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg } as const;
-  const versionNotice = serverUpdateNotice(snap.server?.version);
+  const versionNotice = serverUpdateNotice(snap.server?.version, snap.server?.backend ?? snap.kind);
   // Server is also on the auth-expired stack, where the app-only ServerSystem route is not registered.
   const canOpenSystem = snap.state !== 'auth_expired' && snap.state !== 'signed_out';
+  const host = snap.origin ? new URL(snap.origin).host : displayHost(snap) || 'このサーバー';
+  const locked = snap.demo;
+  const addServer = () => {
+    if (adding || locked) return;
+    setAdding(true);
+    setActionError(null);
+    Promise.resolve()
+      .then(() => client.beginAddConnection())
+      .then(() => { if (mounted.current) setAdding(false); })
+      .catch(() => {
+        if (mounted.current) {
+          setAdding(false);
+          setActionError('別のサーバーを追加する準備ができませんでした。もう一度お試しください。');
+        }
+      });
+  };
 
   const rowStyle = { minHeight: 58, paddingVertical: 8, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
   const lockLine = (
@@ -88,8 +113,11 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
           <MainButton label={testing ? '確認しています…' : '接続を確認'} icon="activity" tone="secondary" height={52}
             busy={testing} disabled={testing} accessibilityLabel="接続を確認" onPress={ping} style={{ marginTop: 8 }} />
 
+          <SavedServersList heading="page" emptyText="保存したサーバーはありません" disabled={adding} />
+
           <PageSection title="サーバー" />
           <KVList rows={[
+            { label: '種類', value: backendKindLabel(snap.kind) },
             { label: 'バージョン', value: snap.server?.version ?? '—' },
             {
               label: '通信',
@@ -128,7 +156,9 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
                 <AppIcon name="settings" size={20} strokeWidth={2} color={theme.fg} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>システム管理</Text>
-                  <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>状態、再起動、更新</Text>
+                  <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
+                    {snap.kind === 'nanohermes' ? '基本情報のみ' : '状態、再起動、更新'}
+                  </Text>
                 </View>
                 <AppIcon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
               </PressableRow>
@@ -136,20 +166,34 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
           ) : null}
 
           <View style={{ marginTop: 20, borderTopWidth: 1, borderTopColor: theme.line }}>
-            <PressableRow accessibilityLabel="別のサーバーに接続" onPress={() => setAsk('switch')} style={rowStyle}>
-              <AppIcon name="arrow-left-right" size={20} strokeWidth={2} color={theme.fg} />
-              <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>別のサーバーに接続</Text>
-              <AppIcon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
+            <PressableRow accessibilityLabel="別のサーバーを追加" accessibilityState={{ disabled: locked || adding, busy: adding }}
+              disabled={locked || adding} onPress={addServer}
+              style={[rowStyle, { opacity: locked ? 0.5 : 1 }]}>
+              <AppIcon name="plus" size={20} strokeWidth={2} color={theme.fg} />
+              <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>別のサーバーを追加</Text>
+              {adding ? <Spinner size={16} /> : <AppIcon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />}
             </PressableRow>
-            <PressableRow accessibilityLabel="サインアウト" onPress={() => setAsk('out')}
-              style={[rowStyle, { borderTopWidth: 1, borderTopColor: theme.line }]}>
+            <PressableRow accessibilityLabel={`使用中の ${host} からサインアウト`} accessibilityState={{ disabled: locked }}
+              disabled={locked} onPress={() => setAsk('out')}
+              style={[rowStyle, { borderTopWidth: 1, borderTopColor: theme.line, opacity: locked ? 0.5 : 1 }]}>
               <AppIcon name="log-out" size={20} strokeWidth={2} color={theme.warn} />
-              <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.warn }}>サインアウト</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.warn }}>使用中のサーバーからサインアウト</Text>
+                <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>{host}</Text>
+              </View>
               <AppIcon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
             </PressableRow>
           </View>
+          {actionError ? (
+            <View accessibilityRole="alert" style={{ marginTop: 10, flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
+              <View style={{ height: 20, justifyContent: 'center' }}><AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.warn} /></View>
+              <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.warn }}>{actionError}</Text>
+            </View>
+          ) : null}
           <Note style={{ marginTop: 10 }}>
-            {'つなげるサーバーは 1 つです。\n切り替えるとサインアウトしますが、\n会話やエージェントは元のサーバーに残ります。'}
+            {locked
+              ? 'デモ中は接続先を変更できません。'
+              : '保存したサーバーはいつでも切り替えられます。\n別のサーバーを追加しても、ほかの接続先や会話は消えません。'}
           </Note>
         </PageSlab>
       </ScrollView>
@@ -158,26 +202,14 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
 
       <ConfirmDialog
         visible={ask === 'out'}
-        title="サインアウトしますか？"
-        body={signOutBody(snap)}
+        title={`${host} からサインアウトしますか？`}
+        body={`使用中の接続（${host}${snap.username ? ` / ${snap.username}` : ''}）の下書き・検索履歴・通知の登録も削除します。ほかの接続先は残ります。\n${signOutBody(snap)}`}
         confirmLabel="サインアウト"
         confirmIcon="log-out"
         onCancel={() => setAsk(null)}
         onConfirm={() => {
           setAsk(null);
-          void client.signOut().catch(() => {});
-        }}
-      />
-      <ConfirmDialog
-        visible={ask === 'switch'}
-        title="別のサーバーにつなぎますか？"
-        body={signOutBody(snap, true)}
-        confirmLabel="切り替える"
-        confirmIcon="arrow-left-right"
-        onCancel={() => setAsk(null)}
-        onConfirm={() => {
-          setAsk(null);
-          void client.signOut().catch(() => {});
+          void client.signOut().catch(() => { if (mounted.current) setActionError('サインアウトできませんでした。'); });
         }}
       />
     </View>

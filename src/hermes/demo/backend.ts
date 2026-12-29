@@ -2,6 +2,7 @@
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
 import { DemoConfigLogs } from './config-logs';
+import { DemoPlugins } from './plugins';
 import { DemoGroups } from './groups';
 import { DemoKanban } from './kanban';
 import {
@@ -300,6 +301,7 @@ export class DemoBackend {
   private gatewaySerial = 0;
   private gatewayUpdatedAt = new Date().toISOString();
   private readonly groups: DemoGroups;
+  private readonly plugins = new DemoPlugins((name) => this.profileState.has(name));
   dispatch: (event: GatewayEvent) => void = () => {};
 
   constructor() {
@@ -1058,6 +1060,8 @@ export class DemoBackend {
       case 'display.thumbnail': return { data_url: null };
       case 'display.status': return { profile, profile_key: profile, supported: false, installed: false, running: false,
         missing: [], geometry: '', blocker: DEMO_UNAVAILABLE, lease: { holder: 'agent', epoch: 1, since: 0 } };
+      case 'plugins.manage': return this.plugins.manage(p);
+      case 'plugins.catalog.lookup': return this.plugins.lookup(p);
       default: return unavailable();
     }
   }

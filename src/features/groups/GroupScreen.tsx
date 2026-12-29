@@ -52,11 +52,16 @@ import { FaceCluster, GroupIcon, LeadChip, MemberFace, RadioRow, useMemberTag, u
 import { actionCardCopy, groupSubtitle, mentionPrefix, recipientTargets, routingSummary, type RecipientTarget } from './group-view';
 import { useRoom } from './use-room';
 import { noteFirstRealSend } from '../notifications/first-push-offer';
+import { useAuthState } from '../../hermes/client-context';
+import { supportsFeature } from '../backend-features';
+import { FeatureUnavailable } from '../FeatureUnavailable';
 import { currentAccount } from '../../storage/account-data';
 
 export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>) {
+  const snap = useAuthState();
+  const groupsSupported = supportsFeature(snap, 'groups');
   const { groupId, profile } = route.params,
-    { state, events, error, api, refresh, loaded } = useRoom(groupId, profile);
+    { state, events, error, api, refresh, loaded } = useRoom(groupId, profile, groupsSupported);
   const room = state?.room,
     driver = state?.driver_status,
     { theme } = useTheme();
@@ -134,6 +139,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   }
   const tagOf = useMemberTag();
   const rowOf = useRowOf();
+  if (!groupsSupported) return <FeatureUnavailable feature="groups" onBack={() => navigation.goBack()} />;
   const sendable = !!room && !blocked && !staleDestination && !destinationLost
     && !!(text.trim() || draft.items.length) && !draft.preparing && !busy;
   const canStop = !!room && !blocked && !busy;

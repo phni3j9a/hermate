@@ -1,6 +1,8 @@
 // How the connection reads on screen (Settings, Server, Offline, the drawer): host name, status words and dot.
 import type { StatusTone } from '../components';
 import type { HermesSnapshot } from '../hermes/transport/client';
+import type { BackendKind } from '../storage/auth-record';
+import { serverBackendName } from './backend-features';
 
 /** "hermes.example.ts.net" from "https://hermes.example.ts.net:8444". */
 export function hostOf(origin: string | null | undefined): string {
@@ -48,11 +50,13 @@ export function signOutBody(snap: Account, switching = false): string {
   return (switching ? 'いまのサーバーからサインアウトして、' : 'この端末のサインイン情報を消します。') + '\n' + next;
 }
 
-export function serverName(snap: Pick<HermesSnapshot, 'server'>): string | null {
-  return snap.server?.version ? `Hermes Agent ${snap.server.version}` : null;
+export function serverName(snap: Pick<HermesSnapshot, 'server'> & { kind?: BackendKind }): string | null {
+  if (!snap.server?.version) return null;
+  const kind = snap.kind === 'nanohermes' || snap.server.backend === 'nanohermes' ? 'nanohermes' : 'hermes';
+  return `${serverBackendName(kind)} ${snap.server.version}`;
 }
 
-export function connectionStatus(snap: Pick<HermesSnapshot, 'state' | 'server'>): { tone: StatusTone; label: string } {
+export function connectionStatus(snap: Pick<HermesSnapshot, 'state' | 'server'> & { kind?: BackendKind }): { tone: StatusTone; label: string } {
   const server = serverName(snap);
   switch (snap.state) {
     case 'connected':

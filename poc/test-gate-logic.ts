@@ -49,9 +49,15 @@ for (const stage of ['idle', 'http', 'path', 'look', 'up', 'down'] as const) {
 assert.equal(serverOptionsLine({ server: { version: '1.2.3', authRequired: true, authProviders: [], authFlows: [], latencyMs: 1 } }),
   'Hermes Agent 1.2.3・接続できます');
 assert.equal(serverOptionsLine({ server: { version: ' ', authRequired: false, authProviders: [], authFlows: [], latencyMs: 0 } }), '接続できます');
-const oldServer = { version: '1.1.1', authRequired: true, authProviders: [], authFlows: [], latencyMs: 1 };
+const oldServer = { version: '1.1.1', authRequired: true, authProviders: ['basic'], authFlows: ['password'], latencyMs: 1 };
 assert.equal(serverOptionsLine({ server: oldServer }), 'Hermes Agent 1.1.1・接続できます');
 assert.match(urlNotice('up', oldServer.version)!.text, /v1\.1\.2 以上への更新をおすすめ/);
+// nanoHermes is named correctly and never gets the old Hermes Agent update warning.
+const nanoOld = { ...oldServer, backend: 'nanohermes' as const };
+assert.equal(serverOptionsLine({ server: nanoOld }), 'nanoHermes 1.1.1・接続できます');
+assert.equal(urlNotice('up', nanoOld.version, nanoOld.backend), null);
+assert.match(urlNotice('up', nanoOld.version, 'hermes')!.text, /v1\.1\.2 以上への更新をおすすめ/);
+assert.equal(urlNotice('up', '1.1.1', 'nanohermes'), null);
 assert.equal(isUrlErrorStage('up'), false);
 assert.equal(urlNotice('look', oldServer.version), null, 'a new probe must not keep a stale notice');
 for (const version of ['1.1.2', '1.1.10', 'v1.1.2', 'demo', 'unknown', '', 'bad']) {

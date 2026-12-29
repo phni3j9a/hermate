@@ -9,6 +9,7 @@ import { pushEnabled } from '../../config/release';
 import { listConnectors, connectorCatalog, connectorAccounts, listMcpServers } from '../../hermes/connectors/connectors-api';
 import { joinApps, type AppItem } from '../../hermes/connectors/connectors-format';
 import { useGroups } from '../groups/group-parts';
+import { supportsFeature } from '../backend-features';
 import { searchAgents } from './search-logic';
 import { searchAgentChats } from './search-messages';
 import { conversationItem } from './search-unified';
@@ -94,6 +95,7 @@ export function useUnifiedSearch(enabled: boolean, query: string): UnifiedSearch
   const client = useHermesClient();
   const auth = useAuthState();
   const profiles = useProfiles();
+  const groupsSupported = supportsFeature(auth, 'groups');
   const groups = useGroups();
   const trimmed = query.trim();
   const active = enabled && trimmed.length > 0;
@@ -108,12 +110,16 @@ export function useUnifiedSearch(enabled: boolean, query: string): UnifiedSearch
 
   useEffect(() => {
     let live = true;
+    if (!groupsSupported) {
+      setRooms([]);
+      return;
+    }
     groups.list().then(
       (list) => { if (live) setRooms(list); },
       () => { if (live) setRooms([]); },
     );
     return () => { live = false; };
-  }, [groups, accountKey, connected]);
+  }, [groups, accountKey, connected, groupsSupported]);
 
   useEffect(() => {
     if (!active || !connected) { setHits(null); return; }
