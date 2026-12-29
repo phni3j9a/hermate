@@ -12,7 +12,7 @@ export type Tone = 'ok' | 'busy' | 'idle' | 'attention' | 'error';
 export interface Badge {
   tone: Tone;
   label: string;
-  /** Needs the person (shown in the header's 要対応 count). */
+  /** Needs the person (shown in the header's 要確認 count). */
   attention: boolean;
 }
 

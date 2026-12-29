@@ -1,6 +1,6 @@
 // The new-Agent model sheet (#227): the same draft model picker BotEdit has always used for its
 // create form. Lists the server default first, usable models newest-first per provider, and hidden
-// / unavailable models behind 「ほかの N 件を表示」.
+// / unavailable models behind 「他のモデルを表示」.
 import React, { useState } from 'react';
 import { FlatList, View, useWindowDimensions } from 'react-native';
 import { BotIcon } from './bot-icons';
@@ -18,7 +18,7 @@ export function DraftModelList({ choice, pick }: { choice: ModelChoice | null; p
   const prefs = usePrefs();
   const { height } = useWindowDimensions();
   const [all, setAll] = useState(false);
-  // as the model picker: newest first, hidden and unavailable models (and providers with nothing usable) behind ほかの N 件
+  // as the model picker: newest first, hidden and unavailable models (and providers with nothing usable) behind 他のモデルを表示
   const groups = sortProviders(options.providers.filter((p) => p.models?.length), options.provider)
     .map((p) => ({ p, ...partitionProviderModels(p, prefs) }))
     .sort((a, b) => +a.providerHidden - +b.providerHidden);
@@ -32,7 +32,7 @@ export function DraftModelList({ choice, pick }: { choice: ModelChoice | null; p
       ListHeaderComponent={<SheetRow lead={<BotIcon name="cpu" size={20} />} title="既定のモデル" checked={!choice} onPress={() => pick(null)} />}
       ListEmptyComponent={options.loading ? <View style={{ height: 52, justifyContent: 'center' }}><Spinner size={18} /></View>
         : <SheetRow lead={<BotIcon name="rotate-cw" size={20} />} title="モデルを再読み込み" onPress={() => void options.refresh()} />}
-      ListFooterComponent={rest ? <SheetRow lead={<BotIcon name="chevron-down" size={20} />} title={`ほかの ${rest} 件を表示`} onPress={() => setAll(true)} /> : undefined}
+      ListFooterComponent={rest ? <SheetRow lead={<BotIcon name="chevron-down" size={20} />} title={`他のモデルを表示（${rest}件）`} onPress={() => setAll(true)} /> : undefined}
       renderItem={({ item }) => <SheetRow lead={<BrandMark slug={item.provider} name={item.name} size={22} />} title={shortModelName(item.model)} sub={item.name}
         checked={choice?.model === item.model && choice?.provider === item.provider} onPress={() => pick(item)} />} />
   );

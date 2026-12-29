@@ -138,7 +138,7 @@ export function labelLayout(m: Mate, opts: LabelOptions = {}): LabelLayout {
   const { tier, line, lineCount, showReply, height, width, l, r, y, eyeUp, crewUp } = measureLabel(m, opts);
   const x = (l + r - width) / 2;
   const opacity = m.e.x > 0.06 || m.mouth.x > 0.1 || m.vis < 26 || m.away ? 0 : 1;
-  const status = m.state === 'wait' ? '返信待ち' : m.state === 'news' ? '新しい返信' : '';
+  const status = m.state === 'wait' ? '対応待ち' : m.state === 'news' ? '新しい返信' : '';
   return {
     tier, name: m.name, line, width, height, x, y, eyeUp, crewUp, opacity,
     lineCount, showLine: lineCount > 0, showReply,

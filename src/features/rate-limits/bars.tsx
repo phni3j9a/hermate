@@ -32,6 +32,7 @@ export function RichRemainingBar({ percent, label, colorIndex, accessibilityLabe
       justifyContent: 'space-between', gap: 10 }}>
       <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color }}>{label}</Text>
       <Text numberOfLines={1} style={{ ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 21, lineHeight: 28, letterSpacing: -0.4, color }}>
+        <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 28, letterSpacing: 0, color }}>{'残り '}</Text>
         {`${percent}%`}
       </Text>
     </View>

@@ -1326,8 +1326,8 @@ export class DemoKanban {
       const ts = task.created_at ?? at;
       out.push({
         kind: 'unassigned', severity: 'warning',
-        title: '担当者が未割り当てのトリアージタスクです',
-        detail: 'トリアージのまま担当プロファイルが決まっていません。担当を割り当てるか、仕様化・タスク分解で先へ進めてください。',
+        title: '下書きのタスクに担当がいません',
+        detail: '下書きのまま、担当が決まっていません。担当を割り当てるか、仕様化・タスク分解で先へ進めてください。',
         actions: [
           { kind: 'reassign', label: '担当を割り当てる', payload: { current_assignee: null }, suggested: true },
           {
@@ -1347,11 +1347,11 @@ export class DemoKanban {
       const ts = blockedEvent?.created_at ?? task.created_at ?? at;
       out.push({
         kind: 'blocked', severity: 'warning',
-        title: task.block_kind === 'needs_input' ? '入力待ちでブロックされています' : 'ブロックされています',
-        detail: reason ? `ブロック理由: ${reason}` : 'ブロック中のタスクです。理由を確認して対応してください。',
+        title: task.block_kind === 'needs_input' ? '返信を待って止まっています' : '対応を待って止まっています',
+        detail: reason ? `確認してほしい内容: ${reason}` : '止まっているタスクです。内容を確認して対応してください。',
         actions: [
           { kind: 'comment', label: 'コメントで回答する', payload: {}, suggested: true },
-          { kind: 'unblock', label: 'ブロックを解除する', payload: {} },
+          { kind: 'unblock', label: '開始待ちに戻す', payload: {} },
         ],
         count: 1, first_seen_at: ts, last_seen_at: ts, run_id: null,
         data: {

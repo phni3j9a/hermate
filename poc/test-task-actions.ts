@@ -53,7 +53,7 @@ assert.ok(!screen.includes('focusReply'), 'dock reply no longer focuses the comm
 assert.match(replySheet, /title="返信する"/);
 assert.match(replySheet, /label="返信"/);
 assert.match(replySheet, /placeholder="返信を入力"/);
-assert.match(replySheet, /コメントに記録し、タスクを Ready に戻します。/);
+assert.match(replySheet, /コメントに記録し、タスクを開始待ちに戻します。/);
 assert.match(replySheet, /'返信して再開'/);
 assert.match(replySheet, /'返信を入力してください'/);
 assert.match(replySheet, /const allowed = !!task && !readOnly && canCommentAndRequeue\(task\.status, workflow\)/);
@@ -95,7 +95,7 @@ assert.match(workerLog, /useEffect\(\(\) => \{ setOpen\(false\); \}, \[taskId\]\
 assert.match(screen, /useKanbanSync\(/);
 
 // ---------------------------------------------------------------- shared stage heading rows
-for (const title of ['移動先を選択', '開始日時', 'ブロックの理由', '完了メモ']) assert.ok(stageMove.includes(title));
+for (const title of ['移動先を選択', '開始日時', '止めて、対応を待つ', '完了メモ']) assert.ok(stageMove.includes(title));
 assert.ok(bulk.includes("doneOpen ? '完了メモ' : '移動先'"));
 assert.match(stageMove, /import \{ StageGlyphTile, StageOptionRow \} from '\.\/detail-parts'/);
 assert.ok(!stageMove.includes('function StageIconTile'), 'old move row tile removed');
@@ -153,7 +153,7 @@ mock.module('../src/hermes/kanban/workflow', () => ({ canCommentAndRequeue: (sta
 mock.module('../src/features/kanban/kanban-logic', () => ({
   describeKanbanFailure: (e: any) => e?.message ?? '失敗',
   requeueOutcomeMessage: (_status: unknown, _workflow: unknown, opts?: { commented?: boolean }) =>
-    opts?.commented ? 'コメントを投稿して再キューしました' : '再キューしました',
+    opts?.commented ? '返信しました。順番に再開します' : '開始待ちに戻しました',
 }));
 
 type El = { type: any; props: any };
@@ -253,7 +253,7 @@ const renderReply = (api: any, extra: Record<string, unknown> = {}) => {
   const field = collect(tree).find((e) => e.type === 'BriefField')!;
   assert.equal(field.props.accessibilityLabel, '返信');
   assert.ok(collect(tree).some((e) => e.type === 'Text' && e.props.children === '返信する' ) || collect(tree).some((e) => e.type === 'KeyboardSheet' && e.props.title === '返信する'));
-  assert.ok(collect(tree).some((e) => e.type === 'Note' && e.props.children === 'コメントに記録し、タスクを Ready に戻します。'));
+  assert.ok(collect(tree).some((e) => e.type === 'Note' && e.props.children === 'コメントに記録し、タスクを開始待ちに戻します。'));
   field.props.onChangeText('  会場は10時から使えます  ');
   tree = renderReply(api);
   const send = collect(tree).find((e) => e.type === 'PrimaryButton')!;
@@ -261,7 +261,7 @@ const renderReply = (api: any, extra: Record<string, unknown> = {}) => {
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0], ['t_1', '会場は10時から使えます', { status: 'blocked' }]);
-  assert.equal(toast, 'コメントを投稿して再キューしました');
+  assert.equal(toast, '返信しました。順番に再開します');
   assert.equal(closed, 1);
   assert.equal(changed, 1);
 }
@@ -300,7 +300,7 @@ const renderReply = (api: any, extra: Record<string, unknown> = {}) => {
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(posts, 1);
   tree = renderReply(api);
-  assert.ok(collect(tree).some((e) => e.type === 'Notice' && /コメントは投稿しましたが、再キューできませんでした/.test(e.props.text)));
+  assert.ok(collect(tree).some((e) => e.type === 'Notice' && /コメントは投稿しましたが、開始待ちに戻せませんでした/.test(e.props.text)));
   assert.equal(collect(tree).some((e) => e.type === 'BriefField'), false, 'posted comment hides the duplicate input');
   const retryButton = collect(tree).find((e) => e.type === 'PrimaryButton')!;
   assert.equal(retryButton.props.label, '再試行');

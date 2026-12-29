@@ -10,7 +10,7 @@ import {
   ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { featureLink } from '../../navigation/hub-layout';
+import { homeLink } from '../../navigation/tabs';
 import {
   AppIcon, BottomSheet, ConfirmDialog, PressableRow, Spinner, Tap,
 } from '../../components';
@@ -792,7 +792,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   }, [load]);
 
   const openDraftChat = useCallback((draftId: string) => {
-    navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', {
+    navigation.popTo('Main', homeLink({
       screen: 'BotChat',
       params: { profile, draftId, sessionId: undefined },
     }));

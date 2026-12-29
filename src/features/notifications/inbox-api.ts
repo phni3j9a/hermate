@@ -228,7 +228,7 @@ export async function locatePrompt(
   }
 }
 
-export type InboxChoice = 'once' | 'deny' | 'always';
+export type InboxChoice = 'once' | 'session' | 'always' | 'deny';
 export type InboxAnswerStatus = PromptResponseResult['status'] | 'selection_required' | 'invalid_selection';
 type AnswerCard = Pick<ApprovalCard, 'sessionId' | 'profile' | 'requestId' | 'generation' | 'jobs' | 'jobs_invalid'>;
 
@@ -243,7 +243,9 @@ function respond(
     const prompt = snap.prompts?.find(p => p.kind === kind && p.prompt_id === card.requestId);
     if (!prompt || (card.generation !== undefined && card.generation !== prompt.execution_generation)) return 'already_resolved';
     if (epoch !== currentAccount().epoch) return 'already_resolved';
-    if ('choice' in response && response.choice === 'always' && prompt.choices?.length && !prompt.choices.includes('always')) {
+    // a wider allowance must still be one the prompt offers
+    if ('choice' in response && (response.choice === 'always' || response.choice === 'session')
+      && prompt.choices?.length && !prompt.choices.includes(response.choice)) {
       return 'already_resolved';
     }
     if ('choice' in response) {

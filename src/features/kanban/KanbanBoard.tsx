@@ -19,7 +19,7 @@ import {
 import { buzz, useReducedMotion } from '../../components/motion';
 import { useProfiles } from '../../hermes/client-context';
 import type { KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
-import { useTabReplacement } from '../../navigation/hub-mode';
+import { useTabReplacement } from '../../navigation/tab-replacement';
 import { AGENT_PALETTE, agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
 import { useBot } from '../bots/use-bot';

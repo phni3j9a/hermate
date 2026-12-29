@@ -5,11 +5,11 @@
 import type { ModelOptionProvider, ModelOptionsResult } from '../../../hermes/vendor/gateway-contract.generated';
 import { modelRefKey, type ModelRef } from '../../../storage/model-ref';
 
-export type ModelCuration = { favoriteModels: readonly ModelRef[]; hiddenModels: readonly ModelRef[]; hiddenProviders: readonly string[] };
+export type ModelCuration = { hiddenModels: readonly ModelRef[]; hiddenProviders: readonly string[] };
 
 /** A provider with more models than this, and no hidden ones chosen, shows its featured (or first) ones until opened. */
 export const SHORT_LIST = 8;
-/** The fixed number of newest models the popover offers when nothing is ★. */
+/** The fixed number of newest models a short list offers. */
 export const POPOVER_COUNT = 4;
 
 const bare = (m: string) => (m.split('/').pop() || m).toLowerCase();
@@ -78,7 +78,20 @@ export function sortProviders<P extends ModelOptionProvider>(providers: readonly
 export const isProviderHidden = (provider: ModelOptionProvider, prefs: Pick<ModelCuration, 'hiddenProviders'>) =>
   prefs.hiddenProviders.includes(provider.slug) || !usableModels(provider).length;
 
-/** The rows `provider` shows in the picker and the ones behind 「ほかの N 件を表示」, each newest first. Hidden and
+/** How many models the switches of 「表示するモデル」 leave on, over the providers that can be used. */
+export function modelCounts(providers: readonly ModelOptionProvider[], prefs: Pick<ModelCuration, 'hiddenModels' | 'hiddenProviders'>) {
+  let visible = 0, total = 0;
+  const off = new Set(prefs.hiddenModels.map(modelRefKey));
+  for (const p of providers) {
+    if (p.authenticated === false) continue;
+    const models = p.models ?? [];
+    total += models.length;
+    if (!prefs.hiddenProviders.includes(p.slug)) visible += models.filter((m) => !off.has(modelRefKey({ provider: p.slug, model: m }))).length;
+  }
+  return { visible, total };
+}
+
+/** The rows `provider` shows in the picker and the ones behind 「他のモデルを表示」, each newest first. Hidden and
  *  unavailable models are always behind it; a long list nobody curated shows its featured (or first) models. */
 export function partitionProviderModels(provider: ModelOptionProvider, prefs: Pick<ModelCuration, 'hiddenModels' | 'hiddenProviders'>) {
   const sorted = sortModelsNewestFirst(provider.models ?? []);
@@ -108,32 +121,20 @@ export function resolveProvider(o: Pick<ModelOptionsResult, 'providers' | 'model
   return o.providers.find((p) => p.models?.includes(current.model!))?.slug ?? null;
 }
 
-/** The model popover's rows: the ★ models in their saved order, else the newest usable models of the provider in use.
- *  The selected model never moves a row; when it is not among them it comes back on its own (`activeOutsideFavorites`). */
+/** A short list: the newest usable models of the provider in use, hidden ones left out. The selected model never
+ *  moves a row; when it is not among them it comes back on its own (`active`). */
 export function buildPopoverModels(o: Pick<ModelOptionsResult, 'providers' | 'model' | 'provider'>, current: Current, prefs: ModelCuration) {
   const byslug = new Map(o.providers.map((p) => [p.slug, p]));
   const item = (model: string, provider: string): PopoverItem => ({ model, provider, providerName: byslug.get(provider)?.name ?? provider });
-  const favorites = prefs.favoriteModels.filter((r) => {
-    const p = byslug.get(r.provider);
-    return !!p && p.authenticated !== false && usableModels(p).includes(r.model);
-  });
-  let items: PopoverItem[];
-  let headerLabel: string;
   const providerSlug = resolveProvider(o, current);
-  if (favorites.length) {
-    items = favorites.map((r) => item(r.model, r.provider));
-    headerLabel = 'お気に入り';
-  } else {
-    const hidden = new Set(prefs.hiddenModels.map(modelRefKey));
-    const rows = (p: ModelOptionProvider) =>
-      sortModelsNewestFirst(usableModels(p).filter((m) => !hidden.has(modelRefKey({ provider: p.slug, model: m })))).slice(0, POPOVER_COUNT);
-    const own = providerSlug ? byslug.get(providerSlug) : undefined;
-    const group = [own, ...sortProviders(o.providers, providerSlug).filter((p) => !isProviderHidden(p, prefs))]
-      .find((p) => p && p.authenticated !== false && rows(p).length);
-    items = group ? rows(group).map((m) => item(m, group.slug)) : [];
-    headerLabel = group?.name ?? 'モデル';
-  }
+  const hidden = new Set(prefs.hiddenModels.map(modelRefKey));
+  const rows = (p: ModelOptionProvider) =>
+    sortModelsNewestFirst(usableModels(p).filter((m) => !hidden.has(modelRefKey({ provider: p.slug, model: m })))).slice(0, POPOVER_COUNT);
+  const own = providerSlug ? byslug.get(providerSlug) : undefined;
+  const group = [own, ...sortProviders(o.providers, providerSlug).filter((p) => !isProviderHidden(p, prefs))]
+    .find((p) => p && p.authenticated !== false && rows(p).length);
+  const items = group ? rows(group).map((m) => item(m, group.slug)) : [];
   const active = current.model ? item(current.model, providerSlug ?? '') : null;
   const listed = !!active && items.some((i) => i.model === active.model && (!active.provider || i.provider === active.provider));
-  return { activeOutsideFavorites: listed ? null : active, items, isFavorites: !!favorites.length, headerLabel };
+  return { active: listed ? null : active, items, headerLabel: group?.name ?? 'モデル' };
 }

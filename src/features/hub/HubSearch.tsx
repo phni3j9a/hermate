@@ -5,9 +5,8 @@ import {
   AppIcon, EmptyState, PressableRow, ScreenHeader, Spinner, Tap, useDockFoot, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
-import { useTabReplacement } from '../../navigation/hub-mode';
-import { featureLink } from '../../navigation/hub-layout';
-import { getPrefs } from '../../storage/prefs-store';
+import { useTabReplacement } from '../../navigation/tab-replacement';
+import { homeLink, tabLink } from '../../navigation/tabs';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
 import { chatProfile } from '../chat/logic/api';
@@ -18,12 +17,13 @@ import { DictateBar } from '../chat/thread/DictateBar';
 import { composerShadow, FlashNote, useComposerDraft, useFlash } from '../chat/thread/InputBar';
 import { Logo, McpTile, SearchField } from '../connectors/parts';
 import { SearchDockFrame } from '../connectors/SearchDock';
+import { openInboxTray } from '../notifications/tray-store';
 import { SearchTabs } from './SearchTabs';
 import { searchSections, type Category, type Result, type Results } from './search-logic';
 import { useConnectorResults, useHubSearch } from './use-hub-search';
 
 /**
- * The active Hub search: opened by the inline search entry on HubHome, with the results list and the bottom dock
+ * The active 管理 search: opened by the inline search entry on HubHome, with the results list and the bottom dock
  * (field, mic and dictation). Closing it (back arrow, hardware back or opening a result) returns to HubHome; the
  * idle bottom dock is gone.
  */
@@ -97,16 +97,16 @@ function ResultList(props: ListProps & { connectors: Results }) {
   const open = (target: Result['target']) => {
     Keyboard.dismiss();
     onClose();
-    const { pinnedTabs } = getPrefs();
     if (typeof target === 'string') {
       switch (target) {
-        case 'home': case 'today': case 'board': case 'inbox': case 'connect': case 'limits': case 'setup':
-          return navigation.navigate('Main', featureLink(pinnedTabs, target));
+        case 'HomeTab': case 'TodayTab': case 'BoardTab': case 'Hub': return navigation.navigate('Main', tabLink(target));
+        case 'inbox': return openInboxTray();
+        case 'ModelPicker': return navigation.navigate(target, { scope: 'app' });
         default: return navigation.navigate(target);
       }
     }
-    if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'BotChat', params: target }));
-    if ('groupId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'Group', params: target }));
+    if ('profile' in target) return navigation.navigate('Main', homeLink({ screen: 'BotChat', params: target }));
+    if ('groupId' in target) return navigation.navigate('Main', homeLink({ screen: 'Group', params: target }));
     if ('slug' in target) return navigation.navigate('AppDetail', target);
     if ('id' in target) return navigation.navigate('VaultItem', target);
     navigation.navigate('McpDetail', target);

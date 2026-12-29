@@ -24,7 +24,7 @@ import type { GroupsStateResult, RoomContext, RoomMember } from '../../hermes/ve
 import { memberName } from '../../hermes/groups/group-format';
 import { rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
 import { getPrefs } from '../../storage/prefs-store';
-import { featureLink } from '../../navigation/hub-layout';
+import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
 import { AreaField } from '../bots/bot-parts';
@@ -273,7 +273,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
       <ConfirmDialog
         visible={dialog === 'end'}
         title="グループチャットを解散しますか？"
-        body={`${room?.name}を解散します。\nAgent はそのまま残ります。元に戻せません。`}
+        body={`${room?.name}を解散します。\nエージェントはそのまま残ります。元に戻せません。`}
         confirmIcon="trash-2"
         confirmLabel="解散する"
         onCancel={() => setDialog('')}
@@ -281,7 +281,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
           run(async () => {
             await api.disband(room!);
             // popTo drops Group and GroupDetail of the disbanded room from the stack (navigate would push a new Main).
-            navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotsHome', pop: true }));
+            navigation.popTo('Main', homeLink({ screen: 'BotsHome', pop: true }));
           })
         }
       />

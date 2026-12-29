@@ -62,6 +62,12 @@ interface ApprovalCardViewProps {
   busy?: boolean;
   disabled?: boolean;
   clone?: boolean;
+  /** Only the command and the answers, inside a card that already says who asks for what (the inbox tray, a group). */
+  bare?: boolean;
+  /** What the place adds under the request's facts. */
+  extra?: React.ReactNode;
+  /** Adds 会話を開く beside 長押しせずに許可する. */
+  onOpen?: () => void;
   fillStyle?: AnimatedStyle<ViewStyle>;
   cardRef?: React.Ref<React.ComponentRef<typeof View>>;
   onRootLayout?: () => void;
@@ -73,10 +79,21 @@ interface ApprovalCardViewProps {
   onTapAllow?: () => void;
 }
 
+/** A plain text action under a card's buttons. */
+export function CardLink({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+  const { theme } = useTheme();
+  return (
+    <Tap accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+      style={{ minHeight: 44, flexGrow: 1, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
+    </Tap>
+  );
+}
+
 /** Shared visual for the live approval card and its eat / toss clone. */
 export function ApprovalCardView({
   card, scope, selectedJobs, onToggleJob, onSelectAllJobs, onClearJobs, accentColor, holdProgress = 0, holdWidth = 0,
-  label = '長押しで許可', pressed, busy, disabled, clone, fillStyle, cardRef, onRootLayout, onScope, onDeny,
+  label = '長押しで許可', pressed, busy, disabled, clone, bare, extra, onOpen, fillStyle, cardRef, onRootLayout, onScope, onDeny,
   onHoldIn, onHoldOut, onHoldLayout, onTapAllow,
 }: ApprovalCardViewProps) {
   const { theme } = useTheme();
@@ -94,13 +111,15 @@ export function ApprovalCardView({
     <View ref={cardRef} collapsable={false} onLayout={onRootLayout} accessibilityLabel="承認の依頼"
       accessibilityElementsHidden={!!clone} importantForAccessibility={clone ? 'no-hide-descendants' : 'auto'}
       pointerEvents={clone ? 'none' : 'auto'}
-      style={{ borderRadius: 26, paddingTop: 19, paddingHorizontal: 20, paddingBottom: canAllow || canDeny ? 12 : 19,
+      style={bare ? null : { borderRadius: 26, paddingTop: 19, paddingHorizontal: 20, paddingBottom: canAllow || canDeny ? 12 : 19,
         backgroundColor: paperFor(theme, accentColor),
         boxShadow: clone ? '0 14px 40px rgba(56,58,66,.24)' : theme.elevSoft }}>
-      <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>許可を待っています</Text>
-      <Text accessibilityRole="header" style={{ marginTop: 3, ...fontStyle('700'), fontSize: 19, lineHeight: 27, color: theme.fg }}>
-        {title}
-      </Text>
+      {bare ? null : <>
+        <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>許可を待っています</Text>
+        <Text accessibilityRole="header" style={{ marginTop: 3, ...fontStyle('700'), fontSize: 19, lineHeight: 27, color: theme.fg }}>
+          {title}
+        </Text>
+      </>}
       <ApprovalNotices card={card} kind={card.kind} style={{ marginTop: 8 }} />
       {card.file_diff ? (
         <ApprovalDiffView fileDiff={card.file_diff} command={card.command} />
@@ -119,7 +138,12 @@ export function ApprovalCardView({
         </View>
       ) : null}
       <ApprovalFacts card={card} style={{ marginTop: 10 }} />
-      {scopes.length ? (
+      {extra}
+      {scopes.length === 1 ? (
+        <Text style={{ marginTop: 14, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
+          {`許可の範囲：${APPROVAL_SCOPE_LABELS[scopes[0]]}`}
+        </Text>
+      ) : scopes.length ? (
         <View accessibilityRole="radiogroup" accessibilityLabel="許可の範囲"
           style={{ flexDirection: 'row', marginTop: 14, padding: 4, borderRadius: 17, backgroundColor: theme.fill }}>
           {scopes.map((option) => {
@@ -182,12 +206,13 @@ export function ApprovalCardView({
           {jobsSummary.hint ?? 'この依頼に選べる操作はありません'}
         </Text>
       )}
-      {canAllow ? (
-        <Tap accessibilityRole="button" accessibilityLabel="長押しせずに許可する" accessibilityState={{ disabled }}
-          disabled={disabled} onPress={() => { if (!clone) onTapAllow?.(); }}
-          style={{ minHeight: 44, marginTop: 4, marginBottom: -8, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>長押しせずに許可する</Text>
-        </Tap>
+      {canAllow || onOpen ? (
+        <View style={{ marginTop: 4, marginBottom: -8, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
+          {canAllow ? (
+            <CardLink label="長押しせずに許可する" disabled={disabled} onPress={() => { if (!clone) onTapAllow?.(); }} />
+          ) : null}
+          {onOpen ? <CardLink label="会話を開く" disabled={disabled} onPress={onOpen} /> : null}
+        </View>
       ) : null}
     </View>
   );
@@ -197,14 +222,17 @@ export function ApprovalCardView({
  *  (720 ms, rAF-driven, linked live to the Mate's wide.t) and the non-hold confirmation dialog. Both allow paths
  *  call the same `onAnswer` (parent revalidates the card and runs useStepUp for 常に); eat / toss only play once
  *  the answer is confirmed so an immediately removed card still animates through its parent-owned clone. */
-export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswer, onHoldProgress, onApprovalGaze }: {
+export function ApprovalPromptCard({ card, accentColor, active, reduced, bare, extra, onOpen, onAnswer, onHoldProgress = noop, onApprovalGaze = noop }: {
   card: ApprovalPrompt;
   accentColor?: string;
   active: boolean;
   reduced: boolean;
+  bare?: boolean;
+  extra?: React.ReactNode;
+  onOpen?: () => void;
   onAnswer: (choice: string, visual: ApprovalCardVisual, include?: number[]) => Promise<boolean>;
-  onHoldProgress: (progress: number) => void;
-  onApprovalGaze: (token: object, point: Point | null) => void;
+  onHoldProgress?: (progress: number) => void;
+  onApprovalGaze?: (token: object, point: Point | null) => void;
 }) {
   const { theme } = useTheme();
   const [scope, setScope] = useState(() => defaultApprovalScope(card.choices));
@@ -365,7 +393,7 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswe
     <View>
       <ApprovalCardView
         card={card} scope={scope} selectedJobs={selection.selected} accentColor={accentColor} label={label} pressed={pressing} busy={busy}
-        disabled={disabled} fillStyle={fillStyle}
+        disabled={disabled} bare={bare} extra={extra} onOpen={onOpen} fillStyle={fillStyle}
         holdWidth={holdWidth} cardRef={cardRef} onRootLayout={() => measure()}
         onToggleJob={selection.toggle} onSelectAllJobs={selection.selectAll} onClearJobs={selection.clearAll}
         onScope={(option) => {
@@ -420,10 +448,12 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswe
 }
 
 /** Paper 質問カード: single/multi choices, その他, スキップ, keeping Bot Chat's clarify.respond wire format. */
-export function ClarifyPromptCard({ card, whoName, accentColor, onAnswer }: {
+export function ClarifyPromptCard({ card, whoName, accentColor, bare, onOpen, onAnswer }: {
   card: ApprovalPrompt;
   whoName?: string;
   accentColor?: string;
+  bare?: boolean;
+  onOpen?: () => void;
   onAnswer: (answer: string) => Promise<boolean>;
 }) {
   const { theme } = useTheme();
@@ -467,14 +497,16 @@ export function ClarifyPromptCard({ card, whoName, accentColor, onAnswer }: {
 
   return (
     <View accessibilityLabel="質問"
-      style={{ borderRadius: 26, paddingTop: 19, paddingHorizontal: 20, paddingBottom: 16,
+      style={bare ? null : { borderRadius: 26, paddingTop: 19, paddingHorizontal: 20, paddingBottom: 16,
         backgroundColor: paperFor(theme, accentColor), boxShadow: theme.elevSoft }}>
-      <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-        {whoName ? `${whoName}からの質問` : '質問'}
-      </Text>
-      <Text accessibilityRole="header" style={{ marginTop: 3, ...fontStyle('700'), fontSize: 19, lineHeight: 27, color: theme.fg }}>
-        {card.question || '確認したいことがあります'}
-      </Text>
+      {bare ? null : <>
+        <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+          {whoName ? `${whoName}からの質問` : '質問'}
+        </Text>
+        <Text accessibilityRole="header" style={{ marginTop: 3, ...fontStyle('700'), fontSize: 19, lineHeight: 27, color: theme.fg }}>
+          {card.question || '確認したいことがあります'}
+        </Text>
+      </>}
       <ApprovalNotices card={card} kind="clarify" style={{ marginTop: 6 }} />
       {choices.length ? (
         <Text style={{ marginTop: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
@@ -544,6 +576,7 @@ export function ClarifyPromptCard({ card, whoName, accentColor, onAnswer }: {
           <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 20, color: answer ? theme.invfg : theme.fg2 }}>回答する</Text>
         </Tap>
       </View>
+      {onOpen ? <View style={{ marginTop: 4, marginBottom: -8 }}><CardLink label="会話を開く" disabled={busy} onPress={onOpen} /></View> : null}
     </View>
   );
 }

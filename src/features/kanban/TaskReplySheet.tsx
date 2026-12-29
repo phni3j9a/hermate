@@ -89,7 +89,7 @@ export function TaskReplySheet({
         await onChanged();
       } catch (e) {
         onWriteError(e);
-        setError(`再キューできませんでした。${describeKanbanFailure(e, workflow)}`);
+        setError(`開始待ちに戻せませんでした。${describeKanbanFailure(e, workflow)}`);
         await onChanged();
       } finally {
         busyRef.current = false;
@@ -112,7 +112,7 @@ export function TaskReplySheet({
           retryRef.current = result.retry;
           setPendingRetry(true);
         }
-        setError(`コメントは投稿しましたが、再キューできませんでした。${describeKanbanFailure(result.error, workflow)}`);
+        setError(`コメントは投稿しましたが、開始待ちに戻せませんでした。${describeKanbanFailure(result.error, workflow)}`);
         await onChanged();
       } else {
         setDraft('');
@@ -155,7 +155,7 @@ export function TaskReplySheet({
               accessibilityLabel="返信"
             />
           )}
-          <Note icon="info">コメントに記録し、タスクを Ready に戻します。</Note>
+          <Note icon="info">コメントに記録し、タスクを開始待ちに戻します。</Note>
         </View>
       </ScrollView>
       <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>

@@ -1,5 +1,5 @@
 // The Inbox's state (D-Inbox): routine results from `inbox.list` with the shared read state, the approvals a
-// running result waits on, the filters and the tab's attention dot. Pure TS so the bun test can drive it.
+// running result waits on. Pure TS so the bun test can drive it.
 import { parseRoutineName } from '../../hermes/routines/routine-format';
 import type { InboxItem } from '../../hermes/vendor/gateway-contract.generated';
 import { sameApprovalJobs, type ApprovalDetails } from '../approvals/approval-card';
@@ -35,20 +35,6 @@ export interface ApprovalCard extends ApprovalDetails {
   since: number;
 }
 
-/** Where the request holds things up, for its Inbox card. */
-export function approvalWhere(card: Pick<ApprovalCard, 'routine' | 'title'>, bot: string): string {
-  if (card.routine) return `ルーティン「${card.title}」の途中で止まっています`;
-  return card.title === 'チャット' ? `${bot}のチャットで止まっています` : `チャット「${card.title}」で止まっています`;
-}
-
-export type InboxFilter = 'all' | 'waiting' | 'unread';
-
-export const INBOX_FILTERS: readonly { value: InboxFilter; label: string }[] = [
-  { value: 'all', label: 'すべて' },
-  { value: 'waiting', label: '対応待ち' },
-  { value: 'unread', label: '未読' },
-];
-
 export function toEntries(profile: string, items: readonly InboxItem[]): InboxEntry[] {
   return items.map((item) => ({ ...item, profile, ...parseRoutineName(item.job_name || item.job_id) }));
 }
@@ -80,38 +66,6 @@ export function setReadLocal(items: readonly InboxEntry[], ids: readonly string[
 export const unreadCount = (items: readonly InboxEntry[]) => items.filter((i) => i.unread).length;
 /** What すべて既読にする marks. */
 export const unreadIds = (items: readonly InboxEntry[]) => items.filter((i) => i.unread).map((i) => i.session_id);
-
-/** What a filter shows: the 対応待ち section, the results, and the line when a filter has nothing. */
-export function inboxView(
-  filter: InboxFilter,
-  items: readonly InboxEntry[],
-  approvals: readonly ApprovalCard[],
-  questions = 0,
-): { waiting: readonly ApprovalCard[]; results: readonly InboxEntry[]; nothing: string | null } {
-  if (filter === 'waiting') {
-    return { waiting: approvals, results: [], nothing: approvals.length + questions ? null : '対応待ちはありません' };
-  }
-  if (filter === 'unread') {
-    const results = items.filter((i) => i.unread);
-    return { waiting: [], results, nothing: results.length ? null : '未読はありません' };
-  }
-  return { waiting: approvals, results: items, nothing: null };
-}
-
-export const needsAttention = (items: readonly InboxEntry[], approvals: readonly unknown[]) =>
-  unreadCount(items) > 0 || approvals.length > 0;
-
-/** The filter pills: すべて / 対応待ち N / 未読 N (questions wait alongside approvals). */
-export function inboxFilterOptions(
-  items: readonly InboxEntry[],
-  approvals: readonly ApprovalCard[],
-  questions = 0,
-): { value: InboxFilter; label: string; count?: number }[] {
-  const counts = { waiting: approvals.length + questions, unread: unreadCount(items) };
-  return INBOX_FILTERS.map((f) => f.value === 'all'
-    ? { value: f.value, label: f.label }
-    : { value: f.value, label: f.label, count: counts[f.value] });
-}
 
 /** The same approval card (a refresh replaces its object, so identity is by its ids). */
 export function sameApproval(
@@ -164,6 +118,13 @@ export function preserveApprovalDetails(fresh: ApprovalCard, previous: ApprovalC
 export const findApproval = (approvals: readonly ApprovalCard[], card: ApprovalCard) =>
   approvals.find((a) => sameApproval(a, card) && a.command === card.command && a.description === card.description);
 
+/** The request as it stands now, or why an answer given on `shown` no longer counts: ticks belong to the jobs on screen. */
+export function standingApproval(approvals: readonly ApprovalCard[], shown: ApprovalCard, denying: boolean): ApprovalCard | 'gone' | 'changed' {
+  const card = findApproval(approvals, shown);
+  if (!card) return 'gone';
+  return denying || (!card.jobs_invalid && sameApprovalJobs(card.jobs, shown.jobs)) ? card : 'changed';
+}
+
 // session.active_list does not distinguish secrets from other server requests. Do not resume an
 // unidentified session to find out: the client would decline pending server requests on attach.
 type WaitingSession = { id: string; profile: string };
@@ -175,14 +136,17 @@ export function otherWaitingSessions(
     && !approvals.some(a => a.sessionId === id && a.profile === profile) && !isQuestion({ id, profile }));
 }
 
+/** What is left once `card` is answered: its session waits on nothing else, unless another approval of it does. */
+export function withoutAnswered(
+  { approvals, waiting }: { approvals: ApprovalCard[]; waiting: WaitingSession[] }, card: ApprovalCard,
+) {
+  const same = (profile: string, session: string) => profile === card.profile && session === card.sessionId;
+  const left = approvals.filter((a) => !same(a.profile, a.sessionId) || a.requestId !== card.requestId);
+  return { approvals: left, waiting: left.some((a) => same(a.profile, a.sessionId)) ? waiting : waiting.filter((s) => !same(s.profile, s.id)) };
+}
+
 /** Answering from the Inbox is refused while the test-mode read-only guard locks writes. */
 export function inboxAnswerBlocked(testProfileOnly: boolean, connected: boolean): string | null {
   if (testProfileOnly) return 'テストモードでは回答できません';
   return connected ? null : '回答できませんでした。接続を確かめてください。';
 }
-
-/** The 未読 n 件 / すべて既読 note on the results heading. */
-export const unreadText = (items: readonly InboxEntry[]) => {
-  const n = unreadCount(items);
-  return n ? `未読 ${n} 件` : 'すべて既読';
-};

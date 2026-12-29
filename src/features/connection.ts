@@ -38,7 +38,7 @@ export function authMethod(snap: Account): string {
 }
 
 export function signOutBody(snap: Account, switching = false): string {
-  const next = switching ? 'サインインの画面に戻ります。' : '会話や Agent はサーバーに残ります。';
+  const next = switching ? 'サインインの画面に戻ります。' : '会話やエージェントはサーバーに残ります。';
   if (snap.authMode === 'native-bearer') {
     return `${authMethod(snap)}\nこの端末のサインイン情報を消します。対応する Gateway では、このログインの終了も試みます。外部サービスからはサインアウトしません。\n${next}`;
   }

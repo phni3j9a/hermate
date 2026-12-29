@@ -92,7 +92,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
       ) : null}
 
       <Note icon="lock" style={{ marginTop: 16 }}>
-        {'ここでつないだプロバイダーのモデルを、\nチャットと Agent で選べます。\nキーはサーバーに保存され、端末には残りません。'}
+        {'ここでつないだプロバイダーのモデルを、\nチャットとエージェントで選べます。\nキーはサーバーに保存され、端末には残りません。'}
       </Note>
     </MockPage>
   );

@@ -5,6 +5,7 @@
 // from ConversationMessages / InputBar, with the recipient pill parked in its top row. Approval, continue, retry
 // and discard requests are white paper cards. Sending, roster guard, idempotent retry, uploads, search, reading
 // position, draft persistence, live member activity and tool details keep their existing behaviour.
+import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -31,6 +32,7 @@ import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { DayMark } from '../bots/chat-parts';
 import { ArtifactChips, ArtifactHost } from '../artifacts/Artifacts';
 import { safeName } from '../../hermes/artifacts/refs';
+import { ApprovalBody } from '../chat/thread/ApprovalBody';
 import { ToolRow } from '../chat/thread/TurnParts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { friendlyError, toolTitle } from '../chat/thread/format';
@@ -45,7 +47,7 @@ import {
 import { deviceIO, discard as discardFile } from '../chat/thread/pickers';
 import type { ToolPart } from '../chat/logic/thread';
 import { Fill } from '../chat/thread/Fill';
-import { FaceCluster, GroupIcon, LeadChip, MemberFace, RadioRow, useMemberTag } from './group-parts';
+import { FaceCluster, GroupIcon, LeadChip, MemberFace, RadioRow, useMemberTag, useRowOf } from './group-parts';
 import { actionCardCopy, groupSubtitle, mentionPrefix, recipientTargets, routingSummary, type RecipientTarget } from './group-view';
 import { useRoom } from './use-room';
 import { noteFirstRealSend } from '../notifications/first-push-offer';
@@ -58,6 +60,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     driver = state?.driver_status,
     { theme } = useTheme();
   const chatProfile = profile || (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
+  const focused = useIsFocused();
   const { text, setText, entry } = useDraft(`group:${groupId}`);
   const [to, setTo] = useState(''),
     [picker, setPicker] = useState(false),
@@ -113,6 +116,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const activeTarget = targets.find((t) => t.handle === to) ?? targets[0]!;
   const activeHandle = activeTarget.handle;
   const tagOf = useMemberTag();
+  const rowOf = useRowOf();
   const sendable = !!room && !blocked && !!(text.trim() || draft.items.length) && !draft.preparing && !busy;
   const canStop = !!room && !blocked && !busy;
   /** at-sign for 指名しない, users for 全員, else the member's face. */
@@ -155,14 +159,17 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
       </Tap>
     );
   }
-  async function run(fn: () => Promise<unknown>) {
-    if (busy) return;
+  /** Whether `fn` went through. */
+  async function run(fn: () => Promise<unknown>): Promise<boolean> {
+    if (busy) return false;
     setBusy(true);
     setFailure('');
     try {
       await fn();
+      return true;
     } catch (e) {
       setFailure(friendlyError(String(e)));
+      return false;
     } finally {
       setBusy(false);
       refresh();
@@ -218,64 +225,33 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     // paper qcard: who asks (face · name over the title), what it is about, then the inv / fill2 pills
     return (
       <View
-        key={index}
-        accessibilityLabel={a.kind === 'approval' ? '承認の依頼' : undefined}
+        key={a.kind === 'approval' ? a.request : index}
         style={{ borderRadius: 26, paddingTop: 19, paddingHorizontal: 20, paddingBottom: 16, backgroundColor: theme.surface, boxShadow: theme.elevSoft }}
       >
         {attempt ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 6 }}>
             <MemberFace member={member} size={30} box={24} />
             <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
-              {actorName}
+              {a.kind === 'approval' ? `${actorName}が許可を待っています` : actorName}
             </Text>
             {isLead(member, state?.context) ? <LeadChip /> : null}
           </View>
         ) : null}
         <Text accessibilityRole="header" style={{ fontSize: 19, ...fontStyle('700'), lineHeight: 27, color: theme.fg }}>
-          {copy.title}
+          {a.kind === 'approval' ? a.description || a.command || copy.title : copy.title}
         </Text>
         {copy.body ? (
           <Text style={{ marginTop: 6, ...fontStyle(), fontSize: 15, lineHeight: 25, color: theme.fg }}>{copy.body}</Text>
         ) : null}
         {a.kind === 'approval' ? (
-          a.preview ? (
-            <Text
-              selectable
-              style={{
-                marginTop: 10,
-                fontSize: 13,
-                lineHeight: 22,
-                ...fontStyle('400', true),
-                color: theme.fg,
-                backgroundColor: theme.codebg,
-                paddingVertical: 11,
-                paddingHorizontal: 14,
-                borderRadius: 14,
-                overflow: 'hidden',
-              }}
-            >
-              {a.preview}
-            </Text>
-          ) : (
-            <Text style={{ marginTop: 10, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>操作内容がありません</Text>
-          )
-        ) : null}
-        <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
-          {a.kind === 'approval' ? (
-            <>
-              <SecondaryButton
-                label="拒否"
-                disabled={busy || blocked || !a.deny}
-                onPress={() => run(() => api.approve(room!, a.attempt, a.request, 'deny'))}
-              />
-              {go('許可', !!(busy || blocked || !a.allow), () => run(() => api.approve(room!, a.attempt, a.request, 'once')))}
-            </>
-          ) : (
-            <View style={{ flex: 1, flexDirection: 'row' }}>
-              {a.kind === 'discard' ? <SecondaryButton label={label} icon="x" disabled={off} onPress={act} /> : go(label, off, act)}
-            </View>
-          )}
-        </View>
+          <ApprovalBody row={rowOf(member)} id={a.request} command={a.command} description={a.description} active={focused}
+            choices={blocked ? [] : [a.allow && 'once', a.deny && 'deny'].filter((c) => typeof c === 'string')}
+            onAnswer={(choice) => run(() => api.approve(room!, a.attempt, a.request, choice === 'once' ? 'once' : 'deny'))} />
+        ) : (
+          <View style={{ marginTop: 12, flexDirection: 'row' }}>
+            {a.kind === 'discard' ? <SecondaryButton label={label} icon="x" disabled={off} onPress={act} /> : go(label, off, act)}
+          </View>
+        )}
       </View>
     );
   }

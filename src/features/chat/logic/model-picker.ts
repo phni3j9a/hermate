@@ -1,14 +1,13 @@
 // Pure view helpers for the model picker (#229 Phase 5a): scope wording (conversation / Agent default / app
-// default), search, favourites at the top, provider sections behind 「ほかの N 件を表示」, supported 思考の深さ
-// pills and 「既定に合わせる」 reset targets. No React Native imports (bun poc/test-model-picker.ts).
+// default), search, provider sections with the hidden models behind 「他のモデルを表示」, supported 思考の深さ
+// pills and 「既定に戻す」 reset targets. No React Native imports (bun poc/test-model-picker.ts).
 import type { ModelOptionProvider } from '../../../hermes/vendor/gateway-contract.generated';
 import { matchesQuery } from '../../../hermes/connectors/connectors-format';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { effortLabels, shortModelName, toHermesEffort } from './api';
 import { clampEffortToModel } from './effort';
 import {
-  partitionProviderModels, sortModelsNewestFirst, sortProviders, usableModels,
-  type ModelCuration, type PopoverItem,
+  partitionProviderModels, sortModelsNewestFirst, sortProviders, type ModelCuration,
 } from './model-list';
 
 export type PickerScope = 'app' | 'bot' | 'session';
@@ -25,7 +24,7 @@ export type PickerScopeCopy =
   | { scope: 'bot'; title: string; subtitle: string; note: string; reset: PickerReset }
   | { scope: 'session'; title: string; subtitle: string; note: string; reset: PickerReset };
 
-/** The mock's PAGES.model title/subtitle and the footer that keeps the three scopes apart. */
+/** What the page says about the scope it writes: the conversation, the Agent's default or the app's default. */
 export function pickerScopeCopy(
   scope: PickerScope,
   opts: { agentName?: string; hasChatContext?: boolean } = {},
@@ -33,24 +32,25 @@ export function pickerScopeCopy(
   const name = (opts.agentName ?? '').trim() || 'エージェント';
   if (scope === 'app') {
     return {
-      scope, title: 'モデル', subtitle: '未設定のエージェントに使います',
-      note: '新しいチャットから使われます。途中で変えるには、画面上のモデル名をタップします。',
+      scope, title: 'モデル', subtitle: '個別に選んでいないエージェントに使います',
+      note: 'モデルは、アプリの既定、エージェントの既定、会話の順に決まり、後ろのものほど優先されます。',
       reset: null,
     };
   }
   if (scope === 'bot') {
     return {
-      scope, title: 'モデル', subtitle: `${name}の、すべての新しい会話に使います`,
+      scope, title: 'モデル',
+      subtitle: opts.hasChatContext ? `${name}との会話` : `${name}の既定。メインチャットと、これから作る会話に使います`,
       note: opts.hasChatContext
-        ? 'Agent の既定モデルです。この画面の変更は会話単位ではなく、メインチャットもこの既定に従います。'
-        : 'Agent の既定モデルです。メインチャットはこの既定に従い、既存のサイドチャットはそれぞれのモデルのままです。',
-      reset: { kind: 'app-default', label: 'アプリの既定に合わせる' },
+        ? `${name}の既定を変えます。メインチャットと、これから作る会話に使います。ほかのサイドチャットは、それぞれのモデルのままです。`
+        : 'すでにあるサイドチャットは、それぞれのモデルのままです。',
+      reset: { kind: 'app-default', label: 'アプリの既定に戻す' },
     };
   }
   return {
-    scope, title: 'モデル', subtitle: 'この会話だけに使います',
-    note: 'このチャットの次の返信から使われます。エージェントの既定は変わりません。',
-    reset: { kind: 'session-default', label: `${name}の既定に合わせる` },
+    scope, title: 'モデル', subtitle: `${name}との会話`,
+    note: `次の返信から使います。${name}の既定は変わりません。`,
+    reset: { kind: 'session-default', label: `${name}の既定に戻す` },
   };
 }
 
@@ -85,18 +85,17 @@ export interface PickerGroup {
   provider: ModelOptionProvider;
   /** Rows shown now (all matches while searching, else the partition's visible rows). */
   visible: string[];
-  /** Rows still behind 「ほかの N 件を表示」 (empty while searching or expanded). */
+  /** Rows still behind 「他のモデルを表示」 (empty while searching or expanded). */
   hidden: string[];
   rest: number;
 }
 
 export interface PickerView {
-  favorites: PopoverItem[];
   groups: PickerGroup[];
   emptySearch: boolean;
 }
 
-/** The provider list with the starred models at the top. A search looks through every model of every provider
+/** The provider list. The models in `keep` (the one in use) stay listed even when they are hidden. A search looks through every model of every provider
  *  (hidden / long-list collapsed rows too); without a search the existing hidden/featured partition applies. */
 export function buildPickerView(input: {
   providers: readonly ModelOptionProvider[];
@@ -104,9 +103,9 @@ export function buildPickerView(input: {
   query?: string;
   expanded?: readonly string[];
   currentProvider?: string | null;
+  keep?: readonly (ModelChoice | null | undefined)[];
 }): PickerView {
   const prefs: ModelCuration = {
-    favoriteModels: input.prefs?.favoriteModels ?? [],
     hiddenModels: input.prefs?.hiddenModels ?? [],
     hiddenProviders: input.prefs?.hiddenProviders ?? [],
   };
@@ -123,7 +122,17 @@ export function buildPickerView(input: {
     });
   } else {
     const expanded = new Set(input.expanded ?? []);
-    const parts = ordered.map((provider) => ({ provider, ...partitionProviderModels(provider, prefs) }));
+    const parts = ordered.map((provider) => {
+      const part = partitionProviderModels(provider, prefs);
+      const keep = part.hidden.filter((m) => input.keep?.some((k) => k?.provider === provider.slug && k.model === m));
+      if (!keep.length) return { provider, ...part };
+      const shown = new Set([...part.visible, ...keep]);
+      return {
+        provider, providerHidden: false,
+        visible: sortModelsNewestFirst(provider.models ?? []).filter((m) => shown.has(m)),
+        hidden: part.hidden.filter((m) => !shown.has(m)),
+      };
+    });
     parts.sort((a, b) => Number(a.providerHidden) - Number(b.providerHidden)); // stable: empty providers last
     groups = parts.map((part) => {
       const open = expanded.has(part.provider.slug);
@@ -136,13 +145,7 @@ export function buildPickerView(input: {
       };
     });
   }
-  const bySlug = new Map(listed.map((p) => [p.slug, p]));
-  const favorites = q ? [] : prefs.favoriteModels.flatMap((ref): PopoverItem[] => {
-    const provider = bySlug.get(ref.provider);
-    if (!provider || provider.authenticated === false || !usableModels(provider).includes(ref.model)) return [];
-    return [{ model: ref.model, provider: ref.provider, providerName: provider.name }];
-  });
-  return { favorites, groups, emptySearch: !!q && groups.length === 0 };
+  return { groups, emptySearch: !!q && groups.length === 0 };
 }
 
 // ---- 思考の深さ (only the levels the effective model takes) ----
@@ -188,7 +191,7 @@ export function resolveEffortState(input: ResolveEffortInput): EffortState {
   return { kind: 'ready', options, selected: clampEffortToModel(input.current, input.allowed, input.model) };
 }
 
-// ---- 「既定に合わせる」 ----
+// ---- 「既定に戻す」 ----
 
 export type ResetCheck =
   | { kind: 'ready'; target: ModelChoice }

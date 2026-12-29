@@ -2,14 +2,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 import { currentAccount, onAccountChange } from './account-data';
-import {
-  DEFAULT_HUB_CARD_ORDER, DEFAULT_PINNED_TABS, normalizeHubCardOrder, normalizePinnedTabs,
-  type FeatureId, type HubSectionId,
-} from '../navigation/hub-layout';
+import { sanitizeGauges, type GaugeRef } from '../features/rate-limits/gauges';
 import type { ThemeMode } from '../theme/tokens';
 import { sanitizeRefs, toggleRef, type ModelRef } from './model-ref';
 
-export { isFavoriteModel, isHiddenModel, modelRefKey, type ModelRef } from './model-ref';
+export { isHiddenModel, modelRefKey, type ModelRef } from './model-ref';
 
 /** The four coarse levels; Settings labels this one (`defaultReasoningLevel` holds the exact choice). */
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
@@ -21,14 +18,18 @@ export type ReasoningLevel = (typeof REASONING_LEVELS)[number];
 export const coarseEffort = (l: ReasoningLevel): ReasoningEffort =>
   l === 'minimal' ? 'low' : l === 'xhigh' || l === 'max' || l === 'ultra' ? 'high' : l;
 
+/** How Team is drawn: the moving bodies, or the light list. */
+export type TeamView = 'body' | 'list';
+
 export interface Prefs {
-  pinnedTabs: FeatureId[];
-  hubCardOrder: HubSectionId[];
   onboardingSeen: boolean;
   /** First-run team hint / first-ask push offer, each consumed once by the app screens. */
   firstAskTipPending: boolean;
   firstPushOfferPending: boolean;
   themeMode: ThemeMode;
+  teamView: TeamView;
+  /** The usage gauges 管理 shows; null = never chosen (the two lowest of the provider in use). */
+  hubGauges: GaugeRef[] | null;
   /** Hermes model id; null = the server's default. */
   defaultModel: string | null;
   defaultReasoningEffort: ReasoningEffort;
@@ -39,42 +40,40 @@ export interface Prefs {
   pushPreviewEnabled: boolean;
   /** Open the chat's live panel automatically when the agent starts Computer Use or the built-in browser. */
   liveAutoOpen: boolean;
-  /** ★ models, in the order the model popover shows them. */
-  favoriteModels: ModelRef[];
-  /** Models kept under 「ほかの N 件を表示」 in the model picker. */
+  /** Models kept under 「他のモデルを表示」 in the model picker. */
   hiddenModels: ModelRef[];
   /** Provider slugs whose models are all kept there. */
   hiddenProviders: string[];
 }
 
-const defaultNavLayout = () => ({ pinnedTabs: [...DEFAULT_PINNED_TABS], hubCardOrder: [...DEFAULT_HUB_CARD_ORDER] });
-
 export const DEFAULT_PREFS: Prefs = {
-  ...defaultNavLayout(),
   onboardingSeen: false,
   firstAskTipPending: false,
   firstPushOfferPending: false,
   themeMode: 'system',
+  teamView: 'body',
+  hubGauges: null,
   defaultModel: null,
   defaultReasoningEffort: 'medium',
   defaultReasoningLevel: null,
   notifications: { reply: true, ask: true, routine: true },
   pushPreviewEnabled: true,
   liveAutoOpen: true,
-  favoriteModels: [],
   hiddenModels: [],
   hiddenProviders: [],
 };
 
 const KEY = 'hermate.prefs.v1';
-const freshPrefs = (): Prefs => ({ ...DEFAULT_PREFS, ...defaultNavLayout() });
+/** Settings older versions saved: the relay address, the tab / 管理 layout and the ★ models. */
+const RETIRED = ['pushRelayUrl', 'pinnedTabs', 'hubCardOrder', 'favoriteModels'];
+const freshPrefs = (): Prefs => ({ ...DEFAULT_PREFS });
 let current = freshPrefs();
 let loaded: Promise<Prefs> | null = null;
 const listeners = new Set<() => void>();
 
 let demoPrefs = freshPrefs();
 onAccountChange(() => {
-  demoPrefs = { ...freshPrefs(), themeMode: current.themeMode };
+  demoPrefs = { ...freshPrefs(), themeMode: current.themeMode, teamView: current.teamView };
   for (const l of listeners) l();
 });
 
@@ -93,20 +92,19 @@ export function loadPrefs(): Promise<Prefs> {
         const v = raw ? JSON.parse(raw) : null;
         if (v && typeof v === 'object') {
           saved = { ...v };
-          delete (saved as { pushRelayUrl?: unknown }).pushRelayUrl; // old per-relay setting: the relay is fixed now
+          for (const key of RETIRED) delete (saved as Record<string, unknown>)[key];
         }
       } catch {} // a corrupt copy is replaced by the next update
       set({
         ...DEFAULT_PREFS,
         ...saved,
-        pinnedTabs: normalizePinnedTabs(saved.pinnedTabs),
-        hubCardOrder: normalizeHubCardOrder(saved.hubCardOrder),
+        teamView: saved.teamView === 'list' ? 'list' : 'body',
+        hubGauges: sanitizeGauges(saved.hubGauges),
         onboardingSeen: saved.onboardingSeen === true,
         firstAskTipPending: saved.firstAskTipPending === true,
         firstPushOfferPending: saved.firstPushOfferPending === true,
         liveAutoOpen: saved.liveAutoOpen !== false,
         notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
-        favoriteModels: sanitizeRefs(saved.favoriteModels),
         hiddenModels: sanitizeRefs(saved.hiddenModels),
         hiddenProviders: Array.isArray(saved.hiddenProviders)
           ? [...new Set(saved.hiddenProviders.filter((s): s is string => typeof s === 'string' && !!s))] : [],
@@ -120,18 +118,14 @@ export function loadPrefs(): Promise<Prefs> {
   return loaded.then(() => current);
 }
 
-type PrefsPatch = Partial<Omit<Prefs, 'notifications' | 'pinnedTabs' | 'hubCardOrder'>> & {
+type PrefsPatch = Partial<Omit<Prefs, 'notifications'>> & {
   notifications?: Partial<Prefs['notifications']>;
-  pinnedTabs?: readonly FeatureId[];
-  hubCardOrder?: readonly HubSectionId[];
 };
 
 function mergePrefs(prefs: Prefs, patch: PrefsPatch): Prefs {
   return {
     ...prefs,
     ...patch,
-    pinnedTabs: 'pinnedTabs' in patch ? normalizePinnedTabs(patch.pinnedTabs) : prefs.pinnedTabs,
-    hubCardOrder: 'hubCardOrder' in patch ? normalizeHubCardOrder(patch.hubCardOrder) : prefs.hubCardOrder,
     notifications: { ...prefs.notifications, ...patch.notifications },
   };
 }
@@ -199,11 +193,7 @@ export async function enableDemoFirstRunTip(): Promise<void> {
   await updatePrefs((p) => (p.firstAskTipPending ? {} : { firstAskTipPending: true }));
 }
 
-export const setPinnedTabs = (next: readonly FeatureId[]) => updatePrefs(() => ({ pinnedTabs: next }));
-export const setHubCardOrder = (next: readonly HubSectionId[]) => updatePrefs(() => ({ hubCardOrder: next }));
-export const resetNavLayout = () => updatePrefs(defaultNavLayout);
-
-export const toggleFavoriteModel = (r: ModelRef) => updatePrefs((p) => ({ favoriteModels: toggleRef(p.favoriteModels, r) }));
+export const setTeamView = (teamView: TeamView) => updatePrefs({ teamView });
 
 export const toggleHiddenModel = (r: ModelRef) => updatePrefs((p) => ({ hiddenModels: toggleRef(p.hiddenModels, r) }));
 

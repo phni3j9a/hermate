@@ -13,7 +13,7 @@ import { useBot } from './use-bot';
 
 const EMPTY = {
   title: 'まだ内容がありません',
-  body: 'この Agent の話し方や\n作業の進め方を書けます。',
+  body: 'このエージェントの話し方や\n作業の進め方を書けます。',
 };
 
 export function BotSoulScreen({ navigation, route }: RootScreenProps<'BotSoul'>) {

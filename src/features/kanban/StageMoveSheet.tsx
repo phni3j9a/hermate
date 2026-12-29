@@ -142,10 +142,10 @@ export function StageMoveSheet({
   };
 
   const headings: Record<string, string> = {
-    scheduled: '開始日時', blocked: 'ブロックの理由', done: '完了メモ', todo: 'Todo に戻す',
+    scheduled: '開始日時', blocked: '止めて、対応を待つ', done: '完了メモ', todo: '先行待ちに戻す',
   };
   const labels: Record<string, string> = {
-    scheduled: 'スケジュールする', blocked: 'ブロックする', done: '完了にする',
+    scheduled: '予約する', blocked: '対応待ちにする', done: '完了にする',
   };
   const noteStyle = { ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg } as const;
   const chosenNote = chosen ? moveDestinationNote(workflow, task.status, chosen) : null;
@@ -185,7 +185,7 @@ export function StageMoveSheet({
                         workflow={workflow}
                         disabled={busy !== null}
                         busy={busy === to}
-                        note={destinationNote ? `${destinationNote}（先行タスクが未完了なら Todo のままです）` : undefined}
+                        note={destinationNote ? `${destinationNote}（先行タスクが未完了なら、先行待ちのままです）` : undefined}
                         onPress={() => pick(to)}
                       />
                     );
@@ -194,7 +194,7 @@ export function StageMoveSheet({
                 <View style={{ marginTop: 8 }}>
                   <Note icon="info">
                     {fromReview && candidates.includes('todo')
-                      ? 'レビューから Todo に戻すと、未完了の先行タスクがなければ Ready になります。'
+                      ? 'レビュー中から先行待ちに戻すと、未完了の先行タスクがなければ開始待ちになります。'
                       : '移動先は、このタスクで許可されたステージだけです。'}
                   </Note>
                 </View>
@@ -225,7 +225,7 @@ export function StageMoveSheet({
                     <AppIcon name="info" size={17} strokeWidth={2} color={theme.fg2} />
                   </View>
                   <Text style={{ flex: 1, ...noteStyle }}>
-                    {`${chosenNote ?? '未完了の先行タスクがなければ Ready に戻ります'}。先行タスクが未完了なら Todo のままです。`}
+                    {`${chosenNote ?? '未完了の先行タスクがなければ、開始待ちになります'}。先行タスクが未完了なら、先行待ちのままです。`}
                   </Text>
                 </View>
               ) : null}

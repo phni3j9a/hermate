@@ -25,6 +25,9 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { RootScreenProps } from '../../navigation/types';
 import { usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
+import { useModelOptions } from '../chat/hooks/useModelOptions';
+import { shortModelName } from '../chat/logic/api';
+import { buildPopoverModels } from '../chat/logic/model-list';
 import { FormLabel, deliverParts, EditField, InlineClock, NumberField, NumberUnitField, partLabel, SchedulePills, SmallField, WeekdayRow, FormNote } from './edit-parts';
 import { AlertLine, DetailFold, Loading, nextText, useBotName, WideButton } from './parts';
 import { useRoutineEdit } from './use-routine-edit';
@@ -113,6 +116,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   const visibleProfiles = testMode ? profiles.filter((p) => p.name === TEST_PROFILE) : profiles;
   const profile = editing || copying ? routeProfile : routineScope(pickedProfile ?? visibleProfiles[0]?.name);
   const bot = nameOf(profile);
+  const models = useModelOptions(undefined, profile);
   const owner = profile ? profiles.find((p) => p.name === profile) ?? { name: profile, path: '' } : undefined;
 
   const [name, setName] = useState('');
@@ -319,8 +323,8 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   const tzItems = extra.timezone && !TZ_PRESETS.some((o) => o.value === extra.timezone)
     ? [TZ_PRESETS[0], { value: extra.timezone, label: extra.timezone }, ...TZ_PRESETS.slice(1)]
     : [...TZ_PRESETS];
-  const favoriteModels = [...new Set(prefs.favoriteModels.map((r) => r.model))];
-  const modelList = favoriteModels.map((m) => ({ value: m, label: m }));
+  // the newest models of the provider this agent uses; anything else goes in the field below
+  const modelList = buildPopoverModels(models, models, prefs).items.map((m) => ({ value: m.model, label: shortModelName(m.model) }));
   const modelItems = [
     { value: '', label: '担当のまま' },
     ...(extra.model && !modelList.some((o) => o.value === extra.model) ? [{ value: extra.model, label: extra.model }] : []),

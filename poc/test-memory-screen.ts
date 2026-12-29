@@ -111,12 +111,8 @@ mock.module('../src/hermes/bots/memory-api', () => {
     memoryDeleteKind: (id: string) => (id.startsWith('memory:') ? 'memory' : 'skill'),
   };
 });
-mock.module('../src/navigation/hub-layout', () => ({
-  featureLink: (_pinned: unknown, _feature: unknown, link: unknown) => link,
-}));
-mock.module('../src/storage/prefs-store', () => ({
-  getPrefs: () => ({ pinnedTabs: ['home'] }),
-}));
+mock.module('../src/navigation/tabs', () => ({ homeLink: (link: unknown) => link }));
+mock.module('../src/storage/prefs-store', () => ({ getPrefs: () => ({}) }));
 mock.module('../src/features/memory/starmap/StarMap', () => ({ StarMap: 'StarMap' }));
 mock.module('../src/features/memory/starmap/ShareControls', () => ({ ShareSheet: 'ShareSheet' }));
 mock.module('expo-clipboard', () => ({ setStringAsync: async () => {} }));

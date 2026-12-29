@@ -74,8 +74,9 @@ mock.module('../src/components/motion', () => ({ SPRING_SNAPPY: {} }));
 mock.module('../src/features/rate-limits/UsageLimitsSection', () => ({ UsageLimitsSection: 'UsageLimitsSection' }));
 mock.module('../src/features/chat/thread/Icon', () => ({ Icon: 'Icon' }));
 mock.module('../src/features/chat/parts', () => ({
-  ChatIcon: 'ChatIcon', PopRow: 'PopRow', RoundRow: 'RoundRow', StarToggle: 'StarToggle', useSettled: (loading: boolean) => !loading,
+  ChatIcon: 'ChatIcon', PopRow: 'PopRow', RoundRow: 'RoundRow', useSettled: (loading: boolean) => !loading,
 }));
+mock.module('../src/features/connectors/parts', () => ({ SearchField: 'SearchField' }));
 mock.module('../src/features/artifacts/files', () => ({ saveLocal: async () => {} }));
 const menuOptions = {
   providers: [{
@@ -88,11 +89,10 @@ mock.module('../src/features/chat/hooks/useModelOptions', () => ({
   useModelOptions: () => ({ ...menuOptions, ready: true, loading: false, error: null, refresh: async () => {}, refreshAfterBotSave: async () => [] }),
 }));
 mock.module('../src/storage/prefs-store', () => ({
-  usePrefs: () => ({ favoriteModels: [], hiddenModels: [], hiddenProviders: [] }),
-  isFavoriteModel: () => false,
+  usePrefs: () => ({ hiddenModels: [], hiddenProviders: [] }),
 }));
 mock.module('../src/features/chat/default-model', () => ({ saveDefaultModel: async () => ({ ok: true }) }));
-mock.module('../src/features/chat/ModelControlsCard', () => ({ ModelControlsCard: 'ModelControlsCard' }));
+mock.module('../src/features/chat/FastRow', () => ({ FastRow: 'FastRow' }));
 mock.module('../src/features/chat/thread/ChatBanner', () => ({ InlineNotice: 'InlineNotice' }));
 const fakeWrites: [string, any][] = [];
 const fakeClient = {
@@ -298,7 +298,7 @@ const textOf = (tree: any, value: string) => walk(tree).find((n) => n.type === '
   const allowed = modelEfforts(menuOptions as never, 'luna-mini', 'moon');
   assert.deepEqual(pill.props.options.map((o: any) => [o.value, o.label]),
     allowed.map((l) => [l, effortLabels[toHermesEffort(l)]]));
-  assert.ok(byType(tree, 'TextField').length >= 1, 'search field rendered in the same paper');
+  assert.ok(byType(tree, 'SearchField').length >= 1, 'search field rendered in the same paper');
   assert.ok(byType(tree, 'PressableRow').some((r) => r.props.accessibilityRole === 'radio' && r.props.accessibilityLabel?.includes('luna-mini')),
     'flat model rows rendered in the same paper');
   // Changing 思考の深さ writes only reasoning, never the model.

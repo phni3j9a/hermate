@@ -285,24 +285,24 @@ assert.equal(openTaskCount({ ready: NaN, todo: -1 }), 0);
 
 const parents = new KanbanConflict("Cannot move to 'ready': blocked by parent(s) not done — '親タスク' (t_p1, status=todo), 'もう一つ' (t_p2, status=review)");
 assert.equal(conflictText(parents.conflict, DEFAULT_WORKFLOW),
-  '「Ready」へ移動できません。親タスクが未完了です。\n'
-  + '・親タスク（ID: t_p1、状態: Todo）\n'
-  + '・もう一つ（ID: t_p2、状態: レビュー）');
+  '「開始待ち」へ移動できません。親タスクが未完了です。\n'
+  + '・親タスク（ID: t_p1、状態: 先行待ち）\n'
+  + '・もう一つ（ID: t_p2、状態: レビュー中）');
 const unsatisfied = new KanbanConflict("cannot move t_c1 to 'done': unsatisfied parent dependencies: t_p1 (ready); complete the parents first (done or archived)");
 assert.equal(conflictText(unsatisfied.conflict, DEFAULT_WORKFLOW),
-  '「完了」へ移動できません。依存する親タスクが未完了です。\n・ID: t_p1（状態: Ready）');
+  '「完了」へ移動できません。依存する親タスクが未完了です。\n・ID: t_p1（状態: 開始待ち）');
 const transition = new KanbanConflict("status transition to 'blocked' not valid from current state");
-assert.equal(conflictText(transition.conflict, DEFAULT_WORKFLOW), '「ブロック」へは現在の状態から移動できません。');
+assert.equal(conflictText(transition.conflict, DEFAULT_WORKFLOW), '「対応待ち」へは現在の状態から移動できません。');
 const reassign = new KanbanConflict('cannot reassign t_r1: currently running (claimed). Wait.');
 assert.equal(conflictText(reassign.conflict, DEFAULT_WORKFLOW), '実行中のタスクの担当は変更できません。');
 const unknown = new KanbanConflict('something odd');
 assert.equal(conflictText(unknown.conflict, DEFAULT_WORKFLOW), '操作できませんでした。something odd');
 const apostrophe = new KanbanConflict(`Cannot move to 'ready': blocked by parent(s) not done — "Alice's Task" (t_p1, status=todo)`);
 assert.equal(conflictText(apostrophe.conflict, DEFAULT_WORKFLOW),
-  '「Ready」へ移動できません。親タスクが未完了です。\n・Alice\'s Task（ID: t_p1、状態: Todo）');
+  '「開始待ち」へ移動できません。親タスクが未完了です。\n・Alice\'s Task（ID: t_p1、状態: 先行待ち）');
 const unparsedParents = new KanbanConflict("Cannot move to 'ready': blocked by parent(s) not done — ???");
 assert.equal(conflictText(unparsedParents.conflict, DEFAULT_WORKFLOW),
-  "「Ready」へ移動できません。親タスクが未完了です。\nCannot move to 'ready': blocked by parent(s) not done — ???",
+  "「開始待ち」へ移動できません。親タスクが未完了です。\nCannot move to 'ready': blocked by parent(s) not done — ???",
   'unparseable blockers still show the raw server detail');
 const unparsedUnsat = new KanbanConflict("cannot move t_c1 to 'done': unsatisfied parent dependencies: ???; complete the parents first (done or archived)");
 assert.match(conflictText(unparsedUnsat.conflict, DEFAULT_WORKFLOW), /unsatisfied parent dependencies: \?\?\?/);
@@ -324,13 +324,13 @@ assert.equal(describeKanbanFailure(null, DEFAULT_WORKFLOW), '操作できませ�
 // outcome toast follows the status the server actually returned.
 assert.equal(requeueRetryBlockedReason('blocked', DEFAULT_WORKFLOW), null);
 assert.equal(requeueRetryBlockedReason('review', DEFAULT_WORKFLOW), null);
-assert.match(requeueRetryBlockedReason('running', DEFAULT_WORKFLOW) ?? '', /実行中.*再キューできません/);
-assert.match(requeueRetryBlockedReason('ready', DEFAULT_WORKFLOW) ?? '', /Ready.*再キューできません/);
-assert.equal(requeueOutcomeMessage('ready', DEFAULT_WORKFLOW, { commented: true }), 'コメントを投稿して再キューしました');
-assert.equal(requeueOutcomeMessage('todo', DEFAULT_WORKFLOW, { commented: true }), '依存待ちのため todo に戻しました');
-assert.equal(requeueOutcomeMessage('ready', DEFAULT_WORKFLOW), '再キューしました');
-assert.equal(requeueOutcomeMessage('todo', DEFAULT_WORKFLOW), '依存待ちのため todo に戻しました');
-assert.equal(requeueOutcomeMessage('review', DEFAULT_WORKFLOW), 'レビューに戻しました');
+assert.match(requeueRetryBlockedReason('running', DEFAULT_WORKFLOW) ?? '', /実行中.*開始待ちに戻せません/);
+assert.match(requeueRetryBlockedReason('ready', DEFAULT_WORKFLOW) ?? '', /開始待ちになったため、開始待ちに戻せません/);
+assert.equal(requeueOutcomeMessage('ready', DEFAULT_WORKFLOW, { commented: true }), '返信しました。順番に再開します');
+assert.equal(requeueOutcomeMessage('todo', DEFAULT_WORKFLOW, { commented: true }), '先行タスクが終わるまで、先行待ちに戻しました');
+assert.equal(requeueOutcomeMessage('ready', DEFAULT_WORKFLOW), '開始待ちに戻しました');
+assert.equal(requeueOutcomeMessage('todo', DEFAULT_WORKFLOW), '先行タスクが終わるまで、先行待ちに戻しました');
+assert.equal(requeueOutcomeMessage('review', DEFAULT_WORKFLOW), 'レビュー中に戻しました');
 
 
 assert.equal(kanbanSyncActive(true, 'active'), true);

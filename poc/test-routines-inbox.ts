@@ -12,8 +12,8 @@ import {
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
 import { answerApproval, fetchApprovals, fetchInbox, inboxProfiles, setInboxRead } from '../src/features/notifications/inbox-api';
 import {
-  approvalKey, approvalWhere, findApproval, inboxAnswerBlocked, inboxFilterOptions, inboxView, needsAttention,
-  otherWaitingSessions, overlayWrites, sameApproval, setReadLocal, toEntries, unreadCount, unreadIds, unreadText,
+  approvalKey, findApproval, inboxAnswerBlocked, otherWaitingSessions, overlayWrites, sameApproval, setReadLocal, toEntries,
+  unreadCount, unreadIds,
 } from '../src/features/notifications/inbox-model';
 
 // The mocks' "today": Wednesday 2026-12-09, noon local time.
@@ -316,22 +316,7 @@ assert.equal(items[0].title, '朝のブリーフィング');
 assert.equal(items[0].bot, 'hermate-test');
 assert.equal(items[3].title, 'j4', 'falls back to the job id');
 assert.equal(unreadCount(items), 2);
-assert.equal(unreadText(items), '未読 2 件');
 const card = { sessionId: 's2', profile: TEST_PROFILE, requestId: 'r1', command: 'rm -rf build', description: 'delete', choices: ['once', 'deny'], routine: true, bot: 'hermate-test', title: '定期テスト', since: 0 };
-assert.equal(approvalWhere(card, 'テスト'), 'ルーティン「定期テスト」の途中で止まっています');
-assert.equal(approvalWhere({ routine: false, title: 'チャット' }, 'コハル'), 'コハルのチャットで止まっています');
-assert.equal(approvalWhere({ routine: false, title: '旅行の計画' }, 'コハル'), 'チャット「旅行の計画」で止まっています');
-assert.deepEqual(inboxView('all', items, [card]), { waiting: [card], results: items, nothing: null });
-assert.deepEqual(inboxView('unread', items, [card]), { waiting: [], results: [items[0], items[2]], nothing: null });
-assert.deepEqual(inboxView('waiting', items, [card]), { waiting: [card], results: [], nothing: null });
-assert.equal(inboxView('waiting', items, []).nothing, '対応待ちはありません');
-assert.equal(inboxView('waiting', items, [], 1).nothing, null, 'a Bot question also fills 対応待ち');
-assert.deepEqual(inboxFilterOptions(items, [card], 1), [
-  { value: 'all', label: 'すべて' },
-  { value: 'waiting', label: '対応待ち', count: 2 },
-  { value: 'unread', label: '未読', count: 2 },
-]);
-assert.deepEqual(inboxFilterOptions([], [], 0).map((f) => f.count), [undefined, 0, 0]);
 const cardKey = approvalKey(card);
 assert.equal(approvalKey({ ...card, requestId: 'r2' }) === cardKey, false, 'a request id separates cards');
 assert.equal(approvalKey({ ...card, profile: 'other' }), `other\0s2\0r1`);
@@ -348,19 +333,13 @@ assert.equal(inboxAnswerBlocked(true, true), 'テストモードでは回答で�
 assert.equal(inboxAnswerBlocked(true, false), 'テストモードでは回答できません');
 assert.equal(inboxAnswerBlocked(false, false), '回答できませんでした。接続を確かめてください。');
 assert.equal(inboxAnswerBlocked(false, true), null);
-assert.equal(needsAttention(items, []), true);
-assert.equal(needsAttention(setReadLocal(items, unreadIds(items), true), []), false);
-assert.equal(needsAttention(setReadLocal(items, unreadIds(items), true), [card]), true);
 
-// mark one read, then everything: the filters and counts follow
+// mark one read, then everything: the counts follow
 const one = setReadLocal(items, ['s1'], true);
 assert.equal(unreadCount(one), 1);
-assert.deepEqual(inboxView('unread', one, []).results.map((i) => i.session_id), ['s3']);
 assert.deepEqual(unreadIds(one), ['s3']);
 const all = setReadLocal(one, unreadIds(one), true);
 assert.equal(unreadCount(all), 0);
-assert.equal(unreadText(all), 'すべて既読');
-assert.equal(inboxView('unread', all, []).nothing, '未読はありません');
 assert.equal(setReadLocal(all, ['s1'], true)[0], all[0], 'no change keeps the row');
 assert.equal(unreadCount(setReadLocal(all, ['s4'], false)), 1, 'marking unread works too');
 

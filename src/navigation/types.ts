@@ -4,7 +4,6 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { WelcomePose } from '../features/agent-world/gate-scenes';
-import type { InboxOpen } from '../hermes/push/deep-link';
 import type { VaultKind } from '../hermes/vendor/gateway-contract.generated';
 
 export type BotsStackParamList = {
@@ -13,33 +12,17 @@ export type BotsStackParamList = {
   Group: { groupId: string; profile?: string };
 };
 
-type InboxParams = { profile?: string; open?: InboxOpen } | undefined;
-
-export type HubStackParamList = {
-  HubHome: undefined;
-  HubTeam: NavigatorScreenParams<BotsStackParamList> | undefined;
-  HubToday: undefined;
-  HubBoard: undefined;
-  HubInbox: InboxParams;
-  HubConnect: undefined;
-  HubLimits: undefined;
-  HubSetup: undefined;
-};
-
 export type MainTabParamList = {
   HomeTab: NavigatorScreenParams<BotsStackParamList> | undefined;
   TodayTab: undefined;
   BoardTab: undefined;
-  InboxTab: InboxParams;
-  ConnectTab: undefined;
-  LimitsTab: undefined;
-  SetupTab: undefined;
-  Hub: NavigatorScreenParams<HubStackParamList> | undefined;
+  /** 管理: usage, connectors, the vault, models and every setting on one page. */
+  Hub: undefined;
 };
 
 /** Chat context carried by a ModelPicker opened from /model inside an Agent chat (main or side).
- *  `draft` means the chat has no session yet; BotDetail / Settings / BotEdit pass no context, so they
- *  never show the chat-scoped Fast/Approve card. */
+ *  `draft` means the chat has no session yet; BotDetail / 管理 / BotEdit pass no context, so they
+ *  never show 使う範囲 or the chat's 高速化. */
 export type ModelPickerChatContext = { profile: string; sessionId?: string | null; draft?: boolean };
 
 type BoardPageParams = { board: string; profile?: string; assignee?: string };
@@ -75,7 +58,6 @@ export type RootStackParamList = {
   RoutineDetail: { jobId: string; profile?: string };
   RoutineRuns: { jobId: string; profile?: string; focusAt?: number; previous?: boolean };
   RoutineRun: { jobId: string; runId: string; profile?: string };
-  Inbox: InboxParams;
   // Kanban (Phase 1). Kanban without params lists every board; a profile/assignee
   // opens the board filtered to that Agent (`assignee` wins over `profile`).
   Kanban: { profile?: string; assignee?: string } | undefined;
@@ -87,17 +69,14 @@ export type RootStackParamList = {
   BoardDiagnostics: BoardPageParams;
   Orchestration: BoardPageParams;
   // Settings
-  Settings: undefined;
   LockSettings: undefined;
   Server: undefined;
   About: undefined;
-  // Navigation and tab bar editing (tab-only)
-  HubReorder: undefined;
-  TabBarEditor: undefined;
   // 2A Push (D-Push)
   Push: undefined;
   // 2C-1 Connectors & MCP
-  // category: open on one catalog category (the Connectors tab's section headers)
+  Connectors: undefined;
+  // category: open on one catalog category (the connectors page's section headers)
   Catalog: { profile?: string; category?: string } | undefined;
   AppDetail: { slug: string; profile?: string };
   McpAdd: { profile?: string } | undefined;
@@ -120,10 +99,6 @@ export type RootScreenProps<K extends keyof RootStackParamList> = NativeStackScr
 export type MainTabScreenProps<K extends keyof MainTabParamList> = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, K>,
   NativeStackScreenProps<RootStackParamList>
->;
-
-export type HubStackScreenProps<K extends keyof HubStackParamList> = CompositeScreenProps<
-  NativeStackScreenProps<HubStackParamList, K>, MainTabScreenProps<'Hub'>
 >;
 
 export type BotsStackScreenProps<K extends keyof BotsStackParamList> = CompositeScreenProps<

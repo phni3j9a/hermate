@@ -3,7 +3,7 @@ import type { ToolPart } from '../../features/chat/logic/thread';
 import type { Attempt, ManifestEntry } from './groups-api';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-export const memberName = (m?: RoomMember) => m?.display_name || m?.handle || m?.profile || m?.member_id || 'Agent';
+export const memberName = (m?: RoomMember) => m?.display_name || m?.handle || m?.profile || m?.member_id || 'エージェント';
 export const isLead = (m?: RoomMember, ctx?: RoomContext | null) =>
   !!m?.member_id && ctx?.routing === 'lead' && ctx.lead_member_id === m.member_id;
 export const routingLabel = (routing: RoomContext['routing'], member?: RoomMember) =>
@@ -98,7 +98,7 @@ export function timeline(events: RoomEvent[], members: RoomMember[]) {
 export type Action =
   | { kind: 'continue'; discussion: string }
   | { kind: 'retry' | 'discard'; attempt: Attempt }
-  | { kind: 'approval'; attempt: Attempt; request: string; preview: string; allow: boolean; deny: boolean };
+  | { kind: 'approval'; attempt: Attempt; request: string; command: string; description: string; preview: string; allow: boolean; deny: boolean };
 export function pendingAction(p: Record<string, unknown>): Action | null {
   if (!p) return null;
   if (p.kind === 'continue' && str(p.discussion_event_id)) return { kind: 'continue', discussion: str(p.discussion_event_id) };
@@ -126,6 +126,8 @@ export function pendingAction(p: Record<string, unknown>): Action | null {
     kind: 'approval',
     attempt,
     request,
+    command: command.trim(),
+    description: desc.trim(),
     preview: [command, desc].filter(Boolean).join('\n'),
     allow: matching && !!(synthetic ? desc : command) && a.choices.includes('once'),
     deny: matching && a.choices.includes('deny'),

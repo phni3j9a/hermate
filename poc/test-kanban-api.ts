@@ -836,7 +836,7 @@ const BASE = '/api/plugins/kanban';
   const guardApi = createKanbanApi(noCalls.client, { board: 'library', timer: timer.timer });
   for (const status of ['running', 'ready', 'nope']) {
     await assert.rejects(guardApi.commentAndRequeue('t_req', 'x', { status }), (e: unknown) =>
-      e instanceof KanbanRequestError && e.status === 400 && /再キューできません/.test(e.message));
+      e instanceof KanbanRequestError && e.status === 400 && /開始待ちに戻せません/.test(e.message));
   }
   assert.equal(noCalls.calls.length, 0);
   assert.equal(canCommentAndRequeue('running'), false);

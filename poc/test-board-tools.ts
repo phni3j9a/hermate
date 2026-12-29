@@ -264,7 +264,7 @@ function renderOrchestration(board = 'library') {
   assert.equal(page.props.who, undefined);
   assert.ok(page.props.refreshControl, 'stats keeps pull-to-refresh');
   const texts = textList(tree);
-  for (const expected of ['合計', '最長の Ready 待ち', '6 時間', 'アーカイブしたタスクは含みません。']) {
+  for (const expected of ['合計', '最長の開始待ち', '6 時間', 'アーカイブしたタスクは含みません。']) {
     assert.ok(texts.includes(expected), `stats text ${expected}`);
   }
   assert.deepEqual(findAll(tree, (el) => el.type === 'SectionHeading').map((el) => el.props.title),
@@ -272,7 +272,7 @@ function renderOrchestration(board = 'library') {
   assert.ok(findAll(tree, (el) => el.type === 'AssigneeFace' && el.props.name === 'luna').length > 0, 'real face for assigned rows');
   assert.ok(findAll(tree, (el) => el.type === 'AssigneeFace' && el.props.name === 'research-bot').length > 0);
   // Stage rows keep board order / Japanese labels and counts.
-  for (const label of ['トリアージ', 'Ready', 'ブロック', '実行中']) assert.ok(texts.includes(label), `stage label ${label}`);
+  for (const label of ['下書き', '開始待ち', '対応待ち', '実行中']) assert.ok(texts.includes(label), `stage label ${label}`);
   assert.ok(texts.includes('未割当'), 'unassigned row is always present');
   assert.ok(find(tree, (el) => el.props?.accessibilityLabel === '合計 4 件'), 'total = non-archived counts');
   assert.ok(apiCalls.some(([name]) => name === 'fetchStats'));
@@ -505,10 +505,10 @@ function renderOrchestration(board = 'library') {
   // Two SwitchRow controls with the mock copy.
   const switches = findAll(tree, (el) => el.type === 'SwitchRow');
   assert.equal(switches.length, 2);
-  assert.equal(switches[0]!.props.label, 'トリアージを自動で分解');
+  assert.equal(switches[0]!.props.label, '下書きを自動で分解');
   assert.equal(switches[0]!.props.value, true);
   assert.equal(switches[0]!.props.description, 'オフにすると、手動で分解するまで残ります');
-  assert.equal(switches[1]!.props.label, '子タスクを自動で Ready に');
+  assert.equal(switches[1]!.props.label, '子タスクを自動で開始待ちに');
   assert.equal(switches[1]!.props.value, false);
   assert.equal(switches[1]!.props.description, '先行タスクがなければ、すぐに開始します');
   assert.ok(textList(tree).includes('config.yaml'));

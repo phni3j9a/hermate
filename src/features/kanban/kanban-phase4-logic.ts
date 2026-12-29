@@ -1061,5 +1061,5 @@ export function formatKanbanAge(seconds: number | null | undefined): string {
 /** Oldest-ready age line; null means there are no ready tasks to wait. */
 export function oldestReadyAgeText(seconds: number | null | undefined): string {
   const age = formatKanbanAge(seconds);
-  return age || 'Ready のタスクはありません';
+  return age || '開始待ちのタスクはありません';
 }

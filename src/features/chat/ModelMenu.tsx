@@ -1,5 +1,5 @@
-// The model popover of D-Home / D-Chat ([[modelpop]]): the ★ models in their saved order (else the newest models of the
-// provider in use), the model in use when it is not among them, a way to the full picker, and the 思考の深さ pills
+// The model popover of D-Home / D-Chat ([[modelpop]]): the newest models of the provider in
+// use, the model in use when it is not among them, a way to the full picker, and the 思考の深さ pills
 // above the model list, under the header pill. Rows never move when one is picked (logic/model-list.ts). A clear veil behind it closes it.
 import React from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
@@ -71,7 +71,7 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
   const current = { model, provider: value.model ? value.provider : o.provider };
   const provider = resolveProvider(o, current);
   const allowed = modelEfforts(o, model, provider);
-  const { activeOutsideFavorites: active, items, headerLabel } = buildPopoverModels(o, current, prefs);
+  const { active, items, headerLabel } = buildPopoverModels(o, current, prefs);
   // the same id can sit under two providers: say whose each row is once they mix
   const mixed = new Set([...items, ...(active ? [active] : [])].map((i) => i.provider)).size > 1;
   // the model in use is shown, not offered: its provider may not be known yet (a stored default before the list loads)

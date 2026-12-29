@@ -367,7 +367,7 @@ export function OrchestrationScreen({ navigation, route }: RootScreenProps<'Orch
           <SwitchRow
             value={draft.auto_decompose}
             onValueChange={(next) => updateDraft({ auto_decompose: next })}
-            label="トリアージを自動で分解"
+            label="下書きを自動で分解"
             description="オフにすると、手動で分解するまで残ります"
             disabled={!canWrite || saving}
           />
@@ -375,7 +375,7 @@ export function OrchestrationScreen({ navigation, route }: RootScreenProps<'Orch
           <SwitchRow
             value={draft.auto_promote_children}
             onValueChange={(next) => updateDraft({ auto_promote_children: next })}
-            label="子タスクを自動で Ready に"
+            label="子タスクを自動で開始待ちに"
             description="先行タスクがなければ、すぐに開始します"
             disabled={!canWrite || saving}
           />

@@ -1,8 +1,8 @@
 // The app's navigation, gated on the connection state:
 //   signed out / sign-in expired (or a sign-in in flight) → the sign-in screens
-//   connecting / connected / reconnecting / offline       → the app (tabs, settings, the Wave 2 routes)
+//   connecting / connected / reconnecting / offline       → the app (the four tabs and the pages above them)
 // Each gate is a group with its own navigationKey, so crossing gates starts that group from its first screen.
-import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, StackActions, TabActions, getFocusedRouteNameFromRoute, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer, getFocusedRouteNameFromRoute, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -17,7 +17,7 @@ import { ReadyScreen } from '../features/auth/ReadyScreen';
 import { SetupGuideScreen } from '../features/auth/SetupGuideScreen';
 import { SignInScreen } from '../features/auth/SignInScreen';
 import { WelcomeScreen } from '../features/auth/WelcomeScreen';
-import { completeFirstRun, getPrefs, loadPrefs, markOnboardingSeen, usePrefs } from '../storage/prefs-store';
+import { completeFirstRun, getPrefs, loadPrefs, markOnboardingSeen } from '../storage/prefs-store';
 import { useSignInPending } from '../features/auth/sign-in-pending';
 import { isAskOpen, subscribeAskOpen } from '../features/bots/ask-store';
 import { AvatarScreen } from '../features/bots/AvatarScreen';
@@ -27,7 +27,7 @@ import { BotEditScreen } from '../features/bots/BotEditScreen';
 import { BotSearchScreen } from '../features/bots/BotSearchScreen';
 import { BotSoulScreen } from '../features/bots/BotSoulScreen';
 import { BotSkillScreen } from '../features/bots/BotSkillScreen';
-import { BotsScreen, RoomAttention } from '../features/bots/BotsScreen';
+import { BotsScreen } from '../features/bots/BotsScreen';
 import { SkillsScreen } from '../features/bots/SkillsScreen';
 import { ComputerScreen } from '../features/computer/ComputerScreen';
 import { ModelPickerScreen } from '../features/chat/ModelPickerScreen';
@@ -40,12 +40,9 @@ import { GroupDetailScreen } from '../features/groups/GroupDetailScreen';
 import { GroupNewScreen } from '../features/groups/GroupNewScreen';
 import { GroupScreen } from '../features/groups/GroupScreen';
 import { HubHomeScreen } from '../features/hub/HubHomeScreen';
-import { HubReorderScreen } from '../features/hub/HubReorderScreen';
-import { TabBarEditorScreen } from '../features/hub/TabBarEditorScreen';
 import { useLockCovered } from '../features/lock/lock-store';
 import { MemoryEntryScreen } from '../features/memory/MemoryEntryScreen';
 import { MemoryScreen } from '../features/memory/MemoryScreen';
-import { InboxScreen } from '../features/notifications/InboxScreen';
 import { KanbanScreen } from '../features/kanban/KanbanScreen';
 import { NewTaskScreen } from '../features/kanban/NewTaskScreen';
 import { BoardManagementScreen } from '../features/kanban/BoardManagementScreen';
@@ -56,6 +53,8 @@ import { OrchestrationScreen } from '../features/kanban/OrchestrationScreen';
 import { KanbanTaskScreen } from '../features/kanban/KanbanTaskScreen';
 import { currentAccount } from '../storage/account-data';
 import { pushEnabled } from '../config/release';
+import { InboxSlip, SLIP_PEEK } from '../features/notifications/InboxSlip';
+import { InboxTrayHost } from '../features/notifications/InboxTray';
 import { PushSettingsScreen } from '../features/notifications/PushSettingsScreen';
 import { usePushLinks } from '../features/notifications/use-push';
 import { RoutineDetailScreen } from '../features/routines/RoutineDetailScreen';
@@ -71,25 +70,22 @@ import { ProvidersScreen } from '../features/settings/ProvidersScreen';
 import { RateLimitsScreen } from '../features/settings/RateLimitsScreen';
 import { ServerScreen } from '../features/settings/ServerScreen';
 import { LockSettingsScreen } from '../features/lock/LockSettingsScreen';
-import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { ManagersScreen } from '../features/vault/ManagersScreen';
 import { VaultItemScreen } from '../features/vault/VaultItemScreen';
 import { VaultScreen } from '../features/vault/VaultScreen';
 import { useAuthState, useHermesClient } from '../hermes/client-context';
 import { TEST_PROFILE_ONLY, type ConnectionState } from '../hermes/transport/client';
 import { fontStyle, useTheme } from '../theme';
-import { FEATURE_HUB_ROUTE, FEATURE_TAB_ROUTE, startupTabRoute } from './hub-layout';
-import { tabBarVisible } from './dock-layout';
-import { InHub, SetTabReplacement } from './hub-mode';
-import type { BotsStackParamList, HubStackParamList, MainTabParamList, RootStackParamList } from './types';
+import { SetTabReplacement } from './tab-replacement';
+import { tabBarVisible } from './tabs';
+import type { BotsStackParamList, MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const BotsStack = createNativeStackNavigator<BotsStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
-const HubStack = createNativeStackNavigator<HubStackParamList>();
 
 // Native-stack also paints its enclosing ScreenStack from theme.colors.background.
-// Only world routes opt out of the opaque per-screen paper, including nested Hub copies.
+// Only world routes opt out of the opaque per-screen paper.
 const worldScreen = { contentStyle: { backgroundColor: 'transparent' }, animation: 'none' } as const;
 const worldTab = { sceneStyle: { backgroundColor: 'transparent' } };
 
@@ -104,64 +100,15 @@ function BotsScreens() {
   );
 }
 
-// Reuse the same nested stack even when another Hub feature is above it on a later link.
-const hubFeatureId = () => 'singleton';
-
-function HubScreens() {
-  const { theme } = useTheme();
-  return (
-    <InHub.Provider value={true}>
-      <HubStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
-        <HubStack.Screen name="HubHome" component={HubHomeScreen} />
-        <HubStack.Screen name="HubTeam" options={worldScreen} component={BotsScreens} getId={hubFeatureId} />
-        <HubStack.Screen name="HubToday" options={worldScreen} component={RoutinesScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubBoard" options={worldScreen} component={KanbanScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubInbox" component={InboxScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubConnect" component={ConnectorsScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubLimits" component={RateLimitsScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubSetup" component={SettingsScreen} getId={hubFeatureId} />
-      </HubStack.Navigator>
-    </InHub.Provider>
-  );
-}
-
-// Retire the old owner before a conversation can be reopened in the other stack.
-function useFeatureOwnership({ state, navigation }: React.ComponentProps<typeof FloatingTabBar>) {
-  const { pinnedTabs } = usePrefs();
-  const previous = useRef(pinnedTabs);
-  React.useLayoutEffect(() => {
-    const before = previous.current;
-    if (before === pinnedTabs) return;
-    previous.current = pinnedTabs;
-    const focused = state.routes[state.index].name;
-    for (const id of before) {
-      if (pinnedTabs.includes(id)) continue;
-      const tab = FEATURE_TAB_ROUTE[id];
-      const stack = state.routes.find(route => route.name === tab)?.state;
-      // A fresh root too, so the old Home / quick-send state can't mix with what the Hub copy saved since.
-      if (stack?.key) navigation.dispatch({ ...CommonActions.reset({ index: 0, routes: [{ name: stack.routes[0].name }] }), target: stack.key });
-      // NAVIGATE also focuses Main in its parent, which would pop the open tab editor.
-      if (focused === tab) navigation.dispatch(TabActions.jumpTo('Hub', { screen: 'HubHome', pop: true }));
-    }
-    const hub = state.routes.find(route => route.name === 'Hub')?.state;
-    if (!hub?.key || hub.routes.length < 2) return;
-    const added = pinnedTabs.filter(id => !before.includes(id));
-    if (!added.some(id => hub.routes.some(route => route.name === FEATURE_HUB_ROUTE[id]))) return;
-    navigation.dispatch({ ...StackActions.popToTop(), target: hub.key });
-    const active = added.find(id => FEATURE_HUB_ROUTE[id] === hub.routes[hub.index ?? 0].name);
-    if (focused === 'Hub' && active) navigation.dispatch(TabActions.jumpTo(FEATURE_TAB_ROUTE[active]));
-  }, [navigation, pinnedTabs, state]);
-}
-
+/** What waits is over the roots' tab bar and leaves with it. */
 function KeyboardAwareTabs({ replaced, ...props }: React.ComponentProps<typeof FloatingTabBar> & { replaced: boolean }) {
-  useFeatureOwnership(props);
-  // Ask replaces the tab bar with its ink input dock (mock dock data-mode=ask). Conversations and
-  // Hub children hide the tabs too (mock dock data-mode=none); only fixed tab entries and Hub top keep them.
+  // Ask replaces the tab bar with its ink input dock (mock dock data-mode=ask); a conversation hides it too
+  // (data-mode=none). Only the four roots keep it.
   const asking = useSyncExternalStore(subscribeAskOpen, isAskOpen);
   const focused = props.state.routes[props.state.index];
   const root = tabBarVisible(focused.name, getFocusedRouteNameFromRoute(focused));
   const hidden = useKeyboardHeight() > 0 || asking || !root || replaced;
-  const travel = TAB_ROW + useDockFoot() + 16;
+  const travel = TAB_ROW + useDockFoot() + SLIP_PEEK + 10;
   const motion = useAnimatedStyle(() => ({
     opacity: withSpring(hidden ? 0 : 1, SPRING_PILL),
     transform: [{ translateY: withSpring(hidden ? travel : 0, SPRING_PILL) }],
@@ -170,6 +117,7 @@ function KeyboardAwareTabs({ replaced, ...props }: React.ComponentProps<typeof F
     <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={hidden}
       style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, height: travel }, motion]}>
+      <InboxSlip home={focused.name === 'HomeTab'} hidden={hidden} />
       <FloatingTabBar {...props} />
     </Animated.View>
   );
@@ -177,26 +125,19 @@ function KeyboardAwareTabs({ replaced, ...props }: React.ComponentProps<typeof F
 
 function MainTabs() {
   const { theme } = useTheme();
-  const roomAttention = useState(false);
   const [replaced, setReplaced] = useState(false);
   return (
     <SetTabReplacement.Provider value={setReplaced}>
-      <RoomAttention.Provider value={roomAttention}>
-        <Tab.Navigator initialRouteName={startupTabRoute(getPrefs().pinnedTabs)} backBehavior="none"
+        <Tab.Navigator initialRouteName="HomeTab" backBehavior="none"
           screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: theme.bg } }}
           tabBar={(props) => <KeyboardAwareTabs {...props} replaced={replaced} />}
         >
-          {/* Keep the inbox monitor running even when Home isn't pinned. */}
+          {/* Team keeps the inbox monitor running, so it mounts even when a link opens another root. */}
           <Tab.Screen name="HomeTab" component={BotsScreens} options={{ ...worldTab, lazy: false }} />
           <Tab.Screen name="TodayTab" options={worldTab} component={RoutinesScreen} />
           <Tab.Screen name="BoardTab" options={worldTab} component={KanbanScreen} />
-          <Tab.Screen name="InboxTab" component={InboxScreen} />
-          <Tab.Screen name="ConnectTab" component={ConnectorsScreen} />
-          <Tab.Screen name="LimitsTab" component={RateLimitsScreen} />
-          <Tab.Screen name="SetupTab" component={SettingsScreen} />
-          <Tab.Screen name="Hub" options={worldTab} component={HubScreens} />
+          <Tab.Screen name="Hub" component={HubHomeScreen} />
         </Tab.Navigator>
-      </RoomAttention.Provider>
     </SetTabReplacement.Provider>
   );
 }
@@ -275,6 +216,7 @@ export function AppNavigator() {
 
   const stack = (
     <NavigationContainer ref={nav} theme={navTheme} onReady={() => setReady(true)}>
+      <InboxTrayHost nav={nav} enabled={gate === 'app' && entry !== 'ready'}>
       <Stack.Navigator
         screenOptions={{
           headerShown: false,
@@ -299,12 +241,9 @@ export function AppNavigator() {
           <Stack.Group navigationKey={`app-${currentAccount().epoch}`}>
             <Stack.Screen name="Main" options={worldScreen} component={MainTabs} />
             <Stack.Screen name="Intro" options={worldScreen} component={IntroScreen} />
-            <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="LockSettings" component={LockSettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
-            <Stack.Screen name="HubReorder" component={HubReorderScreen} />
-            <Stack.Screen name="TabBarEditor" component={TabBarEditorScreen} />
             {pushEnabled && !snap.demo && <Stack.Screen name="Push" component={PushSettingsScreen} />}
             <Stack.Screen name="Offline" options={worldScreen} component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}
@@ -324,7 +263,6 @@ export function AppNavigator() {
             <Stack.Screen name="RoutineDetail" component={RoutineDetailScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
             <Stack.Screen name="RoutineRun" component={RoutineRunScreen} />
-            <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Kanban" options={worldScreen} component={KanbanScreen} />
             <Stack.Screen name="KanbanTask" component={KanbanTaskScreen} />
             <Stack.Screen name="NewTask" component={NewTaskScreen} />
@@ -334,6 +272,7 @@ export function AppNavigator() {
             <Stack.Screen name="BoardDiagnostics" component={BoardDiagnosticsScreen} />
             <Stack.Screen name="Orchestration" component={OrchestrationScreen} />
             {/* Wave 3 (Phase 2): each PR swaps its own lines for the real screens */}
+            <Stack.Screen name="Connectors" component={ConnectorsScreen} />
             <Stack.Screen name="Catalog" component={CatalogScreen} />
             <Stack.Screen name="AppDetail" component={AppDetailScreen} />
             <Stack.Screen name="McpAdd" component={McpAddScreen} />
@@ -351,6 +290,7 @@ export function AppNavigator() {
           </Stack.Group>
         )}
       </Stack.Navigator>
+      </InboxTrayHost>
     </NavigationContainer>
   );
   const showMode = snap.demo || (gate === 'app' && TEST_PROFILE_ONLY);

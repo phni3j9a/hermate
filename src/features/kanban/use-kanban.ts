@@ -24,6 +24,7 @@ import type {
 } from '../../hermes/kanban/types';
 import { DEFAULT_WORKFLOW, normalizeWorkflow } from '../../hermes/kanban/workflow';
 import { currentAccount } from '../../storage/account-data';
+import { noteBoardRead } from '../notifications/waiting-store';
 import { describeKanbanFailure } from './kanban-logic';
 import {
   fallbackBoardSlug, foldBulkDeleteSettled, initialBoardSlug, isBoardGoneError, isUncertainBulkFailure,
@@ -263,6 +264,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       if (boardRes.status === 'rejected') throw boardRes.reason;
       boardLoadedRef.current = true;
       setBoardData(boardRes.value);
+      if (!nextFilters.tenant) noteBoardRead(client, chosen, list.find((b) => b.slug === chosen)?.name || chosen, boardRes.value);
       setActiveWorkers(workersRes.status === 'fulfilled' && Array.isArray(workersRes.value?.workers)
         ? workersRes.value.workers : []);
       invalidateWorkersPoll();

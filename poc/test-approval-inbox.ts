@@ -1,5 +1,5 @@
-// bun poc/test-approval-inbox.ts — the Inbox approval card keeps its job selection across detail loads,
-// polling and parent re-renders, and only offers the explicit detail lookup for identified approvals.
+// bun poc/test-approval-inbox.ts — the inbox tray answers with the conversation's own card: it keeps its job selection
+// across detail loads, polling and parent re-renders, sends only what is ticked, and reads details only when asked.
 import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 
@@ -63,42 +63,34 @@ function renderer() {
 }
 
 mock.module('react-native', () => ({
-  View: 'View', Text: 'Text', ScrollView: 'ScrollView', RefreshControl: 'RefreshControl',
-  useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }),
+  View: 'View', Text: 'Text', TextInput: 'TextInput', Pressable: 'Pressable', ScrollView: 'ScrollView',
+  AppState: { currentState: 'active', addEventListener: () => ({ remove: noop }) },
 }));
-mock.module('@react-navigation/native', () => ({ useIsFocused: () => true }));
-mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+mock.module('react-native-reanimated', () => ({
+  default: { View: 'AnimatedView' }, useAnimatedStyle: () => ({}), useSharedValue: (value: unknown) => slot(cursor++, () => ({ value })),
+}));
+const theme = {
+  fg: '#000', fg2: '#555', bg: '#fff', fill: '#eee', fill2: '#ddd', surface: '#fff', inv: '#000', invfg: '#fff',
+  dark: false, codebg: '#f4f4f4', green: '#0a0', warn: '#b00', warnbg: '#fee', line: '#ccc',
+};
 mock.module('../src/theme', () => ({
-  useTheme: () => ({ theme: {
-    fg: '#000', fg2: '#555', fill: '#eee', fill2: '#ddd', surface: '#fff', inv: '#000', invfg: '#fff',
-    dark: false, codebg: '#f4f4f4', green: '#0a0', warn: '#b00', warnbg: '#fee', line: '#ccc',
-  } }),
-  fontStyle: () => ({}), TABULAR_NUMS: {}, mix: () => '#000',
+  useTheme: () => ({ theme }), fontStyle: () => ({}), TABULAR_NUMS: {}, mix: () => '#000',
+  agentColor: (color: string) => color, AGENT_PALETTE: [{ light: '#123456' }],
 }));
 mock.module('../src/components', () => ({
-  AppIcon: 'AppIcon', BottomSheet: 'BottomSheet', EmptyState: 'EmptyState', HeaderCircleButton: 'HeaderCircleButton',
-  MockPage: 'MockPage', PillRow: 'PillRow', PressableRow: 'PressableRow', PrimaryButton: 'PrimaryButton',
-  SecondaryButton: 'SecondaryButton', Spinner: 'Spinner', Tap: 'Tap', useDockPad: () => 0, useHeaderPad: () => 0,
+  AppIcon: 'AppIcon', Tap: 'Tap', Spinner: 'Spinner', PrimaryButton: 'PrimaryButton', SecondaryButton: 'SecondaryButton', hapticSelection: noop,
 }));
-mock.module('../src/hermes/client-context', () => ({
-  useAuthState: () => ({ state: 'connected', profiles: [] }), useHermesClient: () => ({}),
-}));
-mock.module('../src/hermes/bots/bot-meta', () => ({ displayName: (row: any) => row?.name ?? '' }));
-mock.module('../src/features/bots/conversation', () => ({ isCanonical: () => false }));
-mock.module('../src/hermes/routines/routines-api', () => ({ fetchRunOutput: async () => '' }));
-mock.module('../src/hermes/transport/client', () => ({ TEST_PROFILE: 'hermate-test', TEST_PROFILE_ONLY: false }));
-mock.module('../src/storage/prefs-store', () => ({ getPrefs: () => ({ pinnedTabs: [] }) }));
-mock.module('../src/navigation/hub-layout', () => ({ featureLink: () => ({}) }));
-mock.module('../src/navigation/hub-mode', () => ({ BACK_TO_HUB: {} }));
-mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: 'BotAvatar' }));
-mock.module('../src/features/connectors/parts', () => ({ Chip: 'Chip' }));
-mock.module('../src/features/bots/bots-store', () => ({ useRosterStatus: () => ({}) }));
-mock.module('../src/features/chat/thread/Markdown', () => ({ Markdown: 'Markdown' }));
-mock.module('../src/features/lock/use-step-up', () => ({ useStepUp: () => async () => true }));
-mock.module('../src/features/notifications/use-inbox', () => ({ useInbox: () => ({}), heldByBotChat: () => false }));
+mock.module('../src/components/motion', () => ({ buzz: noop, useReducedMotion: () => true }));
+mock.module('../src/features/bots/team-model', () => ({ agentLook: () => ({ color: '#abcdef' }) }));
+mock.module('../src/features/chat/parts', () => ({ ChatDialog: 'ChatDialog' }));
+mock.module('../src/features/chat/thread/Icon', () => ({ Icon: 'Icon' }));
+mock.module('../src/features/chat/thread/Fill', () => ({ Fill: 'Fill' }));
 
-const { WaitingApprovalCard } = await import('../src/features/notifications/InboxScreen');
-const { ApprovalJobList, ApprovalDiffView } = await import('../src/features/approvals/ApprovalParts');
+const { ApprovalBody } = await import('../src/features/chat/thread/ApprovalBody');
+const { ApprovalPromptCard, ApprovalCardView } = await import('../src/features/chat/thread/ConversationCards');
+const { ApprovalJobList, ApprovalDiffView, ApprovalFacts, ApprovalNotices } = await import('../src/features/approvals/ApprovalParts');
+const { canLoadApprovalDetails } = await import('../src/features/notifications/inbox-api');
+const { preserveApprovalDetails, standingApproval } = await import('../src/features/notifications/inbox-model');
 type ApprovalCard = import('../src/features/notifications/inbox-model').ApprovalCard;
 
 function collect(node: any, out: any[] = []): any[] {
@@ -106,13 +98,13 @@ function collect(node: any, out: any[] = []): any[] {
   if (!node || typeof node !== 'object' || !node.props) return out;
   out.push(node);
   if (node.props.children != null) collect(node.props.children, out);
+  if (node.props.extra != null) collect(node.props.extra, out);
   return out;
 }
 const byType = (tree: any, type: unknown) => collect(tree).find((node) => node.type === type);
 const byLabel = (tree: any, label: string) =>
-  collect(tree).find((node) => node.props?.accessibilityLabel === label);
-const action = (tree: any, label: string) =>
-  collect(tree).find((node) => node.props?.label === label);
+  collect(tree).find((node) => node.props?.accessibilityLabel === label || (typeof node.type === 'function' && node.props?.label === label));
+const settled = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
 
 // The owner puts the full payload size and fingerprint in the original command, not in the partial diff.
 {
@@ -140,95 +132,146 @@ const base: ApprovalCard = {
   routine: false, bot: 'hermate-test', title: 'チャット', since: 0, jobs,
 };
 
-{
-  const render = renderer();
-  const events: string[] = [];
-  let card: ApprovalCard = { ...base };
-  let readOnly = false;
-  const props = () => ({
-    card, bot: 'テスト', meta: 'テスト・今', busy: false, readOnly,
-    onOpen: () => events.push('open'),
-    onAnswer: (choice: string, selected: readonly number[]) => events.push(`answer:${choice}:${selected.join(',')}`),
-    onLoadDetails: async () => { events.push('details'); },
-  });
-  const jobList = (tree: any) => byType(tree, ApprovalJobList);
-
-  let tree = render(() => WaitingApprovalCard(props()));
-  assert.deepEqual(jobList(tree).props.selected, [3, 1, 2], 'default selection is all jobs');
-  assert.equal(action(tree, '今回だけ許可').props.disabled, false);
-  assert.ok(byLabel(tree, '承認の詳細を確認'), 'an identified approval offers explicit detail confirmation');
-
-  // Select a subset, then clear all.
-  jobList(tree).props.onToggle(1);
-  tree = render(() => WaitingApprovalCard(props()));
-  assert.deepEqual(jobList(tree).props.selected, [3, 2]);
-  jobList(tree).props.onClear();
-  tree = render(() => WaitingApprovalCard(props()));
-  assert.deepEqual(jobList(tree).props.selected, []);
-  assert.equal(action(tree, '今回だけ許可').props.disabled, true, 'all cleared disables allow');
-  assert.equal(action(tree, '拒否').props.disabled, false, 'deny stays possible with all cleared');
-
-  // Detail fetch / poll / parent re-render replaces the card object and adds generation/details:
-  // the cleared selection must stay cleared (not fall back to all jobs).
-  card = { ...base, jobs: base.jobs!.map((job) => ({ ...job })), generation: 9, detailsLoaded: true, why: '理由' };
-  tree = render(() => WaitingApprovalCard(props()));
-  assert.deepEqual(jobList(tree).props.selected, [], 'detail load / poll does not reset the selection');
-  assert.equal(action(tree, '今回だけ許可').props.disabled, true);
-  assert.equal(action(tree, '拒否').props.disabled, false);
-  assert.equal(byLabel(tree, '承認の詳細を確認'), undefined, 'loaded cards hide the detail action');
-
-  // Tick one job, then poll again with a fresh card object: the choice survives and allow sends only it.
-  jobList(tree).props.onToggle(2);
-  tree = render(() => WaitingApprovalCard(props()));
-  assert.deepEqual(jobList(tree).props.selected, [2]);
-  card = { ...card, jobs: card.jobs!.map((job) => ({ ...job })) };
-  tree = render(() => WaitingApprovalCard(props()));
-  assert.deepEqual(jobList(tree).props.selected, [2], 'polling with fresh objects keeps the selected job');
-  action(tree, '今回だけ許可').props.onPress();
-  assert.equal(events.at(-1), 'answer:once:2');
-  action(tree, '拒否').props.onPress();
-  assert.equal(events.at(-1), 'answer:deny:2');
-
-  // If the same card's rows change externally (same index, different job), ticks are cleared rather than
-  // carried onto the new job; it never falls back to selecting all rows.
-  card = { ...card, jobs: card.jobs!.map((job) => job.index === 2 ? { ...job, name: '別のジョブ' } : job) };
-  tree = render(() => WaitingApprovalCard(props()));
-  tree = render(() => WaitingApprovalCard(props()));
-  assert.deepEqual(jobList(tree).props.selected, []);
-  assert.equal(action(tree, '今回だけ許可').props.disabled, true);
-
-  // The detail action is explicit: pressing it invokes the lookup; read-only disables it.
-  card = { ...base };
-  tree = render(() => WaitingApprovalCard(props()));
-  assert.equal(typeof byLabel(tree, '承認の詳細を確認').props.onPress, 'function');
-  byLabel(tree, '承認の詳細を確認').props.onPress();
-  await Promise.resolve();
-  assert.ok(events.includes('details'), 'the detail button only fetches when pressed');
-
-  readOnly = true;
-  tree = render(() => WaitingApprovalCard(props()));
-  assert.equal(byLabel(tree, '承認の詳細を確認').props.disabled, true);
-  assert.equal(action(tree, '今回だけ許可').props.disabled, true);
-  assert.equal(action(tree, '拒否').props.disabled, true);
+/** The body as the tray mounts it: its own hooks, the card's hooks, and the card's view. */
+function mount(first: ApprovalCard, more: { active?: boolean; details?: () => Promise<void> } = {}) {
+  const body = renderer(), prompt = renderer();
+  const answers: [string, number[] | undefined][] = [];
+  let card = first;
+  const draw = () => {
+    const outer: any = body(() => ApprovalBody({
+      id: 'a:1', command: card.command, description: card.description, details: card, choices: card.choices, active: more.active ?? true,
+      onDetails: more.details, onAnswer: async (choice, include) => { answers.push([choice, include]); return true; },
+    }));
+    assert.equal(outer.type, ApprovalPromptCard);
+    const inner: any = prompt(() => ApprovalPromptCard(outer.props));
+    const view = collect(inner).find((n) => n.type === ApprovalCardView);
+    return { outer, inner, view: ApprovalCardView(view.props) as any };
+  };
+  /** Effects of a new request reset the card, so what a person sees is the draw after it. */
+  const show = () => { draw(); return draw(); };
+  return {
+    show, draw, answers,
+    put(next: ApprovalCard) { card = next; return show(); },
+    jobList: () => byType(draw().view, ApprovalJobList),
+    async allow() {
+      byLabel(draw().view, '長押しせずに許可する').props.onPress();
+      const ask = draw().inner, dialog = byType(ask, 'ChatDialog');
+      assert.equal(dialog.props.visible, true, 'the way without holding asks first');
+      collect(ask).find((n) => n.props.label === '許可する').props.onPress();
+      await settled();
+    },
+  };
 }
 
-// Unidentified / srq- / malformed approvals never offer the detail action; malformed jobs stay deny-only.
+// The tray's card is the conversation's: no second head, and everything the request says is there.
 {
-  const render = renderer();
-  const propsFor = (card: ApprovalCard) => ({
-    card, bot: 'テスト', meta: 'テスト・今', busy: false, readOnly: false,
-    onOpen: noop, onAnswer: noop, onLoadDetails: async () => {},
-  });
-  for (const card of [
-    { ...base, requestId: 'srq-1' }, { ...base, kind: 'clarify' as const },
-    { ...base, jobs: undefined, jobs_invalid: true as const },
-  ]) {
-    const tree = render(() => WaitingApprovalCard(propsFor(card)));
-    assert.equal(byLabel(tree, '承認の詳細を確認'), undefined);
-  }
-  const invalidTree = render(() => WaitingApprovalCard(propsFor({ ...base, jobs: undefined, jobs_invalid: true })));
-  assert.equal(action(invalidTree, '今回だけ許可').props.disabled, true);
-  assert.equal(action(invalidTree, '拒否').props.disabled, false);
+  const m = mount({ ...base, why: '夜間の点検', runs_on: 'docker', optional: true });
+  const { view, outer } = m.show();
+  assert.equal(outer.props.bare, true);
+  assert.equal(outer.props.card.why, '夜間の点検');
+  assert.ok(byType(view, ApprovalNotices) && byType(view, ApprovalFacts));
+  assert.equal(collect(view).some((n) => n.props.children === '許可を待っています'), false, 'the place draws the head');
+}
+
+{
+  const m = mount({ ...base });
+  m.show();
+  assert.deepEqual(m.jobList().props.selected, [3, 1, 2], 'default selection is all jobs');
+  assert.ok(byLabel(m.draw().view, '長押しで許可'));
+
+  // Select a subset, then clear all: only a refusal is left.
+  m.jobList().props.onToggle(1);
+  assert.deepEqual(m.jobList().props.selected, [3, 2]);
+  m.jobList().props.onClear();
+  assert.deepEqual(m.jobList().props.selected, []);
+  assert.equal(byLabel(m.draw().view, '長押しで許可'), undefined, 'all cleared leaves nothing to allow');
+  assert.equal(byLabel(m.draw().view, '長押しせずに許可する'), undefined);
+  assert.ok(byLabel(m.draw().view, '拒否'), 'deny stays possible with all cleared');
+
+  // A detail load or a poll replaces the card object: the cleared selection must stay cleared.
+  m.put({ ...base, jobs: jobs.map((job) => ({ ...job })), generation: 9, detailsLoaded: true, why: '理由' });
+  assert.deepEqual(m.jobList().props.selected, [], 'detail load does not reset the selection');
+  assert.equal(byLabel(m.draw().view, '長押しで許可'), undefined);
+
+  // Tick one job, then poll again with fresh objects: the same card stays, and allowing sends only that job.
+  m.jobList().props.onToggle(2);
+  const before = m.draw().outer.props.card;
+  m.put({ ...base, jobs: jobs.map((job) => ({ ...job })), generation: 9, detailsLoaded: true, why: '理由' });
+  assert.equal(m.draw().outer.props.card, before, 'a poll with the same request does not restart the card under a finger');
+  assert.deepEqual(m.jobList().props.selected, [2], 'polling keeps the selected job');
+  await m.allow();
+  assert.deepEqual(m.answers.at(-1), ['once', [2]]);
+
+  // If the same card's rows change (same index, different job), ticks are cleared rather than carried onto the new job.
+  m.put({ ...base, jobs: jobs.map((job) => job.index === 2 ? { ...job, name: '別のジョブ' } : job) });
+  assert.deepEqual(m.jobList().props.selected, []);
+  assert.equal(byLabel(m.draw().view, '長押しで許可'), undefined);
+}
+
+// Refusing never names jobs, whatever is ticked.
+{
+  const m = mount({ ...base });
+  m.show();
+  byLabel(m.draw().view, '拒否').props.onPress();
+  await settled();
+  assert.deepEqual(m.answers, [['deny', undefined]]);
+}
+
+// Reading the details is explicit, once at a time, and nothing can be answered meanwhile.
+{
+  let reads = 0, done = noop;
+  const m = mount({ ...base }, { details: () => { reads++; return new Promise<void>((resolve) => { done = resolve; }); } });
+  m.show();
+  const button = () => byLabel(m.draw().view, '承認の詳細を確認');
+  assert.ok(button(), 'the action sits inside the card');
+  assert.equal(reads, 0, 'nothing is read by drawing it');
+  button().props.onPress();
+  assert.equal(reads, 1);
+  assert.equal(button().props.disabled, true);
+  button().props.onPress();
+  assert.equal(reads, 1);
+  assert.equal(m.draw().outer.props.active, false);
+  byLabel(m.draw().view, '拒否').props.onPress();
+  await settled();
+  assert.deepEqual(m.answers, []);
+  done(); await settled(); await settled();
+  assert.equal(m.draw().outer.props.active, true);
+  assert.equal(button().props.disabled, false);
+}
+
+// Unidentified / srq- / malformed approvals have no details to read; malformed jobs stay deny-only.
+assert.equal(canLoadApprovalDetails(base), true);
+for (const card of [
+  { ...base, requestId: 'srq-1' }, { ...base, kind: 'clarify' as const }, { ...base, jobs: undefined, jobs_invalid: true as const },
+]) assert.equal(canLoadApprovalDetails(card), false);
+{
+  const m = mount({ ...base, jobs: undefined, jobs_invalid: true });
+  const { view } = m.show();
+  assert.equal(byLabel(view, '長押しで許可'), undefined);
+  byLabel(view, '拒否').props.onPress();
+  await settled();
+  assert.deepEqual(m.answers, [['deny', undefined]]);
+}
+
+// Between the tap and the answer (a fingerprint takes a while) the request may be replaced under the same id.
+{
+  const now = { ...base, jobs: jobs.map((job) => ({ ...job })) };
+  assert.equal(standingApproval([now], base, false), now);
+  assert.equal(standingApproval([], base, false), 'gone');
+  assert.equal(standingApproval([{ ...now, command: 'rm -rf /' }], base, false), 'gone');
+  const swapped = { ...now, jobs: now.jobs.map((job) => job.index === 2 ? { ...job, name: '別のジョブ' } : job) };
+  assert.equal(standingApproval([swapped], base, false), 'changed', 'ticks never land on other jobs');
+  assert.equal(standingApproval([swapped], base, true), swapped, 'refusing is still right');
+  assert.equal(standingApproval([{ ...now, jobs: undefined }], base, false), 'changed');
+  assert.equal(standingApproval([{ ...now, jobs: undefined, jobs_invalid: true }], { ...base, jobs: undefined }, false), 'changed');
+}
+
+// What was read on request stays through the polls that leave it out.
+{
+  const read: ApprovalCard = { ...base, generation: 4, detailsLoaded: true, effect: { action: 'send', recipients: ['a'], unreadable: [] } as any };
+  const kept = preserveApprovalDetails({ ...base, since: 5 }, read);
+  assert.equal(kept.detailsLoaded, true);
+  assert.deepEqual(kept.effect, read.effect);
 }
 
 console.log('approval inbox card: detail action, selection persistence and fail-closed jobs passed');

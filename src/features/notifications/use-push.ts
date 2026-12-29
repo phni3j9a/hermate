@@ -16,7 +16,8 @@ import { scopeOf } from '../../storage/account-scope';
 import {
   TEST_PROFILE, TEST_PROFILE_ONLY, type ConnectionState, type HermesClient, type ProfileRow,
 } from '../../hermes/transport/client';
-import { featureLink } from '../../navigation/hub-layout';
+import { homeLink } from '../../navigation/tabs';
+import { openInboxTray } from './tray-store';
 import type { RootStackParamList } from '../../navigation/types';
 import { getPrefs, updatePrefs, usePrefs } from '../../storage/prefs-store';
 import { loadBotsLocal } from '../bots/bots-store';
@@ -232,8 +233,8 @@ const canGo = (p: PushOpenParams, rows: ProfileRow[], state: ConnectionState) =>
 function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
   const target = resolvePushTarget(params, profiles);
   switch (target.screen) {
-    case 'Inbox': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'inbox', target.params), { pop: true });
-    case 'BotChat': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'home',
+    case 'Inbox': return openInboxTray(target.params);
+    case 'BotChat': return nav.navigate('Main', homeLink(
       { screen: 'BotChat', params: target.params }), { pop: true });
     case 'Push': return nav.navigate('Push');
   }

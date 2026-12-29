@@ -137,7 +137,7 @@ const RUN_STATUS_LABELS: Record<string, string> = {
   completed: '完了',
   success: '完了',
   ok: '完了',
-  blocked: 'ブロック',
+  blocked: '対応待ち',
   failed: '失敗',
   error: '失敗',
   crashed: 'クラッシュ',
@@ -345,11 +345,11 @@ export function describeKanbanEvent(event: Pick<KanbanEvent, 'kind' | 'payload'>
     case 'completed':
       return { label: '完了', summary: str('summary') || str('result_preview') };
     case 'blocked':
-      return { label: 'ブロック — 人間の入力が必要', summary: str('reason') };
+      return { label: '対応待ちになりました', summary: str('reason') };
     case 'unblocked': {
       const status = str('status');
       return {
-        label: status ? `ブロック解除 → ${stageLabel(status)}` : 'ブロック解除 → Ready',
+        label: status ? `再開 → ${stageLabel(status)}` : '再開 → 開始待ち',
         summary: str('reason'),
       };
     }
@@ -363,19 +363,19 @@ export function describeKanbanEvent(event: Pick<KanbanEvent, 'kind' | 'payload'>
     case 'specified': {
       const fields = stringList(p.changed_fields);
       return {
-        label: 'トリアージエージェントが仕様を作成',
+        label: 'エージェントが仕様を作成',
         summary: fields.length ? `更新: ${fields.join(', ')}` : str('new_title'),
       };
     }
     case 'promoted': {
       const status = str('status');
       return {
-        label: status ? `昇格 → ${stageLabel(status)}` : '依存関係が完了 — Ready に昇格',
+        label: status ? `先行タスクが完了 → ${stageLabel(status)}` : '先行タスクが完了 → 開始待ち',
         summary: '',
       };
     }
     case 'scheduled':
-      return { label: '後で実行するようスケジュール', summary: str('reason') };
+      return { label: '開始時刻を予約', summary: str('reason') };
     case 'archived':
       return { label: 'アーカイブ済み', summary: '' };
     case 'reprioritized': {
@@ -521,7 +521,7 @@ export function diagnosticActionLabel(action: Pick<KanbanDiagnosticAction, 'kind
     case 'reassign':
       return '再割当';
     case 'unblock':
-      return 'ブロックを解除';
+      return '開始待ちに戻す';
     case 'comment':
       return 'コメントを追加';
     default:

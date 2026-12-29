@@ -6,7 +6,8 @@ import {
   type UnifiedItem, type UnifiedSource,
 } from '../src/features/bots/search-unified';
 import { openSearchTarget } from '../src/features/bots/search-open';
-import { featureLink } from '../src/navigation/hub-layout';
+import { homeLink, tabLink } from '../src/navigation/tabs';
+import { getTray } from '../src/features/notifications/tray-store';
 import type { ChatHit, SearchAgent } from '../src/features/bots/search-logic';
 import type { ProfileRow } from '../src/hermes/transport/client';
 import type { SessionSummary } from '../src/features/chat/logic/history';
@@ -151,35 +152,39 @@ const nav = {
   navigate: (...args: unknown[]) => { calls.push(['navigate', ...args]); },
   popTo: (...args: unknown[]) => { calls.push(['popTo', ...args]); },
 };
-const pinned = ['home'] as const;
 const takeCall = () => calls.shift();
-openSearchTarget(nav, { kind: 'agent', profile: 'luna' }, { pinnedTabs: pinned });
-assert.deepEqual(takeCall(), ['popTo', 'Main', featureLink(pinned, 'home', { screen: 'BotChat', params: { profile: 'luna' } })]);
-openSearchTarget(nav, { kind: 'group', groupId: 'r1' }, { pinnedTabs: pinned });
-assert.deepEqual(takeCall(), ['popTo', 'Main', featureLink(pinned, 'home', { screen: 'Group', params: { groupId: 'r1' } })]);
-openSearchTarget(nav, { kind: 'chat', profile: 'research', sessionId: 's2' }, { query: ' 観測 ', pinnedTabs: pinned });
-assert.deepEqual(takeCall(), ['popTo', 'Main', featureLink(pinned, 'home', {
+openSearchTarget(nav, { kind: 'agent', profile: 'luna' });
+assert.deepEqual(takeCall(), ['popTo', 'Main', homeLink({ screen: 'BotChat', params: { profile: 'luna' } })]);
+openSearchTarget(nav, { kind: 'group', groupId: 'r1' });
+assert.deepEqual(takeCall(), ['popTo', 'Main', homeLink({ screen: 'Group', params: { groupId: 'r1' } })]);
+openSearchTarget(nav, { kind: 'chat', profile: 'research', sessionId: 's2' }, { query: ' 観測 ' });
+assert.deepEqual(takeCall(), ['popTo', 'Main', homeLink({
   screen: 'BotChat', params: { profile: 'research', sessionId: 's2', searchQuery: '観測' },
 })]);
-openSearchTarget(nav, { kind: 'feature', feature: 'board' }, { pinnedTabs: pinned });
-assert.deepEqual(takeCall(), ['popTo', 'Main', featureLink(pinned, 'board')]);
+openSearchTarget(nav, { kind: 'tab', tab: 'BoardTab' });
+assert.deepEqual(takeCall(), ['popTo', 'Main', tabLink('BoardTab')]);
 
-openSearchTarget(nav, { kind: 'agent', profile: 'luna' }, { pinnedTabs: pinned, inBotsStack: true });
+openSearchTarget(nav, { kind: 'agent', profile: 'luna' }, { inBotsStack: true });
 assert.deepEqual(takeCall(), ['navigate', 'BotChat', { profile: 'luna', sessionId: undefined, draftId: undefined }]);
-openSearchTarget(nav, { kind: 'chat', profile: 'research' }, { query: '観測', pinnedTabs: pinned, inBotsStack: true });
+openSearchTarget(nav, { kind: 'chat', profile: 'research' }, { query: '観測', inBotsStack: true });
 assert.deepEqual(takeCall(), ['navigate', 'BotChat', { profile: 'research', sessionId: undefined, draftId: undefined, searchQuery: '観測' }]);
-openSearchTarget(nav, { kind: 'group', groupId: 'r1' }, { pinnedTabs: pinned, inBotsStack: true });
+openSearchTarget(nav, { kind: 'group', groupId: 'r1' }, { inBotsStack: true });
 assert.deepEqual(takeCall(), ['navigate', 'Group', { groupId: 'r1' }]);
-openSearchTarget(nav, { kind: 'feature', feature: 'board' }, { pinnedTabs: pinned, inBotsStack: true });
-assert.deepEqual(takeCall(), ['navigate', 'Main', featureLink(pinned, 'board')]);
+openSearchTarget(nav, { kind: 'tab', tab: 'BoardTab' }, { inBotsStack: true });
+assert.deepEqual(takeCall(), ['navigate', 'Main', tabLink('BoardTab')]);
 
-openSearchTarget(nav, { kind: 'app', slug: 'github' }, { pinnedTabs: pinned });
+openSearchTarget(nav, { kind: 'inbox' });
+assert.equal(getTray().visible, true, 'the tray opens over the search');
+assert.equal(takeCall(), undefined);
+openSearchTarget(nav, { kind: 'app', slug: 'github' });
 assert.deepEqual(takeCall(), ['navigate', 'AppDetail', { slug: 'github' }]);
-openSearchTarget(nav, { kind: 'mcp', name: 'search' }, { pinnedTabs: pinned });
+openSearchTarget(nav, { kind: 'mcp', name: 'search' });
 assert.deepEqual(takeCall(), ['navigate', 'McpDetail', { name: 'search' }]);
-for (const route of ['Vault', 'Managers', 'ApiKeys', 'Providers', 'ModelManage', 'Server', 'Push', 'About', 'TabBarEditor'] as const) {
-  openSearchTarget(nav, { kind: 'route', route }, { pinnedTabs: pinned });
+for (const route of ['Vault', 'Managers', 'ApiKeys', 'Providers', 'ModelManage', 'Server', 'Push', 'About', 'Connectors', 'RateLimits', 'LockSettings', 'Routines'] as const) {
+  openSearchTarget(nav, { kind: 'route', route });
   assert.deepEqual(takeCall(), ['navigate', route]);
 }
+openSearchTarget(nav, { kind: 'route', route: 'ModelPicker' });
+assert.deepEqual(takeCall(), ['navigate', 'ModelPicker', { scope: 'app' }], "the app's default, not an Agent's");
 
 console.log('OK: 統合検索の集約・分類・インライン件数・設定ショートカット・会話結果・結果遷移');

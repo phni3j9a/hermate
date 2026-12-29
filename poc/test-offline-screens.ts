@@ -17,11 +17,9 @@ mock.module('@react-navigation/native', () => ({
   useIsFocused: () => true,
   useFocusEffect: (fn: typeof focus) => { askFocus = focus as typeof askFocus; focus = fn; }, StackActions: { popTo: (name: string) => ({ type: 'POP_TO', payload: { name } }) },
 }));
-const { InHub } = await import('../src/navigation/hub-mode');
-let inHub = false;
 mock.module('react', () => ({
   ...react, useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
-  useContext: (ctx: any) => ctx === InHub ? inHub : [false, noop], useState, useRef: (current: any) => useState({ current })[0], useEffect: noop,
+  useContext: () => [false, noop], useState, useRef: (current: any) => useState({ current })[0], useEffect: noop,
   useCallback: (fn: Function) => fn, useMemo: (fn: Function) => fn(),
 }));
 mock.module('react-native', () => ({
@@ -34,11 +32,11 @@ mock.module('../src/components', () => ({
   AppIcon: noop, BottomSheet: noop, Card: noop, FieldNote: noop, SegmentedControl: noop, Separator: noop,
   EmptyState: noop, BotFace: noop, FloatingPopover: noop, HeaderCircleButton: noop, HeaderBack: noop, SectionLabel: noop,
   PillButton: noop, PrimaryButton: noop, PressableRow: noop, ScreenHeader: noop, Spinner: noop, Tap: noop,
-  TAB_ROW: 0, setTabAttention: noop, useDockFoot: zero, useDockPad: zero, useHeaderPad: zero, useKeyboardHeight: zero, useReducedMotion: noop,
+  TAB_ROW: 0, useDockFoot: zero, useDockPad: zero, useHeaderPad: zero, useKeyboardHeight: zero, useReducedMotion: noop,
 }));
 const snap = { state: 'offline', profiles: [] as any[] };
 let reconnects = 0, failProfiles = false, failGroups = true;
-let groupRooms: any[] = [], groupEvents: any[] = [], groupDriver: any = null, rosterStatus: any = {}, inboxState: any = { items: [], approvals: [] };
+let groupRooms: any[] = [], groupEvents: any[] = [], groupDriver: any = null, rosterStatus: any = {}, waitingItems: any[] = [], inboxState: any = { items: [], approvals: [] };
 let botsLocal: any = { folders: [], seen: {}, sessionSeen: {}, collapsed: {} };
 const client = {
   getSnapshot: () => snap,
@@ -77,7 +75,7 @@ mock.module('../src/features/bots/Toast', () => ({ useToast: () => ({ show: (m: 
 mock.module('../src/features/bots/bots-store', () => ({
   useBotsLocal: () => botsLocal, useRosterStatus: () => rosterStatus, updateBotsLocal: noop,
 }));
-mock.module('../src/features/notifications/use-inbox', () => ({ useInbox: () => inboxState }));
+mock.module('../src/features/notifications/use-waiting', () => ({ useWaiting: () => ({ items: waitingItems, inbox: inboxState, links: [] }) }));
 let land: (() => void) | undefined;
 mock.module('../src/features/agent-world/use-team-feed', () => ({
   useTeamFeed: () => ({
@@ -86,6 +84,11 @@ mock.module('../src/features/agent-world/use-team-feed', () => ({
     lookRef: { current: null }, node: null,
   }),
 }));
+const disk = new Map<string, string>();
+mock.module('@react-native-async-storage/async-storage', () => ({ default: {
+  getItem: async (k: string) => disk.get(k) ?? null, setItem: async (k: string, v: string) => { disk.set(k, v); },
+} }));
+const { getPrefs, updatePrefs } = await import('../src/storage/prefs-store');
 const { BotsScreen } = await import('../src/features/bots/BotsScreen');
 
 function collect(node: any, out: any[] = []): any[] {
@@ -112,14 +115,16 @@ function headlineOf(tree: any) {
 }
 function panelOf(tree: any, title: string) { return props(tree).find((p) => p && p.title === title); }
 
-// Header: date on the left, list toggle / inbox / add on the right.
+// Header: date on the left, 全体 / 一覧 and add on the right. What waits is the inbox slip's to say.
 const initial = render();
 const header = headerOf(initial);
 assert.ok(header, 'header rendered');
 assert.match(collect(header.left).map((e) => e.props?.children).filter((x) => typeof x === 'string').join(' '), /\d+月\d+日 [日月火水木金土]曜日/);
-for (const label of ['リスト表示', '受信トレイ', 'Agent またはグループを作成']) {
-  assert.ok(collect(header.right).some((e) => e.props?.label === label), `header action ${label}`);
-}
+assert.ok(collect(header.right).some((e) => e.props?.label === 'エージェントまたはグループを作成'));
+assert.ok(!collect(header.right).some((e) => /受信/.test(e.props?.label ?? '')));
+/** The header's 全体 / 一覧, called as the person taps it. */
+const viewSwitch = (tree: any) => collect(headerOf(tree).right).find((e) => 'onChange' in (e.props ?? {}))!.props;
+assert.equal(viewSwitch(initial).value, 'body');
 assert.equal(headlineOf(initial), '接続していません');
 assert.equal(teamOf(initial).view, 'offline');
 // The offline branch keeps the create menu available and shows the reconnect action.
@@ -131,22 +136,10 @@ assert.equal(reconnects, 1);
 assert.ok(props(initial).some((p) => p?.label === 'エージェントを作成'));
 assert.ok(props(initial).some((p) => p?.label === 'グループを作成'));
 
-// The same offline state in the Hub still offers a way back, beside the date and header actions.
-inHub = true;
-let backs = 0;
-const hub = render({ dispatch: (a: any) => { assert.equal(a.payload.name, 'HubHome'); backs++; } });
-const hubHeader = headerOf(hub);
-const back = collect(hubHeader.left).find((e) => e.props?.label === '管理に戻る');
-assert.ok(back, 'hub back button');
-back.props.onPress();
-assert.equal(backs, 1);
-assert.ok(collect(hubHeader.right).some((e) => e.props?.label === 'Agent またはグループを作成'));
-inHub = false;
-
 // Connected: loading -> error (groups) -> error (profiles) -> empty.
 snap.state = 'connected';
 const loadingTree = render();
-assert.ok(props(loadingTree).some((p) => p?.accessibilityLabel === 'Agent 一覧を読み込んでいます'));
+assert.ok(props(loadingTree).some((p) => p?.accessibilityLabel === 'エージェントを読み込んでいます'));
 assert.equal(headlineOf(loadingTree), '読み込んでいます');
 assert.equal(teamOf(loadingTree).view, 'loading');
 focus!();
@@ -236,12 +229,12 @@ assert.equal(item('c').line, '新しい返信');
 assert.equal(item('d').state, 'idle');
 assert.equal(item('d').line, '');
 assert.equal(item('group:r1').state, 'wait');
-assert.equal(item('group:r1').line, '返信待ち');
+assert.equal(item('group:r1').line, '対応待ち');
 assert.equal(item('group:r1').color, '#E2E4E9');
 assert.equal(item('group:r1').darkColor, '#9AA1AF');
 assert.deepEqual(item('group:r1').members, ['a', 'c']);
-assert.equal(headlineOf(rich), 'アルファが返信を待っています');
-assert.ok(byProps(rich, (p) => p.label === '受信トレイ、3件').length === 1);
+assert.equal(headlineOf(rich), 'アルファが待っています');
+assert.equal(byProps(rich, (p) => typeof p.label === 'string' && p.label.startsWith('受信')).length, 0);
 
 // A job tag does not confer ownership of a different profile's session.
 inboxState.approvals = [
@@ -256,8 +249,20 @@ assert.deepEqual(teamRoutes.splice(0), [
   ['BotChat', { profile: 'd' }],
   ['BotChat', { profile: 'c', sessionId: 'side-c' }],
 ]);
-assert.ok(byProps(waiting, p => p.label === '受信トレイ、6件').length === 1);
 inboxState.approvals = [];
+
+// A blocked task waits on the person without a conversation to open; an input only its conversation takes has one.
+waitingItems = [
+  { kind: 'task', id: 't:1', profile: 'd' }, { kind: 'task', id: 't:2' },
+  { kind: 'input', id: 's:c:side', profile: 'c', sessionId: 'side' },
+];
+const owed = teamOf(render(nav));
+assert.deepEqual([owed.items.find((i: any) => i.id === 'd')].map((i: any) => [i.owes, i.state, i.line]), [[true, 'idle', '対応待ち']]);
+assert.deepEqual([owed.items.find((i: any) => i.id === 'c')].map((i: any) => [i.owes, i.state]), [[false, 'wait']]);
+owed.onOpen('d');
+owed.onOpen('c');
+assert.deepEqual(teamRoutes.splice(0), [['BotChat', { profile: 'd' }], ['BotChat', { profile: 'c', sessionId: 'side' }]]);
+waitingItems = [];
 
 // Tap/long-press navigation: main, side chat for a waiting side chat, group, and the existing menus.
 team.onOpen('a');
@@ -290,9 +295,11 @@ rich = render(nav);
 const bounds = teamOf(rich).bounds;
 body.props.onLayout(layout);
 assert.equal(teamOf(render(nav)).bounds, bounds, 'unchanged bounds preserve identity');
-const listToggle = byProps(rich, (p) => p.label === 'リスト表示')[0];
-listToggle.onPress();
+viewSwitch(rich).onChange('list');
+await Bun.sleep(0);
+assert.equal(JSON.parse(disk.get('hermate.prefs.v1')!).teamView, 'list', 'the choice is remembered');
 rich = render(nav);
+assert.equal(viewSwitch(rich).value, 'list');
 team = teamOf(rich);
 assert.deepEqual([...team.rowTargets].map(([id, target]: any) => [id, target.y]),
   [['a', 144], ['c', 270], ['d', 396], ['group:r1', 522]], 'fixed heights include search and section headers');
@@ -310,9 +317,20 @@ assert.equal(rowA.sideActive, true);
 assert.ok(rowA.time);
 assert.equal(rowC.state, 'news');
 assert.equal(rowC.preview, '新着の返信');
-assert.equal(rowG.tag, '2 Agents');
+assert.equal(rowG.tag, '2人');
 assert.equal(rowG.state, 'wait');
 assert.equal(rowG.preview, 'アルファ、チャーリー');
+
+// Only the faces at work move in the list, and only while connected.
+const moving = () => byProps(render(nav), (p) => typeof p.menuLabel === 'string').map((p) => !!p.avatar.props.running);
+assert.deepEqual(moving(), [false, false, false, false]);
+rosterStatus.d.running = true;
+assert.deepEqual(moving(), [false, false, true, false]);
+snap.state = 'offline';
+assert.deepEqual(moving(), [false, false, false, false]);
+snap.state = 'connected';
+rosterStatus.d.running = false;
+render(nav);
 
 // The list keeps the latest message even when the face shows a different status or approval.
 rosterStatus.d.running = true;
@@ -332,7 +350,7 @@ rosterStatus.d.running = false;
 assert.equal(await refreshRoom({ running: true }), '作業中');
 assert.equal(await refreshRoom({ blocked: true }), '進めますか？');
 const attempt = { member_id: 'c', task_id: 'task', execution_generation: 1 };
-assert.equal(await refreshRoom({ pending_actions: [{ ...attempt, kind: 'retry' }, { ...attempt, kind: 'discard' }] }), '返信待ち');
+assert.equal(await refreshRoom({ pending_actions: [{ ...attempt, kind: 'retry' }, { ...attempt, kind: 'discard' }] }), '対応待ち');
 assert.equal(await refreshRoom({ pending_actions: [{
   ...attempt, kind: 'approval', request_id: 'q',
   approval: { choices: ['once', 'deny'], description: '予定の登録を許可しますか？詳細' },
@@ -377,6 +395,10 @@ requestAsk();
 const blurAsk = askFocus!();
 const askDock = () => byProps(render(nav), (p) => p.onSubmit && 'recipientName' in p)[0];
 teamOf(render(nav)).onOpen('group:r1');
+// in the list the rows become the recipients, one of them picked
+const asked = byProps(render(nav), (p) => 'avatar' in p && 'on' in p);
+assert.deepEqual(asked.map((p) => [p.name, p.on]), [['アルファ', false], ['チャーリー', false], ['デルタ', false], ['グループ1', true]]);
+assert.equal(viewSwitch(render(nav)).disabled, true);
 askDock().onChangeText('チームに依頼');
 const send = askDock().onSubmit;
 send(); send();

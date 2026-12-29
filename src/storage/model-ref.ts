@@ -1,4 +1,4 @@
-// A model as the app remembers it (favourites, hidden models): the same id under two providers is two models.
+// A model as the app remembers it (the hidden models): the same id under two providers is two models.
 // No React Native here, so the model-list logic and its bun tests can use it.
 
 export type ModelRef = { provider: string; model: string };
@@ -7,7 +7,6 @@ export const modelRefKey = (r: ModelRef) => `${r.provider}\0${r.model}`;
 
 const has = (list: readonly ModelRef[], r: ModelRef) => list.some((x) => x.provider === r.provider && x.model === r.model);
 
-export const isFavoriteModel = (p: { favoriteModels: readonly ModelRef[] }, r: ModelRef) => has(p.favoriteModels, r);
 export const isHiddenModel = (p: { hiddenModels: readonly ModelRef[] }, r: ModelRef) => has(p.hiddenModels, r);
 
 /** `list` without `r`, or with `r` at its end. */

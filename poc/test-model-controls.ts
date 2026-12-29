@@ -5,7 +5,7 @@ import {
   setSessionFast, type ChatTransport,
 } from '../src/features/chat/logic/api';
 import {
-  approvalErrorMessage, approvalModeLabel, approvalOffBody, approvalOffTitle, approvalRowSub, approvalScope,
+  approvalErrorMessage, approvalModeLabel, approvalOffBody, approvalOffTitle, approvalScope,
   fastErrorMessage, fastIsOn, fastSupported, fastWriteValue, isManagedApprovalError, needsOffConfirmation,
   normalizeApprovalMode, normalizeFastTier, pickerChatContext, resolveApprovalState, resolveFastState,
 } from '../src/features/chat/logic/model-controls';
@@ -20,13 +20,12 @@ for (const [raw, expected] of [
 ] as const) {
   assert.equal(normalizeApprovalMode(raw), expected, `approval ${JSON.stringify(raw)}`);
 }
-assert.equal(approvalModeLabel('smart'), 'Smart');
-assert.equal(approvalModeLabel('manual'), 'Manual');
-assert.equal(approvalModeLabel('off'), 'Off');
-assert.equal(approvalScope('ルナ'), 'ルナのすべてのチャットに適用');
-assert.equal(approvalRowSub('ルナ'), 'ルナの全チャットに適用');
-assert.equal(approvalOffTitle(), '承認をオフにしますか？');
-assert.equal(approvalOffBody('ルナ'), 'ルナのすべてのチャットで、確認なしでコマンドが実行されます。');
+assert.equal(approvalModeLabel('smart'), '必要なときだけ');
+assert.equal(approvalModeLabel('manual'), '毎回');
+assert.equal(approvalModeLabel('off'), '確認しない');
+assert.equal(approvalScope('ルナ'), 'ルナのすべての会話に使います');
+assert.equal(approvalOffTitle(), '確認なしで実行しますか？');
+assert.equal(approvalOffBody('ルナ'), 'ルナのすべての会話で、確認なしでコマンドが実行されます。');
 assert.equal(needsOffConfirmation('smart', 'off'), true);
 assert.equal(needsOffConfirmation('manual', 'off'), true);
 assert.equal(needsOffConfirmation(null, 'off'), true);
@@ -59,12 +58,12 @@ assert.equal(resolveFastState({ ...baseFast, sessionId: '' }).kind, 'disabled');
 assert.deepEqual(resolveFastState({ ...baseFast, connected: false }), { kind: 'disabled', reason: 'offline', on: false, sub: 'サーバーに接続すると使えます' });
 assert.deepEqual(resolveFastState({ ...baseFast, loading: true, result: null }), { kind: 'loading', on: false, sub: '確認しています…' });
 assert.deepEqual(resolveFastState({ ...baseFast, error: Error('offline') }), { kind: 'error', on: false, sub: '読み込みに失敗しました' });
-assert.deepEqual(resolveFastState({ ...baseFast, result: { value: 'normal', options: [] } }), { kind: 'unsupported', on: false, sub: 'このモデルは非対応' });
+assert.deepEqual(resolveFastState({ ...baseFast, result: { value: 'normal', options: [] } }), { kind: 'unsupported', on: false, sub: 'このモデルは対応していません' });
 assert.equal(resolveFastState({ ...baseFast, result: { value: 'fast', options: [] } }).kind, 'unsupported');
 for (const [value, on] of [['normal', false], ['fast', true], [' FAST ', true], ['auto', false], ['cold', false], ['ultrafast', true]] as const) {
   const state = resolveFastState({ ...baseFast, result: { value, options: opts } });
   assert.equal(state.kind, 'ready');
-  if (state.kind === 'ready') { assert.equal(state.on, on, value); assert.equal(state.sub, 'このチャットだけ高速化'); }
+  if (state.kind === 'ready') { assert.equal(state.on, on, value); assert.equal(state.sub, 'この会話だけに使います'); }
 }
 assert.equal(resolveFastState({ ...baseFast, result: { value: 'priority', options: opts } }).kind, 'error');
 assert.equal(resolveFastState({ ...baseFast, result: null }).kind, 'loading');
@@ -339,7 +338,7 @@ if (!out.ok) {
   assert.equal(out.reason, 'write'); assert.equal(out.message, 'このモデルでは Fast を使えません');
   assert.deepEqual(out.value, { value: 'fast', options: [] });
   const afterRefusal = resolveFastState({ ...baseFast, result: out.value });
-  assert.deepEqual(afterRefusal, { kind: 'unsupported', on: false, sub: 'このモデルは非対応' });
+  assert.deepEqual(afterRefusal, { kind: 'unsupported', on: false, sub: 'このモデルは対応していません' });
 }
 assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'read']);
 reset();

@@ -134,7 +134,7 @@ export function TaskNotifications({ taskId, api, readOnly, onToast }: TaskNotifi
             );
           })}
           <Text style={{ paddingHorizontal: 2, paddingTop: 4, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
-            オンのプラットフォームには、このタスクが完了・ブロック・停止したときにホームチャネルへ通知が届きます。
+            オンのプラットフォームには、このタスクが完了したとき、対応待ちになったとき、停止したときにホームチャネルへ通知が届きます。
           </Text>
           {readOnly ? (
             <Text style={{ paddingHorizontal: 2, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>

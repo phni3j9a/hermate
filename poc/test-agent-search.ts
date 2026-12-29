@@ -113,4 +113,4 @@ assert.equal(archivedHit.archived, true);
 assert.deepEqual(await searchAgentChats(t, agents, '   '), { hits: [], failed: false });
 assert.deepEqual(await searchAgentChats(t, agents, '月', () => false), { hits: [], failed: false });
 
-console.log('OK: Agent 検索の対象・分類・失敗耐性');
+console.log('OK: エージェント検索の対象・分類・失敗耐性');

@@ -616,7 +616,6 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
   const selectSeq = useRef(0);
   const answerBranchSeq = useRef(0);
   const [selectedTool, setSelectedTool] = useState<ToolPart | null>(null);
-  const [modelChoiceOpen, setModelChoiceOpen] = useState(false);
   const { copy } = useCopy();
   const { text, setText, entry } = useDraft(conversationDraftKey(conversation));
   const [dockH, setDockH] = useState(72);
@@ -630,7 +629,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
   const [commandHint, setCommandHint] = useState<string | null>(null);
   // Search hides the composer and drawers / sheets / the tool detail cover it: none may leave the mic live.
   const draft = useComposerDraft(toast,
-    !writable || phase !== 'ready' || search || sidebarOpen || contextOpen || !!selection || modelChoiceOpen || pastOpen || !!selectedTool);
+    !writable || phase !== 'ready' || search || sidebarOpen || contextOpen || !!selection || pastOpen || !!selectedTool);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
   const draftModelRef = useRef(draftModel);
@@ -1518,14 +1517,15 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
   }, [client, profile, writable]);
 
   const dismissCommand = useCallback((id: string) => setTail((t) => t.filter((x) => x.t !== 'command' || x.item.id !== id)), []);
-  /** ModelPicker route params carrying this chat's profile and session (or draft) context, so its Fast / Approve
-   *  card can act on this conversation; Settings / BotDetail / BotEdit navigate without it. */
+  /** ModelPicker route params carrying this chat's profile and session (or draft) context, so it can
+   *  offer 使う範囲 and act on this conversation; 管理 / BotDetail / BotEdit navigate without it. */
   const chatPickerParams = (sessionId?: string | null) => {
     const draft = startedAsDraft && !promoted.current && !sid.current;
     const id = sessionId ?? sid.current;
     return { profile, chat: { profile, ...(draft ? { draft: true } : {}), ...(!draft && id ? { sessionId: id } : {}) } };
   };
-  // C's /new, /model scope choice and draft slash handling live here: `switchTo` starts a side-chat draft and
+  const modelPickerRef = useRef<() => void>(() => {});
+  // C's /new, /model and draft slash handling live here: `switchTo` starts a side-chat draft and
   // commands that need a session state so instead of being silently dropped before the draft's first send.
   const runSlash = useCallback(async function run(line: string, depth = 0, id = 'cmd:' + uuid()): Promise<void> {
     const session = sid.current, route = routeSlash(line);
@@ -1538,7 +1538,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         ? t.map((x) => x.t === 'command' && x.item.id === id ? { ...x, item } : x)
         : [...t, { t: 'command', item }]);
     };
-    if (need === 'blocked') return note('Agent Chat では新しい会話を始められません', 'error');
+    if (need === 'blocked') return note('このコマンドは使えません。新しい会話は /new で始められます', 'error');
     if (need === 'new') {
       if (depth) dismissCommand(id);
       switchTo({ kind: 'draft', profile, draftId: newDraftId() });
@@ -1558,10 +1558,10 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         await stop();
         return;
       }
-      // /model: main changes the Agent default; a side chat or draft chooses this conversation vs the default.
+      // /model: the picker itself asks 使う範囲 (this conversation, or the Agent's default a main chat follows).
       if (depth) dismissCommand(id);
       if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile, chat: chatPickerParams(session).chat });
-      else setModelChoiceOpen(true);
+      else modelPickerRef.current();
       return;
     }
     note('実行しています…', 'pending');
@@ -1742,7 +1742,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     return true;
   }, [client, profile, isMain, toast]);
 
-  /** The choice sheet's 「この会話だけ」: per-session ModelPicker (or the draft's remembered model). */
+  /** A side chat's ModelPicker: this conversation first (or the draft's remembered model), the Agent's default beside it. */
   const openSessionModelPicker = useCallback(() => {
     if (!alive.current) return;
     const isDraftNow = startedAsDraft && !promoted.current && !sid.current;
@@ -1762,6 +1762,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       toast(friendlyError(String(e)));
     }
   }, [startedAsDraft, isMain, navigation, profile, draftModel, model, provider, applyDraftModel, applySessionModel, applySessionReasoning, toast]);
+  modelPickerRef.current = openSessionModelPicker;
 
   const data = useMemo(() => {
     const list: Row[] = [...base];
@@ -2033,7 +2034,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     : conversation.kind === 'session' ? (subtitle ?? bot.name) : bot.name;
   const emptyBody = conversation.kind === 'draft' ? `${bot.name}に何でも話しかけてください` : bot.tag || undefined;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
-  const suppressed = search || sidebarOpen || !!selection || contextOpen || modelChoiceOpen || draft.menu || pastOpen;
+  const suppressed = search || sidebarOpen || !!selection || contextOpen || draft.menu || pastOpen;
   const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
   liveRef.current = live;
   // A fresh tool event can beat the deferred display.status. Recheck the original watermark and admission.
@@ -2099,8 +2100,8 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
   const changeModelFromSheet = useCallback(() => {
     setContextOpen(false);
     if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile, chat: chatPickerParams(sid.current).chat });
-    else setModelChoiceOpen(true);
-  }, [isMain, navigation, profile, chatPickerParams]);
+    else openSessionModelPicker();
+  }, [isMain, navigation, profile, chatPickerParams, openSessionModelPicker]);
   // 思考の深さ independently from the model: the same picker opens directly (session handoff for a side chat,
   // Agent default for the main chat), where the 思考の深さ pills sit above the model list.
   const changeReasoningFromSheet = useCallback(() => {
@@ -2406,7 +2407,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         </View>
       </GestureDetector>
 
-      {(auxiliary || contextOpen || draft.menu || pastOpen || selectedTool || selection || modelChoiceOpen) && <>
+      {(auxiliary || contextOpen || draft.menu || pastOpen || selectedTool || selection) && <>
       <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()}
@@ -2452,25 +2453,6 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
             <View style={{ flex: 1 }}>
               <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: reason ? theme.fg2 : theme.fg }}>{title}</Text>
               {reason ? <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{reason}</Text> : null}
-            </View>
-          </PressableRow>
-        ))}
-      </BottomSheet>
-
-      <BottomSheet visible={modelChoiceOpen} title="モデルを変更" onClose={() => setModelChoiceOpen(false)}>
-        {([{
-          title: 'この会話だけ', icon: 'message-circle', hint: 'この会話のモデルを変更します',
-          run: () => { setModelChoiceOpen(false); openSessionModelPicker(); },
-        }, {
-          title: 'エージェントの既定モデル', icon: 'bot', hint: '新しい会話から使われます',
-          run: () => { setModelChoiceOpen(false); navigation.navigate('ModelPicker', { scope: 'bot', profile, chat: chatPickerParams().chat }); },
-        }] as const).map(({ title, icon, hint, run }) => (
-          <PressableRow key={title} accessibilityLabel={title} accessibilityHint={hint} onPress={run}
-            style={{ minHeight: 56, paddingHorizontal: 18, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-            <AppIcon name={icon} size={19} color={theme.fg} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{title}</Text>
-              <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{hint}</Text>
             </View>
           </PressableRow>
         ))}

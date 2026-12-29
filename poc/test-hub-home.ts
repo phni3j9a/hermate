@@ -1,27 +1,14 @@
-// bun poc/test-hub-home.ts — Hub summary logic: section destinations, usage meters, connection warnings and
+// bun poc/test-hub-home.ts — 管理's summary logic: the pinned usage gauges, the connected apps and MCP servers, and
 // manager wording, driven by the real connectors / rate-limit normalizers.
 import assert from 'node:assert/strict';
 import { joinApps } from '../src/hermes/connectors/connectors-format';
 import type { ConnectorAccountRow, ConnectorCatalogRow, ConnectorRow, McpServerRuntimeRow, McpServerSummary } from '../src/hermes/vendor/gateway-contract.generated';
-import { HUB_SECTION_IDS } from '../src/navigation/hub-layout';
 import { normalizeProviders } from '../src/features/rate-limits/logic';
 import { meterColorIndex, richBarColors } from '../src/features/rate-limits/colors';
 import { THEMES } from '../src/theme/tokens';
-import {
-  HUB_SECTION_LINK, hubConnectionSummary, hubLimitMeters, hubManagerLabel, hubResetLabel,
-} from '../src/features/hub/home-model';
+import { hubLimitGroups, hubLinks, hubManagerLabel } from '../src/features/hub/home-model';
 
-// ---------------------------------------------------------------- section destinations
-assert.deepEqual(Object.keys(HUB_SECTION_LINK).sort(), [...HUB_SECTION_IDS].sort());
-assert.deepEqual(HUB_SECTION_LINK, {
-  limits: { kind: 'feature', feature: 'limits' },
-  connect: { kind: 'feature', feature: 'connect' },
-  vault: { kind: 'root', route: 'Vault' },
-  brains: { kind: 'root', route: 'Providers' },
-  app: { kind: 'feature', feature: 'setup' },
-});
-
-// ---------------------------------------------------------------- usage meters: first two focus windows of the current provider
+// ---------------------------------------------------------------- usage: the pinned gauges under their provider
 const now = Date.UTC(2026, 4, 1, 9, 0, 0);
 const iso = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
 const providers = normalizeProviders({
@@ -32,53 +19,41 @@ const providers = normalizeProviders({
       { label: 'Weekly', used_percent: 43, resets_at: iso(4740) },
       { label: 'Opus week', scope: 'model', used_percent: 90, resets_at: iso(960) },
     ] } },
-    { name: 'Other', slug: 'other', usage: { windows: [{ label: 'Session', used_percent: 10, resets_at: iso(60) }] } },
+    { name: 'Other', slug: 'other', usage: { accounts: [
+      { id: 'a', label: '仕事', state: 'ready', windows: [{ label: 'Session', used_percent: 10, resets_at: iso(60) }] },
+      { id: 'b', label: '家', state: 'ready', windows: [{ label: 'Session', used_percent: 30, resets_at: null }] },
+    ] } },
   ],
 }, now);
-const meters = hubLimitMeters(providers, now);
-assert.equal(meters.length, 2);
-const sessionIndex = meterColorIndex('moon-demo', { scope: 'account', label: 'Session' });
-const weeklyIndex = meterColorIndex('moon-demo', { scope: 'account', label: 'Weekly' });
-assert.notEqual(sessionIndex, weeklyIndex);
-assert.deepEqual(meters.map((m) => [m.provider, m.label, m.percent, m.low, m.colorIndex]), [
-  ['Moon Demo', 'Session', 39, false, sessionIndex],
-  ['Moon Demo', 'Weekly', 57, false, weeklyIndex],
+const index = (slug: string, label: string, scope: 'account' | 'model' = 'account') => meterColorIndex(slug, { scope, label });
+const usual = hubLimitGroups(providers, null, now);
+assert.deepEqual(usual.map((g) => [g.slug, g.name, g.inUse]), [['moon-demo', 'Moon Demo', true]]);
+assert.deepEqual(usual[0].meters.map((m) => [m.label, m.percent, m.reset, m.colorIndex]), [
+  ['Session', 39, '2時間10分後にリセット', index('moon-demo', 'Session')],
+  ['Opus week', 10, '16時間後にリセット', index('moon-demo', 'Opus week', 'model')],
 ]);
-assert.equal(meters[0].reset, '2時間10分後にリセット');
-assert.equal(meters[1].reset, '3日7時間後にリセット');
-assert.equal(meters[0].key.startsWith('moon-demo:'), true);
-assert.notEqual(meters[0].key, meters[1].key);
-// Colours follow the provider/window identity, not the list position: sorting or filtering providers keeps them.
-const reordered = hubLimitMeters([...providers].reverse(), now);
-const moonSession = reordered.find((m) => m.provider === 'Moon Demo' && m.label === 'Session');
-assert.equal(moonSession?.colorIndex, sessionIndex);
-const otherSession = reordered.find((m) => m.provider === 'Other' && m.label === 'Session');
-assert.equal(otherSession?.colorIndex, meterColorIndex('other', { scope: 'account', label: 'Session' }));
-assert.deepEqual(hubLimitMeters([providers[0]], now).map((m) => [m.label, m.colorIndex]), [['Session', sessionIndex], ['Weekly', weeklyIndex]]);
-// Window label case / whitespace does not change the shared colour.
-assert.equal(meterColorIndex('moon-demo', { scope: 'account', label: ' session ' }), sessionIndex);
-// no resets_at and a low window
-const low = normalizeProviders({ provider: 'low', providers: [
-  { name: 'Low', slug: 'low', usage: { windows: [{ label: 'Today', used_percent: 85, resets_at: null }] } },
-] }, now);
-const [lowMeter] = hubLimitMeters(low, now);
-assert.equal(lowMeter.percent, 15);
-assert.equal(lowMeter.low, true);
-assert.equal(lowMeter.reset, 'リセット時刻は不明');
+// two providers: one group each, and a pool's gauge names its account
+const pins = [
+  { slug: 'other', accountId: 'b', label: 'Session', scope: 'account' as const },
+  { slug: 'moon-demo', accountId: null, label: 'Weekly', scope: 'account' as const },
+];
+const mixed = hubLimitGroups(providers, pins, now);
+assert.deepEqual(mixed.map((g) => [g.name, g.inUse, g.meters.map((m) => [m.label, m.reset])]), [
+  ['Moon Demo', true, [['Weekly', '3日7時間後にリセット']]],
+  ['Other', false, [['Session · 家', 'リセット時刻は不明']]],
+]);
+assert.notEqual(mixed[0].meters[0].key, mixed[1].meters[0].key);
+assert.deepEqual(hubLimitGroups(providers, [], now), [], 'no pins, no gauges');
+assert.deepEqual(hubLimitGroups([], null, now), []);
+// Colours follow the provider/window identity, not the list position.
+assert.equal(hubLimitGroups([...providers].reverse(), pins, now).find((g) => g.slug === 'moon-demo')!.meters[0].colorIndex, index('moon-demo', 'Weekly'));
+assert.equal(index('moon-demo', ' session '), index('moon-demo', 'Session'));
 // Under 20% uses the warning fill in both themes (not an agent palette colour).
 for (const theme of Object.values(THEMES)) {
-  assert.equal(richBarColors(theme, lowMeter.percent, lowMeter.colorIndex).fill, theme.warn);
-  assert.notEqual(richBarColors(theme, meters[0].percent, meters[0].colorIndex).fill, theme.warn);
+  const [high, low] = usual[0].meters;
+  assert.equal(richBarColors(theme, low.percent, low.colorIndex).fill, theme.warn);
+  assert.notEqual(richBarColors(theme, high.percent, high.colorIndex).fill, theme.warn);
 }
-// the first provider with windows is used when earlier entries have none
-const firstEmpty = [{ ...providers[1], slug: 'empty', windows: [], accounts: [] }, providers[1]];
-assert.deepEqual(hubLimitMeters(firstEmpty, now).map((m) => m.provider), ['Other']);
-assert.deepEqual(hubLimitMeters([], now), []);
-assert.deepEqual(hubLimitMeters([...low, ...providers], now).map(m => m.provider), ['Low', 'Moon Demo']);
-// reset wording
-assert.equal(hubResetLabel(now + 30_000, now), 'まもなく更新');
-assert.equal(hubResetLabel(now - 1_000, now), '更新待ち');
-assert.equal(hubResetLabel(now + 30 * 60_000, now), '30分後にリセット');
 
 // ---------------------------------------------------------------- connected apps + attention count (apps and MCP)
 const catalog: ConnectorCatalogRow[] = [
@@ -106,20 +81,18 @@ const mcp = {
     broken: mcpRuntime('broken', 'failed'),
   },
 };
-const summary = hubConnectionSummary({ available: true, items }, mcp);
-assert.deepEqual(summary.apps.map((a) => [a.slug, a.attention, a.status, a.caption]), [
-  ['gmail', false, '接続済み · 2 アカウント', null],
-  ['notion', true, 'アクセスの期限切れ', 'アクセスの期限切れ'],
-  ['slack', false, 'ブラウザでの許可を待っています', null],
+const links = hubLinks({ available: true, items }, mcp);
+assert.deepEqual(links.map((l) => [l.kind, l.id, l.name, l.attention]), [
+  ['app', 'gmail', 'Gmail', false], ['app', 'notion', 'Notion', true], ['app', 'slack', 'Slack', false],
+  ['mcp', 'telescope', 'telescope', false], ['mcp', 'shop', 'shop', true], ['mcp', 'broken', 'broken', true],
 ]);
-// notion (expired) + shop (auth) + broken (failed); connected apps and pending do not count
-assert.equal(summary.attention, 3);
+assert.deepEqual(links.slice(0, 3).map((l) => l.status), ['接続済み · 2 アカウント', 'アクセスの期限切れ', 'ブラウザでの許可を待っています']);
+assert.ok(links.every((l) => l.status), 'every tile says how it is');
 // A disabled app can still have accounts on file but is not an active connection.
-assert.deepEqual(hubConnectionSummary({ available: true, items: [{ ...items[0], phase: 'off' }] }, null).apps, []);
-// hosted connectors unavailable: no app tiles, MCP attention still counted
-assert.deepEqual(hubConnectionSummary({ available: false, items }, mcp), { apps: [], attention: 2 });
-assert.deepEqual(hubConnectionSummary({ available: true, items: [] }, null), { apps: [], attention: 0 });
-assert.deepEqual(hubConnectionSummary(null, null), { apps: [], attention: 0 });
+assert.deepEqual(hubLinks({ available: true, items: [{ ...items[0], phase: 'off' }] }, null), []);
+// hosted connectors unavailable: no app tiles, the MCP servers still show
+assert.deepEqual(hubLinks({ available: false, items }, mcp).map((l) => l.kind), ['mcp', 'mcp', 'mcp']);
+assert.deepEqual(hubLinks(null, null), []);
 
 // ---------------------------------------------------------------- password manager wording
 const source = (name: string, state: 'ready' | 'locked' | 'unlocked' | 'off' | 'missing', external: boolean) =>
@@ -134,4 +107,4 @@ assert.equal(hubManagerLabel([source('browser', 'ready', true)]), '使えます'
 assert.equal(hubManagerLabel([source('bitwarden', 'missing', true)]), '未設定');
 assert.equal(hubManagerLabel([source('bitwarden', 'off', true)]), '使いません');
 
-console.log('OK: 管理画面のサマリー（利用枠・連携・保管庫・行き先）');
+console.log('OK: 管理画面のサマリー（利用枠・連携・保管庫）');

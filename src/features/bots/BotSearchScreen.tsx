@@ -47,7 +47,7 @@ export function BotSearchScreen({ navigation, route }: RootScreenProps<'BotSearc
 
   const openItem = (item: UnifiedItem) => {
     remember();
-    openSearchTarget(navigation, item.target, { query, pinnedTabs: getPrefs().pinnedTabs });
+    openSearchTarget(navigation, item.target, { query });
   };
 
   const renderAgentRow = (item: UnifiedItem) => (

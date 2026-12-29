@@ -183,7 +183,6 @@ mock.module('../src/features/vault/parts', () => ({ KeyboardSheet: 'KeyboardShee
 mock.module('../src/storage/account-data', () => ({
   currentAccount: () => store.account, onAccountChange: () => noop,
 }));
-mock.module('../src/navigation/hub-mode', () => ({ BACK_TO_HUB: { type: 'BACK_TO_HUB' } }));
 mock.module('../src/features/lock/use-step-up', () => ({
   useStepUp: () => async (message: string, valid?: () => boolean) => {
     store.stepUps.push(message);
@@ -303,13 +302,17 @@ const wake = async () => { await Bun.sleep(0); await Bun.sleep(0); };
   ] });
   store.envKeys = remote({ data: [{ name: 'OPENAI_API_KEY' }] });
   const render = renderer();
-  let tree = render(() => ConnectorsScreen({ route: { name: 'ConnectTab' } } as any));
+  let tree = render(() => ConnectorsScreen({ navigation: nav, route: { name: 'Connectors' } } as any));
   const page = byType(tree, 'MockPage')[0];
   assert.ok(page, 'Connectors uses MockPage');
   assert.equal(page.props.title, '連携');
   assert.equal(page.props.subtitle, 'メール、予定、ツールを利用できるようにします');
-  assert.equal(page.props.act, null, 'root tab has no bottom アプリを連携 action');
-  assert.ok(byType(page.props.right, 'HeaderCircleButton').length === 1, 'settings stays reachable');
+  assert.equal(page.props.act.label, 'アプリを連携');
+  assert.equal(page.props.right, undefined, '設定 is on 管理, one level up');
+  page.props.act.onPress();
+  assert.deepEqual(store.navCalls.at(-1), ['navigate', 'Catalog', {}]);
+  page.props.onBack();
+  assert.deepEqual(store.navCalls.at(-1), ['goBack']);
   assert.ok(hasText(tree, 'Gmail') && hasText(tree, 'ticker'));
   const managerRows = byType(tree, 'PressableRow').filter((e) => String(e.props.accessibilityLabel ?? '').startsWith('外部パスワード管理、'));
   assert.equal(managerRows.length, 1, 'external password managers are aggregated into one row');
@@ -320,21 +323,11 @@ const wake = async () => { await Bun.sleep(0); await Bun.sleep(0); };
   assert.ok(lockNotice, 'locked manager warning notice');
   lockNotice!.props.onAction();
   assert.deepEqual(store.navCalls.at(-1), ['navigate', 'Managers', {}], '解除 goes to the existing Managers screen');
-  // hub variant: bottom アプリを連携, back to Hub, catalog navigation
-  const renderHub = renderer();
-  tree = renderHub(() => ConnectorsScreen({ route: { name: 'HubConnect' } } as any));
-  const hubPage = byType(tree, 'MockPage')[0];
-  assert.equal(hubPage.props.backLabel, '管理に戻る');
-  assert.equal(hubPage.props.act.label, 'アプリを連携');
-  hubPage.props.act.onPress();
-  assert.deepEqual(store.navCalls.at(-1), ['navigate', 'Catalog', {}]);
-  hubPage.props.onBack();
-  assert.deepEqual(store.navCalls.at(-1), ['dispatch', { type: 'BACK_TO_HUB' }]);
   // offline keeps cached content and shows the offline notice
   store.apps = remote({ connected: false, data: { available: true, items: [app('gmail', 'Gmail', 'connected')] } });
   store.mcp = remote({ connected: false, data: { servers: [mcpServer('ticker')], runtime: { ticker: runtimeRow('ticker', 'connected') } } });
   const renderOffline = renderer();
-  tree = renderOffline(() => ConnectorsScreen({ route: { name: 'ConnectTab' } } as any));
+  tree = renderOffline(() => ConnectorsScreen({ navigation: nav, route: { name: 'Connectors' } } as any));
   assert.ok(byType(tree, 'Notice').some((e) => e.props.tone === 'offline' && texts(e.props.text).join('').includes('前回の内容を表示しています')));
   assert.ok(hasText(tree, 'Gmail'), 'cached row stays visible offline');
 }

@@ -24,7 +24,7 @@ const task = (over: Partial<KanbanTask> & { id: string; title: string }): Kanban
 // ---------------------------------------------------------------- stage → grouped column
 
 assert.deepEqual(BOARD_COLUMNS.map((c) => [c.id, c.name]), [
-  ['wait', '確認待ち'], ['run', '進行中'], ['todo', '未着手'], ['done', '完了'],
+  ['wait', '対応待ち'], ['run', '進行中'], ['todo', '未着手'], ['done', '完了'],
 ]);
 assert.equal(boardColumnForStage('blocked', DEFAULT_WORKFLOW), 'wait');
 assert.equal(boardColumnForStage('running', DEFAULT_WORKFLOW), 'run');
@@ -48,7 +48,7 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
 
 {
   const tasks: KanbanTask[] = [
-    task({ id: 't_blocked', title: '確認待ち', status: 'blocked', assignee: 'luna' }),
+    task({ id: 't_blocked', title: '対応待ち', status: 'blocked', assignee: 'luna' }),
     task({ id: 't_running', title: '実行中', status: 'running', assignee: 'mech' }),
     task({ id: 't_review', title: 'レビュー', status: 'review', assignee: 'luna' }),
     task({ id: 't_ready', title: 'Ready', status: 'ready', assignee: 'luna' }),
@@ -63,7 +63,7 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   ];
   const columns = buildBoardColumns(tasks, DEFAULT_WORKFLOW);
   assert.deepEqual(columns.map((c) => c.id), ['wait', 'run', 'todo', 'done']);
-  assert.deepEqual(columns.map((c) => c.name), ['確認待ち', '進行中', '未着手', '完了']);
+  assert.deepEqual(columns.map((c) => c.name), ['対応待ち', '進行中', '未着手', '完了']);
   assert.deepEqual(columns.map((c) => c.count), [1, 2, 7, 2]);
   assert.deepEqual(columns.map((c) => c.showStageHeadings), [false, true, true, true]);
 
@@ -78,12 +78,12 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   assert.equal(columns[2]!.sections.find((s) => s.stage === 'mystery')!.help, '');
 
   // Hints: run counts only visible running cards; subtitles keep stage help.
-  assert.equal(columns[0]!.hint, '確認や返信を待っています');
+  assert.equal(columns[0]!.hint, '返信すると再開します');
   assert.equal(columns[1]!.hint, '1件のワーカーが動いています');
   assert.equal(columns[2]!.hint, '順番待ちです');
   assert.equal(columns[3]!.hint, '終了したタスクです');
   assert.match(columns[1]!.sections[1]!.help, /レビュー/);
-  assert.equal(columns[1]!.sections[1]!.label, 'レビュー');
+  assert.equal(columns[1]!.sections[1]!.label, 'レビュー中');
 
   // Flat task list for select-all follows displayed section/card order.
   assert.deepEqual(boardColumnTasks(columns[2]!).map((t) => t.id),
@@ -320,7 +320,7 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   assert.equal(review.done.inputTarget, 'done');
   assert.equal(review.run.enabled, false);
   assert.equal(review.wait.enabled, false);
-  assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'review', 'todo'), '未完了の先行タスクがなければ Ready に戻ります');
+  assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'review', 'todo'), '未完了の先行タスクがなければ、開始待ちになります');
   assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'review', 'ready'), null);
   assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'todo', 'todo'), null);
   assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'ready', 'todo'), null);
@@ -331,7 +331,7 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   assert.equal(moveDestinationNote(withoutReady, 'review', 'todo'), null);
 
   // Running cannot be dropped back onto 進行中 (review lives in the same column);
-  // 確認待ち needs the blocked reason, 未着手 offers its candidates, 完了 needs a note.
+  // 対応待ち needs the blocked reason, 未着手 offers its candidates, 完了 needs a note.
   const running = boardDropPlans(task({ id: 'run', title: 'Run', status: 'running' }), DEFAULT_WORKFLOW);
   assert.equal(running.run.enabled, false);
   assert.equal(running.wait.inputTarget, 'blocked');
@@ -367,7 +367,7 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
 
 {
   // Custom workflow: unknown stages live in 未着手, so same-column custom → scheduled
-  // is not a drag drop; blocked (確認待ち) and done (完了) stay reachable.
+  // is not a drag drop; blocked (対応待ち) and done (完了) stay reachable.
   const custom = normalizeWorkflow({
     columns: [
       { key: 'triage', label: 'T', icon: '', drag_target: true },
@@ -387,7 +387,7 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   assert.equal(customPlans.todo.enabled, false, 'custom lives in the 未着手 column');
   assert.equal(customPlans.wait.inputTarget, 'blocked');
   assert.equal(customPlans.done.inputTarget, 'done');
-  // blocked (確認待ち) → custom (未着手) is a single non-input candidate ⇒ immediate move.
+  // blocked (対応待ち) → custom (未着手) is a single non-input candidate ⇒ immediate move.
   const blockedPlans = boardDropPlans(task({ id: 'b', title: 'B', status: 'blocked' }), custom);
   assert.equal(blockedPlans.todo.immediateTarget, 'custom');
   const customDone = boardDropPlans(task({ id: 'd', title: 'D', status: 'done' }), custom);
@@ -421,24 +421,24 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
 // ---------------------------------------------------------------- move result / hover copy
 
 {
-  assert.equal(boardMoveResultMessage(DEFAULT_WORKFLOW, 'ready', 'ready'), '「Ready」に移動しました');
-  assert.equal(boardMoveResultMessage(DEFAULT_WORKFLOW, 'blocked', 'blocked'), '「ブロック」に移動しました');
+  assert.equal(boardMoveResultMessage(DEFAULT_WORKFLOW, 'ready', 'ready'), '「開始待ち」に移動しました');
+  assert.equal(boardMoveResultMessage(DEFAULT_WORKFLOW, 'blocked', 'blocked'), '「対応待ち」に移動しました');
   assert.equal(boardMoveResultMessage(DEFAULT_WORKFLOW, 'todo', 'ready'),
-    '「Ready」に移動しました（レビューから戻すと Ready になります）');
-  assert.equal(boardMoveResultMessage(DEFAULT_WORKFLOW, 'todo', null), '「Todo」に移動しました');
-  assert.match(boardMoveResultMessage(DEFAULT_WORKFLOW, 'ready', 'todo'), /Todo.*Ready/);
+    '「開始待ち」に移動しました（未完了の先行タスクはありません）');
+  assert.equal(boardMoveResultMessage(DEFAULT_WORKFLOW, 'todo', null), '「先行待ち」に移動しました');
+  assert.match(boardMoveResultMessage(DEFAULT_WORKFLOW, 'ready', 'todo'), /先行待ち.*開始待ち|開始待ち.*先行待ち/);
 
   const blocked = boardDropPlan(task({ id: 'b', title: 'B', status: 'blocked' }), 'wait', DEFAULT_WORKFLOW);
-  assert.equal(boardDropSummary(blocked, DEFAULT_WORKFLOW), '「確認待ち」は現在の列です');
+  assert.equal(boardDropSummary(blocked, DEFAULT_WORKFLOW), '「対応待ち」は現在の列です');
   const refused = boardDropPlan(task({ id: 'tr', title: 'TR', status: 'triage' }), 'done', DEFAULT_WORKFLOW);
   assert.match(boardDropSummary(refused, DEFAULT_WORKFLOW), /移動できません/);
   const ready = boardDropPlans(task({ id: 'r', title: 'R', status: 'ready' }), DEFAULT_WORKFLOW);
-  assert.equal(boardDropSummary(ready.run, DEFAULT_WORKFLOW), '「レビュー」へ移動');
-  assert.equal(boardDropSummary(ready.wait, DEFAULT_WORKFLOW), '「ブロック」の入力を開く');
+  assert.equal(boardDropSummary(ready.run, DEFAULT_WORKFLOW), '「レビュー中」へ移動');
+  assert.equal(boardDropSummary(ready.wait, DEFAULT_WORKFLOW), '「対応待ち」の入力を開く');
   assert.equal(boardDropSummary(ready.done, DEFAULT_WORKFLOW), '「完了」の入力を開く');
   assert.equal(boardDropSummary(ready.todo, DEFAULT_WORKFLOW), '「未着手」は現在の列です');
   const review = boardDropPlan(task({ id: 'rv', title: 'RV', status: 'review' }), 'todo', DEFAULT_WORKFLOW);
-  assert.equal(boardDropSummary(review, DEFAULT_WORKFLOW), '候補: トリアージ・Todo・Ready（Todo は Ready になる場合があります）');
+  assert.equal(boardDropSummary(review, DEFAULT_WORKFLOW), '候補: 下書き・先行待ち・開始待ち（先行待ちは、開始待ちになる場合があります）');
 }
 
 // ---------------------------------------------------------------- select-all label + geometry

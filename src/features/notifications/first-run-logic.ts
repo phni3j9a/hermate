@@ -13,11 +13,10 @@ export interface FirstAskTipInput {
   /** Already dismissed in this mount. */
   dismissed: boolean;
   /** The Hub's Team copy has no tab bar 依頼 button to point at. */
-  inHub: boolean;
 }
 
 export function shouldShowFirstAskTip(input: FirstAskTipInput): boolean {
-  return input.pending && input.focused && !input.asking && !input.dismissed && !input.inHub;
+  return input.pending && input.focused && !input.asking && !input.dismissed;
 }
 
 export interface FirstPushClaimInput {

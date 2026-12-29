@@ -21,7 +21,7 @@ mock.module('react', () => ({
     return [slots[i], (next: unknown) => { slots[i] = resolve(next, slots[i]); }];
   },
 }));
-mock.module('@react-navigation/native', () => ({ useFocusEffect: noop }));
+mock.module('@react-navigation/native', () => ({ useFocusEffect: noop, useIsFocused: () => true }));
 mock.module('react-native', () => ({ View: 'View', Text: 'Text', ScrollView: 'ScrollView' }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 24 }) }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: THEMES.light }), fontStyle: noop, readableInk: noop, TABULAR_NUMS: {} }));
@@ -31,7 +31,7 @@ mock.module('../src/components', () => ({
   useDockFoot: () => 24, useDockPad: () => 110, useHeaderPad: () => 0,
 }));
 let replaced: boolean | undefined;
-mock.module('../src/navigation/hub-mode', () => ({ BACK_TO_HUB: {}, useTabReplacement: (value: boolean) => { replaced = value; } }));
+mock.module('../src/navigation/tab-replacement', () => ({ useTabReplacement: (value: boolean) => { replaced = value; } }));
 mock.module('../src/features/connectors/parts', () => ({ Notice: noop }));
 mock.module('../src/features/bots/Toast', () => ({ useToast: () => ({ show: noop, node: null }) }));
 mock.module('../src/features/kanban/parts', () => ({ KanbanLoading: noop, PaperRow: noop, useAgentName: () => noop }));

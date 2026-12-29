@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardHeight } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import { getPrefs } from '../../storage/prefs-store';
-import { featureLink } from '../../navigation/hub-layout';
+import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
 import { useBot } from '../bots/use-bot';
 import { continueAfterRelease } from '../live/live-panel';
@@ -33,7 +33,7 @@ function Viewer({ route, navigation, origin }: Props & { origin: string | null }
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const openChat = () => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotChat', params: { profile } }));
+  const openChat = () => navigation.popTo('Main', homeLink({ screen: 'BotChat', params: { profile } }));
   const finish = async () => {
     if (viewer.busy || finishing) return;
     setFinishing(true);

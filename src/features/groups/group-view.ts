@@ -61,7 +61,7 @@ export function routingDiffers(saved: RoomContext | null | undefined, draft: Roo
 }
 
 function memberLabel(m: RoomMember): string {
-  return m.display_name || m.handle || m.profile || m.member_id || 'Agent';
+  return m.display_name || m.handle || m.profile || m.member_id || 'エージェント';
 }
 
 /** The hint under 指名しない (the room's current default) in the recipient popover. */

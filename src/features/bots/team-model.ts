@@ -104,7 +104,7 @@ export function faceLine(state: MateState, waiting?: string): string {
     const chars = Array.from(sentence);
     return chars.length <= FACE_WAIT_MAX ? sentence : `${chars.slice(0, FACE_WAIT_MAX - 1).join('').trimEnd()}…`;
   }
-  return '返信待ち';
+  return '対応待ち';
 }
 
 /** Never revive a hidden profile as background decoration. An explicit card or detail can still name it. */
@@ -132,7 +132,7 @@ export function agentLook(row: ProfileRow, meta: BotMeta = readBotMeta(row)): Ag
 
 export function roomMemberName(member: RoomMember | null | undefined): string {
   const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-  return text(member?.display_name) || text(member?.handle) || text(member?.profile) || text(member?.member_id) || 'Agent';
+  return text(member?.display_name) || text(member?.handle) || text(member?.profile) || text(member?.member_id) || 'エージェント';
 }
 
 /** Actual local Mate ids for a group's members: remote peers and unknown profiles are left out. */

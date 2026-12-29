@@ -9,7 +9,7 @@ import {
   deliverLabel, durationLabel, parseDeliver, runWhen, STATUS_WORD,
 } from '../../hermes/routines/routine-format';
 import { fetchRunOutput, routineScope } from '../../hermes/routines/routines-api';
-import { featureLink } from '../../navigation/hub-layout';
+import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
 import { getPrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
@@ -142,7 +142,7 @@ export function RoutineRunScreen({ navigation, route }: RootScreenProps<'Routine
 
   const openChat = () => {
     if (!chatProfile) return;
-    navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotChat', params: { profile: chatProfile } }));
+    navigation.popTo('Main', homeLink({ screen: 'BotChat', params: { profile: chatProfile } }));
   };
 
   return (

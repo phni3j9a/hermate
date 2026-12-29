@@ -19,6 +19,7 @@ import ArrowUpLeft from 'lucide-react-native/icons/arrow-up-left';
 import CircleX from 'lucide-react-native/icons/circle-x';
 import SearchX from 'lucide-react-native/icons/search-x';
 import RotateCw from 'lucide-react-native/icons/rotate-cw';
+import Shield from 'lucide-react-native/icons/shield';
 import ShieldAlert from 'lucide-react-native/icons/shield-alert';
 import MessageCircleQuestion from 'lucide-react-native/icons/message-circle-question';
 import Square from 'lucide-react-native/icons/square';
@@ -35,7 +36,7 @@ import { useTheme } from '../../theme';
 const extra = { star: Star, pencil: Pencil, copy: Copy, folder: Folder, 'folder-plus': FolderPlus, 'trash-2': Trash2,
   'calendar-clock': CalendarClock, puzzle: Puzzle, bell: Bell, cpu: Cpu, 'sliders-horizontal': SlidersHorizontal,
   dices: Dices, image: Image, camera: Camera, sparkles: Sparkles, info: Info, history: History, 'arrow-up-left': ArrowUpLeft,
-  'circle-x': CircleX, 'search-x': SearchX, 'rotate-cw': RotateCw, 'shield-alert': ShieldAlert, 'message-circle-question': MessageCircleQuestion,
+  'circle-x': CircleX, 'search-x': SearchX, 'rotate-cw': RotateCw, shield: Shield, 'shield-alert': ShieldAlert, 'message-circle-question': MessageCircleQuestion,
   square: Square, inbox: Inbox, 'circle-stop': CircleStop, brain: Brain,
   heart: Heart, list: List, tools: Wrench, board: Kanban };
 export type BotIconName = IconName | keyof typeof extra;

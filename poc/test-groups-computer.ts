@@ -154,7 +154,7 @@ assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by defa
   await api.disband(room);
   check('disband', { ...base, cancel_id: last().params.cancel_id });
   const approval = { kind: 'approval', ...attempt, request_id: 'q', approval: { choices: ['once', 'deny'], command: 'pwd' } };
-  assert.deepEqual(pendingAction(approval), { kind: 'approval', attempt, request: 'q', preview: 'pwd', allow: true, deny: true });
+  assert.deepEqual(pendingAction(approval), { kind: 'approval', attempt, request: 'q', preview: 'pwd', command: 'pwd', description: '', allow: true, deny: true });
   assert.equal(pendingAction({ ...approval, execution_generation: 0 }), null);
   assert.deepEqual(pendingAction({ kind: 'retry', ...attempt }), { kind: 'retry', attempt });
   // Production mode (TEST_PROFILE_ONLY === false): multi-profile rooms are allowed, while guarded client still blocks.

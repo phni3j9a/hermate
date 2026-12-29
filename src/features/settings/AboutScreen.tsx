@@ -5,9 +5,10 @@
 import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import React, { useEffect, useRef, useState } from 'react';
-import { Platform, ScrollView, Text, View } from 'react-native';
+import { Linking, Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, HeaderBack, PressableRow, ScreenHeader, useHeaderPad } from '../../components';
+import { PRIVACY_POLICY_URL } from '../../config/release';
 import { useAuthState } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
@@ -104,6 +105,15 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
           </Note>
 
           <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line }}>
+            <PressableRow accessibilityRole="link" accessibilityLabel={snap.demo ? 'プライバシーポリシー、オフライン' : 'プライバシーポリシー'}
+              disabled={snap.demo} onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})}
+              style={{ minHeight: 58, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>プライバシーポリシー</Text>
+              {snap.demo ? <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>オフライン</Text>
+                : <AppIcon name="external-link" size={18} strokeWidth={2.2} color={theme.fg2} />}
+            </PressableRow>
+          </View>
+          <View style={{ borderTopWidth: 1, borderTopColor: theme.line }}>
             <PressableRow accessibilityRole="button" accessibilityState={{ expanded: licOpen }}
               accessibilityLabel={`オープンソースライセンス、${LICENSES.length}件`}
               onPress={() => setLicOpen((open) => !open)}
@@ -131,7 +141,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
         </PageSlab>
       </ScrollView>
 
-      <ScreenHeader left={<HeaderBack label="設定に戻る" onPress={() => navigation.goBack()} />} />
+      <ScreenHeader left={<HeaderBack onPress={() => navigation.goBack()} />} />
     </View>
   );
 }

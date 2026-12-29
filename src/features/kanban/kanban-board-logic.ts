@@ -1,5 +1,5 @@
 // Pure logic for the grouped Kanban board (Issue #233): folds the server's
-// workflow stages into the mock's four columns (確認待ち / 進行中 / 未着手 / 完了),
+// workflow stages into the mock's four columns (対応待ち / 進行中 / 未着手 / 完了),
 // keeps unknown stages visible in 未着手, assigns the per-column first-occurrence
 // owner face, and resolves drag/drop destinations strictly through the server
 // workflow's `allowedTargets` / `canMove` (never archive, never running).
@@ -22,7 +22,7 @@ export interface BoardColumnDef {
 }
 
 export const BOARD_COLUMNS: readonly BoardColumnDef[] = [
-  { id: 'wait', name: '確認待ち', hint: '確認や返信を待っています', stages: ['blocked'], showStageHeadings: false },
+  { id: 'wait', name: '対応待ち', hint: '返信すると再開します', stages: ['blocked'], showStageHeadings: false },
   { id: 'run', name: '進行中', hint: 'レビュー担当が確認中です', stages: ['running', 'review'], showStageHeadings: true },
   { id: 'todo', name: '未着手', hint: '順番待ちです', stages: ['ready', 'scheduled', 'todo', 'triage'], showStageHeadings: true },
   { id: 'done', name: '完了', hint: '終了したタスクです', stages: ['done', 'archived'], showStageHeadings: true },
@@ -293,7 +293,7 @@ export function boardDropPlan(
   if (sameColumn) reason = `「${def.name}」は現在の列です`;
   else if (!targets.length) {
     reason = column === 'run'
-      ? '進行中には移動できません。実行待ちのタスクは、順番に自動で開始されます。'
+      ? '進行中には移動できません。開始待ちのタスクは、順番に自動で開始されます。'
       : `「${from ? stageLabel(from, workflow) : '不明'}」から「${def.name}」へは移動できません`;
   }
   return {
@@ -322,7 +322,7 @@ export function moveDestinationNote(
 ): string | null {
   if ((from ?? '').trim() !== 'review' || to !== 'todo') return null;
   const hasReady = workflow.columns.some((column) => column.key === 'ready');
-  return hasReady ? '未完了の先行タスクがなければ Ready に戻ります' : null;
+  return hasReady ? '未完了の先行タスクがなければ、開始待ちになります' : null;
 }
 
 /** Toast after a move, using the server's actual settled status when available. */
@@ -336,7 +336,7 @@ export function boardMoveResultMessage(
   const actualLabel = stageLabel(actual, workflow);
   if (actual !== requestedKey) {
     if (requestedKey === 'todo' && actual === 'ready') {
-      return '「Ready」に移動しました（レビューから戻すと Ready になります）';
+      return '「開始待ち」に移動しました（未完了の先行タスクはありません）';
     }
     const requestedLabel = stageLabel(requestedKey, workflow);
     return `「${actualLabel}」に移動しました（${requestedLabel}ではなく${actualLabel}になりました）`;
@@ -356,7 +356,7 @@ export function boardDropSummary(plan: BoardDropPlan, workflow: KanbanWorkflow):
     return note ? `${base}（${note}）` : base;
   }
   const note = plan.fromStage === 'review' && plan.targets.includes('todo')
-    ? '（Todo は Ready になる場合があります）'
+    ? '（先行待ちは、開始待ちになる場合があります）'
     : '';
   return `候補: ${labels.join('・')}${note}`;
 }
