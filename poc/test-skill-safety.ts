@@ -6,8 +6,8 @@ import {
 } from '../src/hermes/bots/memory-api';
 import {
   fetchSkill, fetchSkillCatalog, loadSkillDocument, saveSkillDocument, SkillTargetError, SkillUnavailable,
-  SKILL_DUPLICATE_UNIDENTIFIED_TEXT, SKILL_PATH_MISMATCH_TEXT, SKILL_UNVERIFIED_SAVE_TEXT, skillPathMatches,
-  skillsListPath,
+  SKILL_DUPLICATE_UNIDENTIFIED_TEXT, SKILL_PATH_MISMATCH_TEXT, SKILL_UNVERIFIED_SAVE_TEXT, skillFilePathMatches,
+  skillPathMatches, skillsListPath,
 } from '../src/hermes/bots/skill-content-api';
 import { DemoBackend } from '../src/hermes/demo/backend';
 import {
@@ -140,21 +140,34 @@ function fakeSkillClient(
   };
   return { client, calls, rpcCalls };
 }
-const catalogRow = (name: string, category: string | null = null) => ({ name, description: `${name} desc`, category });
+const catalogRow = (name: string, category: string | null = null, path?: string) => ({
+  name, description: `${name} desc`, category, ...(path ? { path } : {}),
+});
 const describeRow = (name: string, enabled = true) => ({ name, enabled });
 
 assert.equal(skillsListPath('研究/係 1'), `/api/skills?profile=${encodeURIComponent('研究/係 1')}`);
 
-// No duplicates: exact same rows as before, NO /api/skills request at all.
+// Even with unique directory names a declared name can collide. Fall back when the catalog is unavailable.
 {
-  const { client, calls } = fakeSkillClient(() => { throw Error('must not request /api/skills'); });
+  const { client, calls } = fakeSkillClient(() => { throw Error('offline'); });
   const rows = await loadSkillRows(client, 'default', [describeRow('demo-notes'), describeRow('library-guide', false)]);
-  assert.equal(calls.length, 0);
+  assert.equal(calls.length, 1);
   assert.deepEqual(rows, [
     { name: 'demo-notes', label: 'demo-notes', on: true, openName: 'demo-notes' },
     { name: 'library-guide', label: 'library-guide', on: false, openName: 'library-guide' },
   ]);
   assert(!('note' in rows[0]) && !('expectedPath' in rows[0]) && !('blocked' in rows[0]));
+}
+{
+  const a = '/home/p/skills/a/report', b = '/home/p/skills/b/report';
+  const { client } = fakeSkillClient(() => [catalogRow('report', 'a', a), catalogRow('report', 'b', b)]);
+  const rows = await loadSkillRows(client, 'p', [describeRow('report'), describeRow('report')]);
+  assert.deepEqual(rows.map(r => [r.openName, r.path, r.note]), [['report', a, a], ['report', b, b]]);
+  const unique = fakeSkillClient(() => [catalogRow('report', 'a', a)], false, () => ({ skills: [describeRow('report')] }));
+  assert.equal((await loadSkillRows(unique.client, 'p', [describeRow('report')]))[0].path, a);
+  assert.deepEqual(await verifyMemorySkill(unique.client, 'p', 'report'), { ok: true, path: a });
+  const tied = mapSkillRows([describeRow('report'), describeRow('report')], [catalogRow('report', 'a', a), catalogRow('other', 'a', a)]);
+  assert(tied.every(r => r.blocked));
 }
 // Duplicates: one /api/skills call, relative-path rows matched by directory basename, sorted path order.
 {
@@ -198,7 +211,21 @@ assert.equal(skillsListPath('研究/係 1'), `/api/skills?profile=${encodeURICom
     assert.equal(row.blocked, SKILL_DUPLICATE_UNIDENTIFIED_TEXT);
     assert.equal(row.note, SKILL_DUPLICATE_NOTE);
     assert.equal(row.expectedPath, undefined);
+    assert.equal(row.path, undefined);
   }
+}
+// ...but the v1.1.2 directory `path` reveals the shared directory name even for unique declared names.
+{
+  const pathA = '/home/u/.hermes/profiles/p/skills/cat-a/axolotl';
+  const pathB = '/home/u/.hermes/profiles/p/skills/cat-b/axolotl';
+  const { client } = fakeSkillClient(() => [
+    catalogRow('beta', 'cat-b', pathB), catalogRow('alpha', 'cat-a', pathA),
+  ]);
+  const rows = await loadSkillRows(client, 'p', [describeRow('axolotl'), describeRow('axolotl')]);
+  assert.deepEqual(rows.map((row) => [row.blocked, row.note, row.openName, row.path, row.expectedPath]), [
+    [undefined, 'alpha', 'alpha', pathA, undefined],
+    [undefined, 'beta', 'beta', pathB, undefined],
+  ]);
 }
 // Top-level duplicate (no category) is paired and labelled with a category/relative hint.
 {
@@ -210,6 +237,25 @@ assert.equal(skillsListPath('研究/係 1'), `/api/skills?profile=${encodeURICom
     ['axolotl', 'カテゴリなし', 'axolotl'],
     ['axolotl', 'mlops/axolotl', 'mlops/axolotl'],
   ]);
+}
+// Hermes v1.1.2 catalog directory paths are paired with the rows and carried for exact GET/PUT selection.
+{
+  const dir1 = '/home/u/.hermes/profiles/p/skills/mlops/axolotl';
+  const dir2 = '/home/u/.hermes/profiles/p/skills/research/axolotl';
+  const { client } = fakeSkillClient(() => [
+    catalogRow('research/axolotl', 'research', dir2),
+    catalogRow('mlops/axolotl', 'mlops', dir1),
+  ]);
+  const rows = await loadSkillRows(client, 'p', [describeRow('axolotl'), describeRow('axolotl')]);
+  assert.deepEqual(rows, [
+    { name: 'axolotl', label: 'axolotl', note: 'mlops/axolotl', on: true, openName: 'mlops/axolotl', path: dir1 },
+    { name: 'axolotl', label: 'axolotl', note: 'research/axolotl', on: true, openName: 'research/axolotl', path: dir2 },
+  ]);
+  // A catalog without directory paths keeps the old shape (legacy gateway/mock compatibility).
+  const legacy = fakeSkillClient(() => [catalogRow('research/axolotl', 'research'), catalogRow('mlops/axolotl', 'mlops')]);
+  const legacyRows = await loadSkillRows(legacy.client, 'p', [describeRow('axolotl'), describeRow('axolotl')]);
+  assert.equal(legacyRows.some((row) => 'path' in row), false);
+  assert.deepEqual(legacyRows.map((row) => row.expectedPath), ['mlops/axolotl', 'research/axolotl']);
 }
 // Shadowed/hidden copy omitted from /api/skills: one candidate for two describe rows -> block both duplicates only.
 {
@@ -332,10 +378,26 @@ for (const [path, expected, profile, want] of [
     { exists: true, text: sample });
   assert.deepEqual(await fetchSkill(good.client, 'p', 'old-gateway'), { content: sample });
 }
+// New catalog directory path: GET carries ?path= and the response must be that directory's SKILL.md.
+{
+  const dir = '/home/u/.hermes/profiles/p/skills/mlops/axolotl';
+  const good = fakeSkillClient(() => ({ name: 'mlops/axolotl', content: sample, path: `${dir}/SKILL.md` }));
+  assert.deepEqual(await loadSkillDocument(good.client, 'p', 'mlops/axolotl', { path: dir }), { exists: true, text: sample });
+  assert.equal(good.calls[0].path,
+    `/api/skills/content?name=${encodeURIComponent('mlops/axolotl')}&profile=p&path=${encodeURIComponent(dir)}`);
+  const wrong = fakeSkillClient(() => ({
+    name: 'mlops/axolotl', content: sample, path: '/home/u/.hermes/profiles/p/skills/mlops/other/SKILL.md',
+  }));
+  assert.deepEqual(await loadSkillDocument(wrong.client, 'p', 'mlops/axolotl', { path: dir }), { error: SKILL_PATH_MISMATCH_TEXT });
+  const missing = fakeSkillClient(() => ({ name: 'mlops/axolotl', content: sample }));
+  assert.deepEqual(await loadSkillDocument(missing.client, 'p', 'mlops/axolotl', { path: dir }), { error: SKILL_PATH_MISMATCH_TEXT });
+}
 // Saving a duplicate choice requires a successfully verified GET; blocked choices stay refused.
 assert.equal(skillSaveRefusal({ blocked: SKILL_DUPLICATE_UNIDENTIFIED_TEXT, verified: false }), SKILL_DUPLICATE_UNIDENTIFIED_TEXT);
 assert.equal(skillSaveRefusal({ expectedPath: 'mlops/axolotl', verified: false }), SKILL_UNVERIFIED_SAVE_TEXT);
 assert.equal(skillSaveRefusal({ expectedPath: 'mlops/axolotl', verified: true }), null);
+assert.equal(skillSaveRefusal({ path: '/home/u/.hermes/profiles/p/skills/mlops/axolotl', verified: false }), SKILL_UNVERIFIED_SAVE_TEXT);
+assert.equal(skillSaveRefusal({ path: '/home/u/.hermes/profiles/p/skills/mlops/axolotl', verified: true }), null);
 assert.equal(skillSaveRefusal({ verified: false }), null);
 assert.match(skillSaveRefusal({ expectedPath: 'mlops/axolotl', verified: false }) ?? '', /保存できません/);
 
@@ -399,6 +461,17 @@ assert.match(skillSaveRefusal({ expectedPath: 'mlops/axolotl', verified: false }
   await assert.rejects(fetchSkillCatalog(dev.client, 'p'), SkillUnavailable);
   const missing = fakeSkillClient(() => { throw Object.assign(Error('Gateway HTTP 404'), { status: 404 }); });
   await assert.rejects(fetchSkillCatalog(missing.client, 'p'), SkillUnavailable);
+  const withPaths = fakeSkillClient(() => [
+    { ...catalogRow('a', null), path: '/home/u/.hermes/profiles/p/skills/a' },
+    catalogRow('b'),
+    { ...catalogRow('c', null), path: '   ' },
+    { ...catalogRow('d', null), path: 42 },
+  ]);
+  const catalog = await fetchSkillCatalog(withPaths.client, 'p');
+  assert.equal(catalog[0]?.path, '/home/u/.hermes/profiles/p/skills/a');
+  assert.equal('path' in catalog[1]!, false);
+  assert.equal('path' in catalog[2]!, false);
+  assert.equal('path' in catalog[3]!, false);
 }
 {
   // Demo backend `/api/skills` mirrors deduplicated vs relative-path load names and resolves chosen duplicates.
@@ -412,6 +485,48 @@ assert.match(skillSaveRefusal({ expectedPath: 'mlops/axolotl', verified: false }
   const named = await (await backend.http('/api/skills/content?name=observation-log&profile=research-bot')).json() as { path: string };
   assert.equal(skillPathMatches(named.path, 'observation-log', 'research-bot'), true);
   assert.equal(skillPathMatches(raw.path, 'library-guide', 'research-bot'), false);
+}
+
+// Demo backend: catalog carries directory paths; content GET/PUT with path selects one of same-named skills.
+{
+  const backend = new DemoBackend();
+  const state = (backend as unknown as { memoryState: Map<string, { skills: any[] }> }).memoryState.get('default')!;
+  state.skills.push({
+    name: 'library-guide', category: 'events', related: [],
+    content: '---\nname: library-guide\ndescription: 別カテゴリ。\n---\n\n# 別カテゴリの手順',
+    age: 0, useCount: 0, state: 'active', createdBy: 'agent',
+  });
+  const catalog = await (await backend.http('/api/skills?profile=default')).json() as { name: string; path?: string }[];
+  const dupes = catalog.filter((row) => row.name.endsWith('library-guide'));
+  assert.equal(dupes.length, 2);
+  assert.equal(new Set(dupes.map((row) => row.path)).size, 2, 'same-named rows keep distinct directory paths');
+  assert.equal(dupes.every((row) => typeof row.path === 'string'), true);
+  const byName = new Map(dupes.map((row) => [row.name, row.path!]));
+  const libPath = byName.get('library/library-guide')!;
+  const evPath = byName.get('events/library-guide')!;
+  const libDoc = await (await backend.http(`/api/skills/content?name=${encodeURIComponent('library/library-guide')}&profile=default&path=${encodeURIComponent(libPath)}`)).json() as { content: string; path: string };
+  const evDoc = await (await backend.http(`/api/skills/content?name=${encodeURIComponent('events/library-guide')}&profile=default&path=${encodeURIComponent(evPath)}`)).json() as { content: string; path: string };
+  assert.notEqual(libDoc.content, evDoc.content);
+  assert.equal(skillFilePathMatches(libDoc.path, libPath), true);
+  assert.equal(skillFilePathMatches(evDoc.path, evPath), true);
+  // PUT with path rewrites only that directory; the other duplicate stays untouched.
+  const next = '---\nname: library-guide\ndescription: 更新済み。\n---\n\n# 更新した手順';
+  const putRes = await backend.http(`/api/skills/content?profile=default`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'library/library-guide', content: next, path: libPath }),
+  });
+  assert.equal(putRes.status, 200);
+  const afterLib = await (await backend.http(`/api/skills/content?name=${encodeURIComponent('library/library-guide')}&profile=default&path=${encodeURIComponent(libPath)}`)).json() as { content: string };
+  const afterEv = await (await backend.http(`/api/skills/content?name=${encodeURIComponent('events/library-guide')}&profile=default&path=${encodeURIComponent(evPath)}`)).json() as { content: string };
+  assert.equal(afterLib.content, next);
+  assert.equal(afterEv.content, evDoc.content);
+  // wrong/missing path → 404 rather than guessing a same-named skill
+  await assert.rejects(async () => backend.http(`/api/skills/content?name=${encodeURIComponent('library/library-guide')}&profile=default&path=${encodeURIComponent('/tmp/foo')}`),
+    (e: unknown) => (e as { status?: number }).status === 404);
+  await assert.rejects(async () => backend.http('/api/skills/content?profile=default', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'library/library-guide', content: next, path: '/tmp/foo' }),
+  }), (e: unknown) => (e as { status?: number }).status === 404);
 }
 
 console.log('skill safety: current-profile HTTP guard, duplicate mapping, path verification and save refusal OK');

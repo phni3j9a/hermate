@@ -131,6 +131,7 @@ let capturedDetailMenu: any = null;
 mock.module('../src/features/bots/BotMenuSheet', () => ({
   BotDetailMenu: (props: any) => { capturedDetailMenu = props; return 'BotDetailMenu'; },
   DeleteBotDialog: 'DeleteBotDialog',
+  ProfileDeletePendingDialog: 'ProfileDeletePendingDialog',
   FolderSheet: 'FolderSheet',
 }));
 mock.module('../src/features/bots/bot-parts', () => ({

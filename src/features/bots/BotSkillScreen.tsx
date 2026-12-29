@@ -1,6 +1,6 @@
 // The SKILL.md screen: binds one Agent's skill to the shared DocumentScreen in the paper layout, on the Agent's
-// pale colour. Raw full-text editing keeps frontmatter, and duplicate choices only stay editable after GET's path
-// matched the exact directory they were opened from.
+// pale colour. Raw full-text editing keeps frontmatter; duplicate choices carry the directory `path` from the
+// catalog into GET/PUT so the exact skill is read and saved, and stay editable only after GET verified it.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { fetchMemoryGraph } from '../../hermes/bots/memory-api';
@@ -42,7 +42,7 @@ export function formatSkillLastUsed(timestamp: number | null, nowSec: number = D
 }
 
 export function BotSkillScreen({ navigation, route }: RootScreenProps<'BotSkill'>) {
-  const { profile, name, expectedPath, error: blocked } = route.params;
+  const { profile, name, path, expectedPath, error: blocked } = route.params;
   const client = useHermesClient();
   const { theme } = useTheme();
   const bot = useBot(profile);
@@ -62,15 +62,19 @@ export function BotSkillScreen({ navigation, route }: RootScreenProps<'BotSkill'
   const load = useCallback(async () => {
     verified.current = false;
     if (blocked) return { error: blocked };
-    const res = await loadSkillDocument(client, profile, name, expectedPath ? { expectedPath } : undefined);
+    const options = {
+      ...(path ? { path } : {}),
+      ...(expectedPath ? { expectedPath } : {}),
+    };
+    const res = await loadSkillDocument(client, profile, name, Object.keys(options).length ? options : undefined);
     if ('exists' in res) verified.current = true;
     return res;
-  }, [client, profile, name, expectedPath, blocked]);
+  }, [client, profile, name, path, expectedPath, blocked]);
   const save = useCallback(async (text: string) => {
-    const refusal = skillSaveRefusal({ blocked, expectedPath, verified: verified.current });
+    const refusal = skillSaveRefusal({ blocked, path, expectedPath, verified: verified.current });
     if (refusal) throw new DocumentSaveError(refusal);
-    return saveSkillDocument(client, profile, name, text);
-  }, [client, profile, name, expectedPath, blocked]);
+    return saveSkillDocument(client, profile, name, text, path);
+  }, [client, profile, name, path, expectedPath, blocked]);
   const lastUsed = usage ? formatSkillLastUsed(usage.lastUsed) : null;
   const more = usage ? (
     <View style={{ marginTop: 24, paddingTop: 18, borderTopWidth: 1, borderTopColor: theme.line }}>
@@ -81,7 +85,7 @@ export function BotSkillScreen({ navigation, route }: RootScreenProps<'BotSkill'
   ) : undefined;
   return (
     <DocumentScreen
-      key={`${profile}\0${name}\0${expectedPath ?? ''}\0${blocked ?? ''}`}
+      key={`${profile}\0${name}\0${path ?? ''}\0${expectedPath ?? ''}\0${blocked ?? ''}`}
       paper
       surface={surface}
       title="SKILL.md"

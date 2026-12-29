@@ -101,14 +101,15 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
 
   // ---------------------------------------------------------------- test
   const { reload } = mcp;
-  const runTest = useCallback(() => {
+  // The automatic fetch on open reuses cached live tools; only an explicit test bypasses the cache.
+  const runTest = useCallback((refresh = false) => {
     if (toolPending.current) return;
     setTools(null);
     setAllTools(false);
     setToolNotice(null);
     setProbe({ kind: 'testing' });
     setProbeError(null);
-    testMcpServer(client, name, p).then(
+    testMcpServer(client, name, p, refresh).then(
       (r) => {
         if (r.ok) {
           setTools(r.tools);
@@ -128,7 +129,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
   useEffect(() => {
     if (!autoTested.current && phase === 'connected' && mcp.connected && probe.kind === 'idle' && !probeError) {
       autoTested.current = true;
-      runTest();
+      runTest(false);
     }
   }, [phase, mcp.connected, probe.kind, probeError, runTest]);
 
@@ -314,7 +315,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
     icon: <Icon name="key-round" size={20} strokeWidth={2.2} color={theme.invfg} />,
   } : {
     label: '接続をテスト',
-    onPress: runTest,
+    onPress: () => runTest(true),
     disabled: !mcp.connected || busy,
     busy: probe.kind === 'testing',
     icon: <Icon name="activity" size={20} strokeWidth={2.2} color={theme.invfg} />,
@@ -337,14 +338,14 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
           </View>
           {primaryKind === 'key' && !busy ? (
             <RowPill label="テスト" icon="activity" disabled={!mcp.connected}
-              accessibilityLabel={`${server.name} の接続をテスト`} onPress={runTest} />
+              accessibilityLabel={`${server.name} の接続をテスト`} onPress={() => runTest(true)} />
           ) : null}
         </View>
 
         {!mcp.connected || probeError || failure ? (
           <View style={{ gap: 8, marginBottom: 12 }}>
             {!mcp.connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
-            {probeError ? <Notice tone="error" text={probeError} action="再試行" onAction={runTest} /> : null}
+            {probeError ? <Notice tone="error" text={probeError} action="再試行" onAction={() => runTest(true)} /> : null}
             {failure ? <Notice tone="error" text={failure} action="閉じる" onAction={() => setFailure(null)} /> : null}
           </View>
         ) : null}

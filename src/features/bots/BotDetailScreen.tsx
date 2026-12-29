@@ -39,7 +39,7 @@ import { CardRow, EffortSlider, NoticeBar, PaperHeading } from './bot-parts';
 import { ProfileScene, profileThinkDepth } from './profile-scene';
 import { guardMessage, useBotActions } from './bot-actions';
 import { canWriteProfile, TEST_MODE_NOTICE } from './guard-message';
-import { BotDetailMenu, DeleteBotDialog, FolderSheet } from './BotMenuSheet';
+import { BotDetailMenu, DeleteBotDialog, FolderSheet, ProfileDeletePendingDialog } from './BotMenuSheet';
 import { openTaskCount } from '../kanban/kanban-logic';
 import { updateBotsLocal, useBotsLocal, useRosterStatus } from './bots-store';
 import { useToast } from './Toast';
@@ -102,6 +102,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const [folderOpen, setFolderOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deletePending, setDeletePending] = useState<{ name: string; retryCommand: string | null } | null>(null);
   const [shareTarget, setShareTarget] = useState<MemoryShareSnapshot | null>(null);
   const memoryGraphRef = useRef<MemoryGraph | null>(null);
   const memoryVersionRef = useRef(0);
@@ -313,14 +314,22 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const notifyValue = notifyOn(local, profile);
   const offline = auth.state !== 'connected' && !auth.demo;
 
+  const leaveDeleted = () => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotsHome', pop: true }));
   const remove = () => {
     setDeleting(false);
     if (!canWrite) {
       toast.show(TEST_MODE_NOTICE);
       return;
     }
+    const name = bot.name;
     deleteBot(profile).then(
-      () => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotsHome', pop: true })),
+      (outcome) => {
+        if (outcome?.settlementPending) {
+          setDeletePending({ name, retryCommand: outcome.retryCommand });
+          return;
+        }
+        leaveDeleted();
+      },
       (e: unknown) => toast.show(guardMessage(e)),
     );
   };
@@ -480,6 +489,9 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         onShare={openShare}
         onDelete={() => setDeleting(true)} />
       <DeleteBotDialog visible={deleting} name={bot.name} onCancel={() => setDeleting(false)} onConfirm={remove} />
+      <ProfileDeletePendingDialog visible={deletePending != null} name={deletePending?.name ?? bot.name}
+        retryCommand={deletePending?.retryCommand ?? null}
+        onClose={() => { setDeletePending(null); leaveDeleted(); }} />
       <FolderSheet profile={profile} visible={folderOpen} onClose={() => setFolderOpen(false)} />
       {shareTarget && shareAllowed ? (
         <MemoryShareSheet

@@ -122,8 +122,9 @@ export async function addMcpServer(c: ConnectorClient, draft: McpServerDraft, pr
 }
 export const removeMcpServer = (c: ConnectorClient, name: string, profile?: string) =>
   write<McpServersRemoveResult>(c, 'mcp.servers.remove', profile, { name });
-export const testMcpServer = (c: ConnectorClient, name: string, profile?: string) =>
-  write<McpServersTestResult>(c, 'mcp.servers.test', profile, { name });
+/** `refresh: true` bypasses the live-tools cache and probes the server (the manual test action). */
+export const testMcpServer = (c: ConnectorClient, name: string, profile?: string, refresh?: boolean) =>
+  write<McpServersTestResult>(c, 'mcp.servers.test', profile, { name, ...(refresh === true ? { refresh: true } : {}) });
 /** `envVar`: the variable a stdio server reads (default `MCP_<NAME>_API_KEY`; URL servers get a Bearer header). */
 export function setMcpApiKey(c: ConnectorClient, name: string, value: string, profile?: string, envVar?: string) {
   const params: Record<string, unknown> = { name, value };

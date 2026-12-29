@@ -1,6 +1,5 @@
-// Duplicate-aware skill list mapping: `profiles.describe` returns only directory names, so two skills in different
-// categories look identical. Only when a name repeats, read `GET /api/skills?profile=` (whose rows use the resolver's
-// load name: relative path for same-tier duplicates) to tell them apart. No duplicates means no extra request.
+// profiles.describe gives directory names only. Even a unique directory can collide with another skill's
+// declared name in the content API, so prefer the catalog directory for every identifiable skill.
 import {
   fetchSkillCatalog, SKILL_DUPLICATE_UNIDENTIFIED_TEXT, SKILL_UNVERIFIED_SAVE_TEXT,
   type SkillCatalogEntry, type SkillClient,
@@ -20,9 +19,11 @@ export type SkillRowItem = {
   label: string;
   note?: string;
   on: boolean;
-  /** Identifier sent to /api/skills/content (relative path for a disambiguated duplicate). */
+  /** Identifier sent to /api/skills/content as `name` (relative path for a disambiguated duplicate). */
   openName: string;
-  /** Relative path GET's resolved `path` must match (duplicates only). */
+  /** Directory path from GET /api/skills (Hermes v1.1.2+), forwarded to content GET/PUT for the exact skill. */
+  path?: string;
+  /** Legacy relative path GET's resolved SKILL.md `path` must match (old gateways without a directory path). */
   expectedPath?: string;
   /** Japanese error shown instead of loading when this duplicate cannot be identified. */
   blocked?: string;
@@ -77,6 +78,14 @@ export const SKILL_TARGET_UNIDENTIFIED_TEXT =
   'このスキルを一意に特定できないため操作できません。スキル一覧から操作してください。';
 
 const dirNameOf = (name: string) => name.split('/').pop() ?? name;
+/** Directory basename from the catalog `path` when present, else the load-name basename (old gateways). */
+const catalogDirectoryName = (entry: SkillCatalogEntry): string => {
+  if (typeof entry.path === 'string' && entry.path) {
+    const base = entry.path.split(/[\\/]+/).filter(Boolean).at(-1);
+    if (base && base !== '.' && base !== '..') return base;
+  }
+  return dirNameOf(entry.name);
+};
 const byName = (a: SkillCatalogEntry, b: SkillCatalogEntry) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const duplicateNote = (entry: SkillCatalogEntry, dirName: string) =>
   (entry.name === dirName ? entry.category ?? 'カテゴリなし' : entry.name);
@@ -94,23 +103,29 @@ export function mapSkillRows(
   });
   const out: Array<SkillRowItem | undefined> = new Array(rows.length);
   for (const [dirName, indices] of groups) {
-    if (indices.length === 1) {
+    const candidates = catalog?.filter((entry) => catalogDirectoryName(entry) === dirName) ?? [];
+    if (indices.length === 1 && candidates.length <= 1) {
       const row = rows[indices[0]];
-      out[indices[0]] = { name: dirName, label: dirName, on: row.enabled !== false, openName: dirName };
+      const entry = candidates[0];
+      out[indices[0]] = { name: dirName, label: dirName, on: row.enabled !== false,
+        openName: entry?.path ? entry.name : dirName, ...(entry?.path ? { path: entry.path } : {}) };
       continue;
     }
-    const candidates = catalog?.filter((entry) => dirNameOf(entry.name) === dirName) ?? null;
-    const uniqueNames = candidates ? new Set(candidates.map((entry) => entry.name)).size === candidates.length : false;
-    const resolved = !!candidates && candidates.length === indices.length && uniqueNames
+    const uniqueNames = new Set(candidates.map((entry) => entry.name)).size === candidates.length;
+    const paths = candidates.flatMap((entry) => entry.path ? [entry.path] : []);
+    const resolved = candidates.length === indices.length && new Set(paths).size === paths.length
+      && (uniqueNames || paths.length === candidates.length)
       ? [...candidates].sort(byName)
       : null;
     indices.forEach((rowIndex, position) => {
       const row = rows[rowIndex];
       if (resolved) {
         const entry = resolved[position];
+        const path = typeof entry.path === 'string' && entry.path ? entry.path : undefined;
         out[rowIndex] = {
-          name: dirName, label: dirName, note: duplicateNote(entry, dirName), on: row.enabled !== false,
-          openName: entry.name, expectedPath: entry.name,
+          name: dirName, label: dirName, note: uniqueNames ? duplicateNote(entry, dirName) : path, on: row.enabled !== false,
+          openName: entry.name,
+          ...(path ? { path } : { expectedPath: entry.name }),
         };
       } else {
         out[rowIndex] = {
@@ -123,13 +138,10 @@ export function mapSkillRows(
   return out as SkillRowItem[];
 }
 
-/** Load list rows, fetching `/api/skills` only when at least one directory name repeats. */
 export async function loadSkillRows(
   client: SkillClient, profile: string, rows: readonly SkillDescribeRow[],
 ): Promise<SkillRowItem[]> {
-  const counts = new Map<string, number>();
-  for (const row of rows) counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
-  if (![...counts.values()].some((count) => count > 1)) return mapSkillRows(rows, null);
+  if (!rows.length) return [];
   let catalog: SkillCatalogEntry[] | null = null;
   let unresolved = SKILL_DUPLICATE_UNIDENTIFIED_TEXT;
   try {
@@ -143,10 +155,10 @@ export async function loadSkillRows(
 
 /** Why a save must be refused for this screen: a blocked choice, or a duplicate never verified by GET's path. */
 export function skillSaveRefusal(input: {
-  blocked?: string; expectedPath?: string; verified: boolean;
+  blocked?: string; path?: string; expectedPath?: string; verified: boolean;
 }): string | null {
   if (input.blocked) return input.blocked;
-  if (input.expectedPath && !input.verified) return SKILL_UNVERIFIED_SAVE_TEXT;
+  if ((input.path || input.expectedPath) && !input.verified) return SKILL_UNVERIFIED_SAVE_TEXT;
   return null;
 }
 
@@ -156,7 +168,7 @@ export function skillSaveRefusal(input: {
  *  linked to the graph node, so it is refused rather than guessed. */
 export async function verifyMemorySkill(
   client: SkillMemoryClient, profile: string, name: string,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true; path?: string } | { ok: false; message: string }> {
   let catalog: SkillCatalogEntry[];
   try {
     catalog = await fetchSkillCatalog(client, profile);
@@ -166,7 +178,8 @@ export async function verifyMemorySkill(
       message: e instanceof UnsafeProfileTargetError ? e.message : SKILL_TARGET_UNAVAILABLE_TEXT,
     };
   }
-  if (catalog.filter((entry) => entry.name === name).length !== 1) {
+  const matches = catalog.filter((entry) => entry.name === name);
+  if (matches.length !== 1) {
     return { ok: false, message: SKILL_TARGET_AMBIGUOUS_TEXT };
   }
   let described: ProfilesDescribeResult;
@@ -185,5 +198,7 @@ export async function verifyMemorySkill(
   const dirs = skills.filter((row) => row.name === name).length;
   if (dirs > 1) return { ok: false, message: SKILL_TARGET_AMBIGUOUS_TEXT };
   if (dirs !== 1) return { ok: false, message: SKILL_TARGET_UNIDENTIFIED_TEXT };
-  return { ok: true };
+  const entry = matches[0];
+  if (catalogDirectoryName(entry) !== name) return { ok: false, message: SKILL_TARGET_UNIDENTIFIED_TEXT };
+  return entry.path ? { ok: true, path: entry.path } : { ok: true };
 }
