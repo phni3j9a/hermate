@@ -185,8 +185,8 @@ export function ApprovalJobList({ jobs, selected, onToggle, onSelectAll, onClear
       <View style={{ gap: 2, padding: 4, borderRadius: 14, backgroundColor: theme.codebg }}>
         {jobs.map((job, position) => {
           const on = active.has(job.index);
-          const name = job.name.trim();
-          const text = job.summary.trim();
+          const name = job.name?.trim() ?? '';
+          const text = job.summary?.trim() ?? '';
           const heading = name || text || '（内容なし）';
           const note = name && text && text !== name ? text : '';
           return (
@@ -227,16 +227,20 @@ export function ApprovalJobList({ jobs, selected, onToggle, onSelectAll, onClear
   );
 }
 
-/** Selection for one card, defaulting to every job and resetting when the prompt (or its job list) changes. */
+/** Selection for one card: defaults to every job, and keeps the choice when the same rows re-render/poll.
+ *  A different prompt starts at every job; the same prompt whose rows changed externally clears the
+ *  selection instead of carrying ticks onto different jobs. */
 export function useApprovalSelection(key: string, jobs?: readonly ApprovalJob[] | null) {
-  const resetKey = `${key}\u0000${(jobs ?? []).map((job) => job.index).join(',')}`;
+  const rows = (jobs ?? []).map((job) => `${job.index}:${job.name ?? ''}:${job.summary ?? ''}`).join('\u0001');
+  const resetKey = `${key}\u0000${rows}`;
   const [selected, setSelected] = useState<number[]>(() => defaultApprovalSelection(jobs));
-  const lastKey = useRef(resetKey);
+  const last = useRef({ key, resetKey });
   useLayoutEffect(() => {
-    if (lastKey.current === resetKey) return;
-    lastKey.current = resetKey;
-    setSelected(defaultApprovalSelection(jobs));
-  }, [resetKey]);
+    if (last.current.resetKey === resetKey) return;
+    const sameCard = last.current.key === key;
+    last.current = { key, resetKey };
+    setSelected(sameCard ? [] : defaultApprovalSelection(jobs));
+  }, [resetKey, key, jobs]);
   const active = useMemo(() => normalizeApprovalSelection(jobs, selected), [jobs, selected]);
   const toggle = useCallback((index: number) => setSelected((previous) => toggleApprovalJob(jobs, previous, index)), [jobs]);
   const selectAll = useCallback(() => setSelected(defaultApprovalSelection(jobs)), [jobs]);

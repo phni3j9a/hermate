@@ -84,8 +84,8 @@ export function ApprovalCardView({
   const canDeny = approvalAllowsDeny(card.choices);
   const hasJobs = (card.jobs?.length ?? 0) > 0;
   const selected = selectedJobs ?? defaultApprovalSelection(card.jobs);
-  const jobsSummary = approvalSelectionSummary(card.jobs, selected);
-  const canAllow = !!scope && approvalChoiceAllowed(card.choices, scope) && (!hasJobs || jobsSummary.canAllow);
+  const jobsSummary = approvalSelectionSummary(card.jobs, selected, !!card.jobs_invalid);
+  const canAllow = !!scope && approvalChoiceAllowed(card.choices, scope) && jobsSummary.canAllow;
   const accent = accentColor ?? agentColor(AGENT_PALETTE[0].light, theme.dark);
   const onAccent = theme.dark ? theme.bg : theme.fg;
   const title = approvalHeading(card);
@@ -179,7 +179,7 @@ export function ApprovalCardView({
         </View>
       ) : (
         <Text style={{ marginTop: 12, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-          {hasJobs && !jobsSummary.canAllow ? '許可するジョブを 1 つ以上選択してください' : 'この依頼に選べる操作はありません'}
+          {jobsSummary.hint ?? 'この依頼に選べる操作はありません'}
         </Text>
       )}
       {canAllow ? (
@@ -224,8 +224,8 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswe
   const current = useRef<ApprovalPrompt | null>(null);
   const selection = useApprovalSelection(`${card.prompt_id}:${card.execution_generation}`, card.jobs);
   const hasJobs = (card.jobs?.length ?? 0) > 0;
-  const selectionSummary = approvalSelectionSummary(card.jobs, selection.selected);
-  const noJobsSelected = hasJobs && !selectionSummary.canAllow;
+  const selectionSummary = approvalSelectionSummary(card.jobs, selection.selected, !!card.jobs_invalid);
+  const allowBlocked = !selectionSummary.canAllow;
 
   const stopClock = useCallback(() => {
     if (raf.current !== null) cancelAnimationFrame(raf.current);
@@ -289,7 +289,7 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswe
   const beginAnswer = (choice: string) => {
     if (!canAct() || !approvalChoiceAllowed(card.choices, choice)) return;
     // Never send an allow for a batched card without an explicit, non-empty selection; deny stays available.
-    if (choice !== 'deny' && noJobsSelected) return;
+    if (choice !== 'deny' && allowBlocked) return;
     const token = gate.begin();
     if (token === null) return;
     const include = choice === 'deny' || !hasJobs ? undefined : selection.selected;
@@ -326,7 +326,7 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswe
     }
   };
   const startHold = () => {
-    if (!canAct() || machine.pressed || machine.done || confirmActive.current || !scope || !approvalChoiceAllowed(card.choices, scope) || noJobsSelected) return;
+    if (!canAct() || machine.pressed || machine.done || confirmActive.current || !scope || !approvalChoiceAllowed(card.choices, scope) || allowBlocked) return;
     const now = performance.now();
     if (lastTs.current !== null) machine.step(now - lastTs.current); // decay since the last release frame
     machine.press();
@@ -342,13 +342,13 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswe
     setPressing(false);
   };
   const openConfirm = () => {
-    if (!canAct() || machine.pressed || !scope || !approvalChoiceAllowed(card.choices, scope) || noJobsSelected) return;
+    if (!canAct() || machine.pressed || !scope || !approvalChoiceAllowed(card.choices, scope) || allowBlocked) return;
     resetHold();
     confirmActive.current = true;
     setConfirmScope(scope);
   };
   const confirmAllow = () => {
-    if (!confirmActive.current || !confirmScope || confirmScope !== scope || machine.pressed || noJobsSelected) return;
+    if (!confirmActive.current || !confirmScope || confirmScope !== scope || machine.pressed || allowBlocked) return;
     closeConfirm();
     beginAnswer(confirmScope);
   };
@@ -397,7 +397,11 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswe
             {card.command}
           </Text>
         ) : null}
-        {hasJobs ? (
+        {card.jobs_invalid ? (
+          <Text style={{ marginTop: 4, ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.warn }}>
+            {selectionSummary.hint}
+          </Text>
+        ) : hasJobs ? (
           <Text style={{ marginTop: 4, ...fontStyle('500'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
             {`対象のジョブ: ${selectionSummary.text}`}
           </Text>
@@ -407,7 +411,7 @@ export function ApprovalPromptCard({ card, accentColor, active, reduced, onAnswe
         </Text>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
           <SecondaryButton label="キャンセル" onPress={closeConfirm} style={{ flex: 1 }} />
-          <PrimaryButton label="許可する" disabled={!confirmScope || noJobsSelected || !approvalChoiceAllowed(card.choices, confirmScope)}
+          <PrimaryButton label="許可する" disabled={!confirmScope || allowBlocked || !approvalChoiceAllowed(card.choices, confirmScope)}
             onPress={confirmAllow} style={{ flex: 1, height: 48, borderRadius: 24 }} />
         </View>
       </ChatDialog>

@@ -1,57 +1,20 @@
 // Shared approval-card knowledge for Bot Chat and the Inbox (#282). Pure TS: no React Native imports,
 // so `poc/test-approval-cards.ts` drives parsing, presentation and the approval.respond selection guard.
-import type { CanonicalPendingPrompt } from '../../hermes/vendor/gateway-contract.generated';
+import type {
+  ApprovalBoundary, ApprovalEffect, ApprovalFileDiff, ApprovalJob, ApprovalKind, CanonicalPendingPrompt,
+} from '../../hermes/vendor/gateway-contract.generated';
 
-export type ApprovalKind = 'command' | 'access' | 'network' | 'schedule' | 'schedule_edit';
+export type { ApprovalBoundary, ApprovalEffect, ApprovalFileDiff, ApprovalJob, ApprovalKind } from '../../hermes/vendor/gateway-contract.generated';
+
 export const APPROVAL_KINDS: readonly ApprovalKind[] = ['command', 'access', 'network', 'schedule', 'schedule_edit'];
-
-export interface ApprovalJob {
-  index: number;
-  name: string;
-  summary: string;
-}
-
-export interface ApprovalEffect {
-  action: 'send' | 'draft' | 'delete';
-  recipients: string[];
-  account?: string | null;
-  reversible?: boolean | null;
-  unreadable: string[];
-}
-
-export interface ApprovalFileDiff {
-  path: string;
-  diff: string;
-  partial?: boolean;
-}
-
-export interface ApprovalBoundaryMounts {
-  scope: 'host' | 'device' | 'listed' | 'unknown';
-  source: 'verified' | 'configured' | 'unknown';
-  paths?: string[];
-  host_access?: boolean;
-  [key: string]: unknown;
-}
-
-export interface ApprovalBoundaryNetwork {
-  policy: 'unrestricted' | 'on' | 'off' | 'unknown';
-  source: 'verified' | 'configured' | 'unknown';
-  [key: string]: unknown;
-}
-
-export interface ApprovalBoundary {
-  host: 'tool_host' | 'device';
-  availability: 'verified' | 'configured' | 'unavailable' | 'unknown';
-  mounts: ApprovalBoundaryMounts;
-  network: ApprovalBoundaryNetwork;
-  [key: string]: unknown;
-}
 
 /** The approval fields both the canonical prompt (snapshot / live event) and `approval.pending` carry.
  *  Keys are only present when the wire carried them, so an older owner's prompt stays compact. */
 export interface ApprovalDetails {
   approval_kind?: ApprovalKind;
   jobs?: ApprovalJob[];
+  /** A non-empty `jobs` field that could not be read safely: allow stays blocked, deny remains possible. */
+  jobs_invalid?: true;
   optional?: boolean;
   why?: string;
   effect?: ApprovalEffect;
@@ -79,20 +42,29 @@ const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Num
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): T | undefined =>
   allowed.includes(v as T) ? (v as T) : undefined;
 
-export const parseApprovalKind = (raw: unknown): ApprovalKind | undefined =>
+const parseApprovalKind = (raw: unknown): ApprovalKind | undefined =>
   oneOf(raw, APPROVAL_KINDS);
 
-const parseApprovalJobs = (raw: unknown): ApprovalJob[] | undefined => {
-  if (!Array.isArray(raw)) return undefined;
-  const jobs = raw.flatMap((job): ApprovalJob[] => {
-    if (!isRecord(job) || !Number.isInteger(job.index)) return [];
-    return [{
-      index: job.index as number,
+const isPositiveSafeInteger = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+
+/** All-or-nothing: a non-empty jobs array with a bad or duplicate index is invalid, never a plain approval. */
+const parseApprovalJobs = (raw: unknown): { jobs?: ApprovalJob[]; invalid?: true } | undefined => {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) return { invalid: true };
+  if (!raw.length) return undefined;
+  const seen = new Set<number>();
+  const jobs: ApprovalJob[] = [];
+  for (const job of raw) {
+    if (!isRecord(job) || !isPositiveSafeInteger(job.index) || seen.has(job.index)) return { invalid: true };
+    seen.add(job.index);
+    jobs.push({
+      index: job.index,
       name: isString(job.name) ? job.name : '',
       summary: isString(job.summary) ? job.summary : '',
-    }];
-  });
-  return jobs.length ? jobs : undefined;
+    });
+  }
+  return { jobs };
 };
 
 const EFFECT_ACTIONS = ['send', 'draft', 'delete'] as const;
@@ -155,7 +127,8 @@ export function pickApprovalDetails(raw: unknown): ApprovalDetails {
   const approvalKind = parseApprovalKind(raw.approval_kind) ?? parseApprovalKind(raw.kind);
   if (approvalKind) details.approval_kind = approvalKind;
   const jobs = parseApprovalJobs(raw.jobs);
-  if (jobs) details.jobs = jobs;
+  if (jobs?.invalid || raw.jobs_invalid === true) details.jobs_invalid = true;
+  else if (jobs?.jobs?.length) details.jobs = jobs.jobs;
   if (typeof raw.optional === 'boolean') details.optional = raw.optional;
   if (isString(raw.why) && raw.why.trim()) details.why = raw.why;
   const effect = parseApprovalEffect(raw.effect);
@@ -212,11 +185,25 @@ export function normalizeCanonicalPrompts(raws: readonly unknown[] | null | unde
 
 // ---- Selection ----
 
-export const approvalJobIndexes = (jobs: readonly ApprovalJob[] | null | undefined): number[] =>
+const approvalJobIndexes = (jobs: readonly ApprovalJob[] | null | undefined): number[] =>
   (jobs ?? []).map((job) => job.index);
 
 /** The default selection is every job, in the card's own order (index numbers are the wire's 1-based ids). */
 export const defaultApprovalSelection = approvalJobIndexes;
+
+/** Whether two job lists are the same rows in the same order (ids and visible text). */
+export function sameApprovalJobs(
+  a: readonly ApprovalJob[] | null | undefined,
+  b: readonly ApprovalJob[] | null | undefined,
+): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((job, position) => {
+    const other = right[position];
+    return job.index === other.index && (job.name ?? '') === (other.name ?? '')
+      && (job.summary ?? '') === (other.summary ?? '');
+  });
+}
 
 /** Only job indices on the card, deduplicated and kept in the card's original order. */
 export function normalizeApprovalSelection(
@@ -261,6 +248,7 @@ export interface ApprovalJobsSummary {
 export function approvalSelectionSummary(
   jobs: readonly ApprovalJob[] | null | undefined,
   selected: readonly number[] | null | undefined,
+  jobsInvalid = false,
 ): ApprovalJobsSummary {
   const all = defaultApprovalSelection(jobs);
   const picked = selected === null || selected === undefined ? all : normalizeApprovalSelection(jobs, selected);
@@ -270,22 +258,24 @@ export function approvalSelectionSummary(
   return {
     total,
     selected: count,
-    all: total > 0 && count === total,
-    none,
-    canAllow: total === 0 || count > 0,
+    all: !jobsInvalid && total > 0 && count === total,
+    none: !jobsInvalid && none,
+    canAllow: !jobsInvalid && (total === 0 || count > 0),
     text: total ? `${total} 件中 ${count} 件を選択` : '',
-    hint: none ? '許可するジョブを 1 つ以上選択してください' : null,
+    hint: jobsInvalid ? 'ジョブの情報を読み取れませんでした。拒否のみできます'
+      : none ? '許可するジョブを 1 つ以上選択してください' : null,
   };
 }
 
-export const approvalIncludeFor = (
-  jobs: readonly ApprovalJob[] | null | undefined,
-  selection: readonly number[] | null | undefined,
-  choice: string,
-): number[] | undefined => {
-  if (choice === 'deny' || !jobs?.length) return undefined;
-  const picked = normalizeApprovalSelection(jobs, selection);
-  return picked.length ? picked : undefined;
+const validApprovalJobIndexes = (jobs: readonly ApprovalJob[]): number[] | null => {
+  const seen = new Set<number>();
+  const indexes: number[] = [];
+  for (const job of jobs) {
+    if (!isRecord(job) || !isPositiveSafeInteger(job.index) || seen.has(job.index)) return null;
+    seen.add(job.index);
+    indexes.push(job.index);
+  }
+  return indexes;
 };
 
 export type ApprovalRespondPlan =
@@ -315,23 +305,29 @@ export function approvalRespondParams(input: {
   generation: number;
   choice: string;
   jobs?: readonly ApprovalJob[] | null;
+  jobsInvalid?: boolean;
   selection?: readonly number[] | null;
 }): ApprovalRespondPlan {
   const jobs = input.jobs ?? [];
   let include: number[] | undefined;
-  if (input.choice !== 'deny' && jobs.length) {
-    const selection = input.selection;
-    if (!Array.isArray(selection) || selection.length === 0) return { ok: false, reason: 'selection_required' };
-    const allowed = new Set(approvalJobIndexes(jobs));
-    const selected = new Set<number>();
-    for (const value of selection) {
-      if (typeof value !== 'number' || !Number.isInteger(value) || !allowed.has(value)) {
-        return { ok: false, reason: 'invalid_selection' };
+  if (input.choice !== 'deny') {
+    if (input.jobsInvalid) return { ok: false, reason: 'invalid_selection' };
+    if (jobs.length) {
+      const allowedIndexes = validApprovalJobIndexes(jobs);
+      if (!allowedIndexes) return { ok: false, reason: 'invalid_selection' };
+      const selection = input.selection;
+      if (!Array.isArray(selection) || selection.length === 0) return { ok: false, reason: 'selection_required' };
+      const allowed = new Set(allowedIndexes);
+      const selected = new Set<number>();
+      for (const value of selection) {
+        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || !allowed.has(value)) {
+          return { ok: false, reason: 'invalid_selection' };
+        }
+        selected.add(value);
       }
-      selected.add(value);
+      include = normalizeApprovalSelection(jobs, [...selected]);
+      if (!include.length) return { ok: false, reason: 'selection_required' };
     }
-    include = normalizeApprovalSelection(jobs, [...selected]);
-    if (!include.length) return { ok: false, reason: 'selection_required' };
   }
   return {
     ok: true,
@@ -380,13 +376,6 @@ export interface ApprovalDiffPresentation {
   partialNote: string | null;
 }
 
-export interface ApprovalPresentation extends ApprovalFactsPresentation {
-  heading: string;
-  notices: ApprovalNotice[];
-  diff: ApprovalDiffPresentation | null;
-  commandText: string | null;
-}
-
 const KIND_LABELS: Record<ApprovalKind, string | null> = {
   command: null,
   access: 'フォルダーアクセス',
@@ -410,7 +399,7 @@ export function approvalHeading(card: Pick<ApprovalDetails, 'approval_kind' | 'j
   return 'コマンドの実行を許可しますか？';
 }
 
-export function formatRemainingSeconds(seconds: number): string {
+function formatRemainingSeconds(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
   if (s < 60) return `${s} 秒`;
   const m = Math.ceil(s / 60);
@@ -440,11 +429,12 @@ export function approvalDeadlineText(
 }
 
 export function approvalNotices(
-  card: Pick<ApprovalDetails, 'optional' | 'restored' | 'deadline_at' | 'remaining_s' | 'boundary'> & { kind?: 'approval' | 'clarify' },
+  card: Pick<ApprovalDetails, 'optional' | 'restored' | 'deadline_at' | 'remaining_s' | 'boundary' | 'jobs_invalid'> & { kind?: 'approval' | 'clarify' },
   kind: 'approval' | 'clarify' = card.kind ?? 'approval',
   nowMs = Date.now(),
 ): ApprovalNotice[] {
   const notices: ApprovalNotice[] = [];
+  if (card.jobs_invalid) notices.push({ tone: 'warn', text: 'ジョブの情報を読み取れませんでした。この依頼は拒否のみできます。' });
   if (card.restored) notices.push({ tone: 'info', text: kind === 'clarify' ? '復元された質問です' : '復元された依頼です' });
   const deadline = approvalDeadlineText(card, nowMs);
   if (deadline) notices.push({ tone: 'info', text: deadline });
@@ -458,7 +448,7 @@ export function approvalNotices(
   return notices;
 }
 
-export function approvalRunsOnText(runsOn: string): string {
+function approvalRunsOnText(runsOn: string): string {
   const label = runsOn === 'device'
     ? 'あなたのコンピューターで実行（このアプリ経由で、エージェントのマシンやサンドボックスの外で実行されます）'
     : runsOn === 'ssh' ? 'エージェントのSSHホストで実行'
@@ -506,12 +496,12 @@ export function approvalFacts(card: ApprovalDetails): ApprovalFactsPresentation 
   if (card.effect) {
     const e = card.effect;
     const action = e.action === 'draft' ? '下書き先' : e.action === 'delete' ? '削除対象' : '送信先';
-    const recipients = e.recipients.length ? e.recipients.join('、') : '受信者は確認できていません';
+    const recipients = e.recipients?.length ? e.recipients.join('、') : '受信者は確認できていません';
     const lines = [`${action}: ${recipients}`];
     if (e.action === 'draft') lines.push('下書きとして保存され、送信はされません。');
     lines.push(`実行アカウント: ${typeof e.account === 'string' && e.account ? e.account : '不明（まだ確認できていません）'}`);
     lines.push(e.reversible === true ? '元に戻せます。' : e.reversible === false ? '元に戻せません。' : '元に戻せるかは不明です。');
-    if (e.unreadable.length) lines.push(`確認できていない項目: ${e.unreadable.join('、')}`);
+    if (e.unreadable?.length) lines.push(`確認できていない項目: ${e.unreadable.join('、')}`);
     effect = { title: '影響', lines };
   }
   return {
@@ -523,7 +513,7 @@ export function approvalFacts(card: ApprovalDetails): ApprovalFactsPresentation 
   };
 }
 
-export function parseApprovalDiff(diff: string): {
+function parseApprovalDiff(diff: string): {
   lines: ApprovalDiffLine[];
   additions: number;
   removals: number;
@@ -568,21 +558,5 @@ export function approvalFileDiffPresentation(fileDiff: ApprovalFileDiff): Approv
     removals: parsed.removals,
     lines: parsed.lines,
     partialNote: fileDiff.partial ? '長い変更のため、中間を省略しています' : null,
-  };
-}
-
-export function approvalPresentation(
-  card: ApprovalDetails & { kind?: 'approval' | 'clarify'; command?: string | null; description?: string | null },
-  nowMs = Date.now(),
-): ApprovalPresentation {
-  const kind = card.kind ?? 'approval';
-  const command = typeof card.command === 'string' && card.command.trim() ? card.command : null;
-  const diff = card.file_diff ? approvalFileDiffPresentation(card.file_diff) : null;
-  return {
-    ...approvalFacts(card),
-    heading: approvalHeading(card),
-    notices: approvalNotices(card, kind, nowMs),
-    diff,
-    commandText: diff ? null : command,
   };
 }

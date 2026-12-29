@@ -1385,7 +1385,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     if (approval) {
       const plan = approvalRespondParams({
         sessionId: id, profile, promptId: card.prompt_id, generation: card.execution_generation,
-        choice: value, jobs: card.jobs, selection: include,
+        choice: value, jobs: card.jobs, jobsInvalid: card.jobs_invalid, selection: include,
       });
       if (!plan.ok) {
         toast(plan.reason === 'selection_required' ? '許可するジョブを 1 つ以上選択してください' : '選択したジョブを確認できませんでした');
