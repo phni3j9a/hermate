@@ -1,14 +1,15 @@
 import type { IconName } from '../../components/AppIcon';
 import { matchesQuery } from '../../hermes/connectors/connectors-format';
 import type { ProfileRow } from '../../hermes/transport/client';
-import type { FeatureId } from '../../navigation/hub-layout';
+import type { TabRoute } from '../../navigation/tabs';
 import { dayLabel, sessionTitle, snippetParts } from '../chat/logic/history';
 import { chatHitTitle, type ChatHit } from '../bots/search-logic';
 
 export const FILTERS = { all: 'すべて', agents: 'エージェント', connectors: '連携' } as const;
 export type Category = keyof typeof FILTERS;
 type Source = Exclude<Category, 'all'>;
-type Shortcut = FeatureId | 'Server' | 'ApiKeys' | 'Vault' | 'Managers' | 'Providers' | 'ModelManage';
+type Shortcut = TabRoute | 'inbox' | 'Connectors' | 'RateLimits' | 'Server' | 'ApiKeys' | 'Vault' | 'Managers' | 'Providers'
+  | 'ModelManage' | 'LockSettings' | 'About';
 export interface Result {
   key: string;
   title: string;
@@ -46,19 +47,21 @@ export function shouldLoadConnectors(active: boolean, query: string, category: C
 }
 
 const shortcuts: [Shortcut, string, IconName, string, Source?][] = [
-  ['home', 'チーム', 'face', 'agents エージェント ボット bot チャット chat 会話 グループ groups チーム team', 'agents'],
-  ['today', '今日', 'calendar', 'today 今日 ルーティン routines 定期実行', 'agents'],
-  ['board', 'タスク', 'clipboard-list', 'kanban カンバン タスク ボード board task'],
-  ['inbox', '受信トレイ', 'inbox', 'inbox 受信トレイ 通知 承認', 'agents'],
-  ['connect', '連携', 'link', 'connectors コネクタ アプリ apps MCP 連携', 'connectors'],
-  ['limits', '利用枠', 'gauge', '使用状況 レート制限 rate limits usage 利用枠'],
-  ['setup', '設定', 'settings', '設定 settings setup'],
-  ['Server', 'サーバー', 'server', 'server 接続先'],
-  ['ApiKeys', 'API キー', 'key-round', 'APIキー api keys apikey 環境変数 env', 'connectors'],
+  ['HomeTab', 'チーム', 'face', 'agents エージェント ボット bot チャット chat 会話 グループ groups チーム team', 'agents'],
+  ['TodayTab', '今日', 'calendar', 'today 今日 ルーティン routines 定期実行', 'agents'],
+  ['BoardTab', 'タスク', 'clipboard-list', 'kanban カンバン タスク ボード board task'],
+  ['inbox', '受信トレイ', 'inbox', 'inbox 受信トレイ 通知 承認 対応待ち', 'agents'],
+  ['Connectors', '連携', 'plug', 'connectors コネクタ アプリ apps MCP 連携', 'connectors'],
+  ['RateLimits', '利用枠', 'gauge', '使用状況 レート制限 rate limits usage 利用枠'],
+  ['Hub', '管理', 'layout-grid-circles', '設定 テーマ ダーク 表示 settings setup'],
+  ['Server', '接続先', 'server', 'server サーバー サインアウト'],
+  ['ApiKeys', 'API キー', 'terminal', 'APIキー api keys apikey 環境変数 env', 'connectors'],
   ['Vault', '保管庫', 'lock', 'vault パスワード ログイン passwords', 'connectors'],
-  ['Managers', '外部パスワード管理', 'lock', 'password managers', 'connectors'],
-  ['Providers', 'AI プロバイダー', 'plug', 'AIプロバイダー AI providers'],
-  ['ModelManage', 'モデル管理', 'settings', 'manage models model management'],
+  ['Managers', '外部パスワード管理', 'key-round', 'password managers', 'connectors'],
+  ['Providers', 'AI プロバイダー', 'server', 'AIプロバイダー AI providers'],
+  ['ModelManage', '表示するモデル', 'eye', 'モデル管理 manage models model management'],
+  ['LockSettings', 'ロックと本人確認', 'shield', 'アプリロック 指紋 lock'],
+  ['About', 'このアプリについて', 'info', 'バージョン ライセンス プライバシー about'],
 ];
 
 export function searchSections(category: Category, query: string, results: Record<Source, Results>) {

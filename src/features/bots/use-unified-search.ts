@@ -76,7 +76,7 @@ function agentItems(agents: ReturnType<typeof searchAgents>, rooms: readonly Roo
     const members = room.members ?? [];
     out.push({
       key: `group:${room.room_id}`, kind: 'group', title: room.name || 'グループ',
-      subtitle: `${members.length} Agent${members.length === 1 ? '' : 's'}`,
+      subtitle: `${members.length}人`,
       searchText: [room.name, ...members.flatMap((m) => [m.display_name, m.profile, m.handle])].filter(Boolean).join(' '),
       room, target: { kind: 'group', groupId: room.room_id },
     });
@@ -157,7 +157,7 @@ export function useUnifiedSearch(enabled: boolean, query: string): UnifiedSearch
   const loading = active && connected && (!chatState || !connectors);
   const warnings = !active ? [] : [
     auth.state !== 'connected' ? 'サーバーにつながっていません' : '',
-    chatState?.failed ? '一部の Agent の会話を検索できませんでした' : '',
+    chatState?.failed ? '一部のエージェントの会話を検索できませんでした' : '',
     connectors?.failed ? '一部の連携を読み込めませんでした' : '',
   ].filter(Boolean);
   return { results, loading, warning: warnings.length ? warnings.join('\n') : undefined };

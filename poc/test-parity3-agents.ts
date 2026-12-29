@@ -128,7 +128,7 @@ const client = {
 mock.module('../src/hermes/client-context', () => ({
   useHermesClient: () => client, useProfiles: () => profiles, useAuthState: () => ({ state: 'connected', demo: false }),
 }));
-const prefs = { pinnedTabs: ['home'], favoriteModels: [], hiddenModels: [], hiddenProviders: [] };
+const prefs: any = { hiddenModels: [], hiddenProviders: [] };
 mock.module('../src/storage/prefs-store', () => ({ usePrefs: () => prefs, getPrefs: () => prefs }));
 mock.module('../src/hermes/bots/soul-api', () => ({
   loadSoulDocument: async () => ({ exists: true, text: '初期SOUL' }),
@@ -273,28 +273,27 @@ assert.equal(modelWrites.length, 2);
 assert.equal(modelWrites[1].confirm_expensive_model, true);
 assert.deepEqual(editNav.calls, [['goBack']]);
 
-// The concise model sheet itself: favourites first, hidden models behind ほかの N 件, search across all models.
+// The concise model sheet itself: hidden models behind 他のモデルを表示, search across all models.
 const mcSlots: any[] = [];
 const pickedModels: any[] = [];
 let defaultPicks = 0;
 const mcProps = { ...choices.props, onPick: (c: any) => pickedModels.push(c), onDefault: () => { defaultPicks++; } };
 const renderChoices = () => { slots = mcSlots; cleanups = []; cursor = 0; return choices.type(mcProps); };
-prefs.favoriteModels = [];
 prefs.hiddenModels = [{ provider: 'p1', model: 'm2' }];
 let mcTree = renderChoices();
 let mcRows = ofType(mcTree, 'SheetRow');
-assert.ok(mcRows.some((n) => n.props.title === 'アプリの既定に合わせる'));
+assert.ok(mcRows.some((n) => n.props.title === 'アプリの既定に戻す'));
 assert.ok(mcRows.some((n) => n.props.title === 'm1'));
 assert.ok(mcRows.some((n) => n.props.title === 'expensive'));
 assert.ok(!mcRows.some((n) => n.props.title === 'm2'));
-const more = oneOf(mcTree, (n) => n.type === 'SheetRow' && String(n.props.title).startsWith('ほかの '), 'hidden models toggle');
-assert.equal(more.props.title, 'ほかの 1 件を表示');
+const more = oneOf(mcTree, (n) => n.type === 'SheetRow' && String(n.props.title).startsWith('他のモデルを表示'), 'hidden models toggle');
+assert.equal(more.props.title, '他のモデルを表示（1件）');
 more.props.onPress();
 mcTree = renderChoices();
 mcRows = ofType(mcTree, 'SheetRow');
 assert.ok(mcRows.some((n) => n.props.title === 'm2'));
-assert.ok(!mcRows.some((n) => String(n.props.title).startsWith('ほかの ')));
-const defaultRow = oneOf(mcTree, (n) => n.type === 'SheetRow' && n.props.title === 'アプリの既定に合わせる', 'default model row');
+assert.ok(!mcRows.some((n) => String(n.props.title).startsWith('他のモデルを表示')));
+const defaultRow = oneOf(mcTree, (n) => n.type === 'SheetRow' && n.props.title === 'アプリの既定に戻す', 'default model row');
 defaultRow.props.onPress();
 assert.equal(defaultPicks, 1);
 const searchInput = oneOf(mcTree, (n) => n.type === 'TextField' && n.props.label === 'モデルを検索', 'model search field');
@@ -331,7 +330,7 @@ function resetAuto(config: any = {}) {
   autoConfigPuts.length = 0; saveMetaGate = null; inheritCalls.length = 0;
   profiles = [row]; modelWrites = []; feedback.length = 0;
   for (const list of [actionCalls.createBot, actionCalls.configure, actionCalls.saveMeta, actionCalls.deleteBot]) list.length = 0;
-  prefs.favoriteModels = []; prefs.hiddenModels = []; prefs.hiddenProviders = [];
+  prefs.hiddenModels = []; prefs.hiddenProviders = [];
   modelOptionsState.model = 'm1';
   modelOptionsState.provider = 'p1';
 }
@@ -437,7 +436,7 @@ for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true
 }
 // Create: auto-start failure still applies the chosen model; the completion screen reports created + reason and retries only the setting.
 {
-  const { nav, mount, t: first } = createReady({ details: true, prepare: () => { prefs.favoriteModels = [{ provider: 'p1', model: 'm1' }]; autoConfigPin = true; } });
+  const { nav, mount, t: first } = createReady({ details: true, prepare: () => { autoConfigPin = true; } });
   pickModel(first, 'p1\0m1'); let t = mount.render(); createSave(t); await Bun.sleep(0); t = mount.render();
   assert.equal(actionCalls.createBot.length, 1); assert.equal(actionCalls.saveMeta.length, 1);
   assert.equal(autoConfigPuts.length, 1); assert.equal(modelWrites.length, 1); assert.equal(modelWrites[0].model, 'm1');
@@ -455,7 +454,7 @@ for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true
 // A separate model error keeps the form open, but must not hide the failed setting or block its retry.
 {
   const { mount, t } = createReady({ details: true, prepare: () => {
-    prefs.favoriteModels = [{ provider: 'p1', model: 'unavailable' }]; autoConfigPin = true;
+    autoConfigPin = true; modelOptionsState.providers = [{ ...modelOptionsState.providers[0], models: ['m1', 'expensive', 'unavailable'] }];
   } });
   pickModel(t, 'p1\0unavailable'); createSave(mount.render()); await Bun.sleep(0);
   assert.match(feedback.at(-1) ?? '', /モデルを設定できません/);
@@ -468,7 +467,7 @@ for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true
 // Create: auto-start failure still asks the expensive-model confirmation and inherits skills once; retry repeats neither.
 {
   const { nav, mount } = createReady({ details: true, prepare: () => {
-    profiles = [row, skillSource]; prefs.favoriteModels = [{ provider: 'p1', model: 'expensive' }]; autoConfigPin = true;
+    profiles = [row, skillSource]; autoConfigPin = true;
   } });
   await Bun.sleep(0);
   let t = mount.render();
@@ -501,7 +500,7 @@ for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true
 }
 // Create: cancelling the expensive-model confirmation keeps the failed auto-start for retry without re-sending or applying the model.
 {
-  const { nav, mount, t: first } = createReady({ details: true, prepare: () => { prefs.favoriteModels = [{ provider: 'p1', model: 'expensive' }]; autoConfigPin = true; } });
+  const { nav, mount, t: first } = createReady({ details: true, prepare: () => { autoConfigPin = true; } });
   pickModel(first, 'p1\0expensive'); let t = mount.render(); createSave(t); await Bun.sleep(0); t = mount.render();
   assert.equal(autoConfigPuts.length, 1); assert.equal(modelWrites.length, 1);
   oneOf(t, (n) => n.type === 'ConfirmDialog' && n.props.visible === true, 'confirm dialog').props.onCancel();
@@ -517,7 +516,7 @@ for (const [config, initial] of [[{}, false], [{ bot_desktop: { auto_start: true
 }
 // Create: model confirmation re-entry saves the model and does not repeat the auto_start PUT.
 {
-  const { nav, mount, t: first } = createReady({ details: true, prepare: () => { prefs.favoriteModels = [{ provider: 'p1', model: 'expensive' }]; } });
+  const { nav, mount, t: first } = createReady({ details: true, prepare: () => { } });
   pickModel(first, 'p1\0expensive'); let t = mount.render(); createSave(t); await Bun.sleep(0); t = mount.render();
   assert.equal(autoConfigPuts.length, 1); assert.equal(autoConfig.bot_desktop.auto_start, true);
   assert.equal(modelWrites.length, 1); assert.equal(modelWrites[0].model, 'expensive'); assert.equal(modelWrites[0].confirm_expensive_model, undefined);

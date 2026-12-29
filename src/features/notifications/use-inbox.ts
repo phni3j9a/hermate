@@ -1,9 +1,8 @@
 // One Inbox store per client, account and scope, shared by every screen that shows it. While anything listens it
 // follows the gateway's change events (`sessions.changed`, `cron.changed`, `approval.cancelled`) plus a slow poll
 // (a run reaching an approval changes nothing those events report), keeps the read writes still in flight on top of
-// each list, and drives the Inbox attention dot.
+// each list.
 import { useMemo, useSyncExternalStore } from 'react';
-import { setTabAttention } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
@@ -11,7 +10,7 @@ import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { holdsBotSession, liveBotSession } from '../bots/use-bot';
 import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held, type InboxChoice } from './inbox-api';
 import {
-  needsAttention, overlayWrites, setReadLocal, unreadIds, type ApprovalCard, type InboxEntry,
+  overlayWrites, setReadLocal, unreadIds, type ApprovalCard, type InboxEntry,
 } from './inbox-model';
 
 export interface InboxSnapshot extends Awaited<ReturnType<typeof fetchWaiting>> {
@@ -29,9 +28,6 @@ const EVENTS = ['sessions.changed', 'cron.changed', 'approval.cancelled'] as con
 const POLL_MS = 30_000;
 /** An open Agent Chat (main or side chat) keeps its subscription: the Inbox's temporary resume must not detach it. */
 export const heldByBotChat: Held = (profile, id) => holdsBotSession(profile, id) || liveBotSession.get(profile) === id;
-
-/** The store whose account set the Inbox dot, and its watch for that account leaving. */
-let dot: { owner: InboxStore; off: () => void } | null = null;
 
 class InboxStore {
   private snap: InboxSnapshot = {
@@ -51,7 +47,7 @@ class InboxStore {
   /** request id → when this client first saw it */
   private seen = new Map<string, number>();
 
-  constructor(private client: HermesClient, private account: string, private profiles: string[], private ownsDot: boolean) {}
+  constructor(private client: HermesClient, private account: string, private profiles: string[]) {}
 
   private owner = currentAccount();
   private current() {
@@ -92,24 +88,6 @@ class InboxStore {
 
   private set(patch: Partial<InboxSnapshot>) {
     this.snap = { ...this.snap, ...patch };
-    // Only the global (unscoped) store owns the Inbox attention dot so a single-Agent Inbox never overwrites it.
-    if (!this.ownsDot || !this.current()) return void this.notify();
-    if (dot?.owner !== this) {
-      dot?.off();
-      // signed out or another account: this account's dot goes; the next account's store sets its own
-      const off = this.client.subscribe(() => {
-        if (this.current()) return;
-        off();
-        dot = null;
-        setTabAttention('inbox', false);
-      });
-      dot = { owner: this, off };
-    }
-    setTabAttention('inbox', needsAttention(this.snap.items, this.snap.approvals));
-    this.notify();
-  }
-
-  private notify() {
     for (const l of this.listeners) l();
   }
 
@@ -190,12 +168,12 @@ class InboxStore {
 let stores = new WeakMap<HermesClient, Map<string, InboxStore>>();
 onAccountChange(() => { stores = new WeakMap(); });
 
-function storeFor(client: HermesClient, account: string, profiles: string[], ownsDot: boolean): InboxStore {
-  const key = `${account}\n${ownsDot ? 'all' : 'scoped'}\n${profiles.join('\n')}`;
+function storeFor(client: HermesClient, account: string, profiles: string[]): InboxStore {
+  const key = `${account}\n${profiles.join('\n')}`;
   const byKey = stores.get(client) ?? new Map<string, InboxStore>();
   stores.set(client, byKey);
   let store = byKey.get(key);
-  if (!store) byKey.set(key, (store = new InboxStore(client, account, profiles, ownsDot)));
+  if (!store) byKey.set(key, (store = new InboxStore(client, account, profiles)));
   return store;
 }
 
@@ -205,22 +183,9 @@ export function useInbox(profile?: string) {
   const account = accountKey(useAuthState());
   const names = useProfiles().map((p) => p.name).join('\n');
   const store = useMemo(
-    () => storeFor(client, account, inboxProfiles(profile, names ? names.split('\n') : []), !profile),
+    () => storeFor(client, account, inboxProfiles(profile, names ? names.split('\n') : [])),
     [client, account, profile, names],
   );
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
   return { ...snap, refresh: store.refresh, markRead: store.markRead, markAllRead: store.markAllRead, answer: store.answer, answerClarify: store.answerClarify };
-}
-
-/**
- * Keeps the Inbox attention dot (and the counts the team's Inbox pill shows) live while mounted. Mount it
- * where the tabs live; until then the dot follows the Inbox while it is open.
- */
-export function useInboxSummary(): { unread: number; waiting: number; running: number } {
-  const { items, approvals } = useInbox();
-  return {
-    unread: items.filter((i) => i.unread).length,
-    waiting: approvals.length,
-    running: items.filter((i) => i.running).length,
-  };
 }

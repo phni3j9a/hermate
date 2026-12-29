@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { ModelOptionProvider } from '../src/hermes/vendor/gateway-contract.generated';
 import {
-  buildPopoverModels, modelVersion, partitionProviderModels, sortModelsNewestFirst, sortProviders,
+  buildPopoverModels, modelCounts, modelVersion, partitionProviderModels, sortModelsNewestFirst, sortProviders,
 } from '../src/features/chat/logic/model-list';
 import { sanitizeRefs, toggleRef } from '../src/storage/model-ref';
 
@@ -51,64 +51,43 @@ assert.deepEqual(sortProviders(providers.map((p) => p.slug === 'anthropic' ? { .
 // a current provider with nothing usable does not jump ahead
 assert.deepEqual(sortProviders(providers, 'nous').map((p) => p.slug), ['openai-codex', 'anthropic', 'nous', 'openrouter']);
 
-const none = { favoriteModels: [], hiddenModels: [], hiddenProviders: [] };
+const none = { hiddenModels: [], hiddenProviders: [] };
 const o = { providers, model: 'claude-opus-5-5', provider: 'anthropic' };
 
-// no ★: the newest usable models of the provider in use, a fixed list that a pick never reshuffles
+// the newest usable models of the provider in use, a fixed list that a pick never reshuffles
 const fixed = buildPopoverModels(o, { model: 'claude-opus-5-5', provider: 'anthropic' }, none);
-assert.equal(fixed.isFavorites, false);
 assert.equal(fixed.headerLabel, 'ANTHROPIC');
 assert.deepEqual(fixed.items.map((i) => i.model), ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1']);
-assert.equal(fixed.activeOutsideFavorites, null);
+assert.equal(fixed.active, null);
 for (const m of fixed.items.map((i) => i.model)) {
   const after = buildPopoverModels(o, { model: m, provider: 'anthropic' }, none);
   assert.deepEqual(after.items, fixed.items, `picking ${m} keeps the list`);
-  assert.equal(after.activeOutsideFavorites, null);
+  assert.equal(after.active, null);
 }
 // a model outside the four comes back on its own; the four stay
 const outside = buildPopoverModels(o, { model: 'claude-opus-4-6', provider: 'anthropic' }, none);
 assert.deepEqual(outside.items, fixed.items);
-assert.deepEqual(outside.activeOutsideFavorites, { model: 'claude-opus-4-6', provider: 'anthropic', providerName: 'ANTHROPIC' });
+assert.deepEqual(outside.active, { model: 'claude-opus-4-6', provider: 'anthropic', providerName: 'ANTHROPIC' });
 // the provider comes from the payload when not given
 assert.deepEqual(buildPopoverModels(o, { model: 'claude-opus-5-5' }, none).items, fixed.items);
-// hidden models are skipped
-assert.deepEqual(buildPopoverModels(o, { model: 'claude-opus-5-5', provider: 'anthropic' },
-  { ...none, hiddenModels: [{ provider: 'anthropic', model: 'claude-sonnet-5-5' }] }).items.map((i) => i.model),
-['claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5']);
+// hidden models are skipped, and one in use is still offered on its own
+const hideSonnet = { ...none, hiddenModels: [{ provider: 'anthropic', model: 'claude-sonnet-5-5' }] };
+assert.deepEqual(buildPopoverModels(o, { model: 'claude-opus-5-5', provider: 'anthropic' }, hideSonnet).items.map((i) => i.model),
+  ['claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5']);
+assert.equal(buildPopoverModels(o, { model: 'claude-sonnet-5-5', provider: 'anthropic' }, hideSonnet).active?.model, 'claude-sonnet-5-5');
+// a hidden provider is skipped for the next usable one
+assert.equal(buildPopoverModels({ providers }, { model: null }, { ...none, hiddenProviders: ['openai-codex'] }).headerLabel, 'ANTHROPIC');
 // nothing in use: the first usable provider
 assert.equal(buildPopoverModels({ providers }, { model: null }, none).headerLabel, 'OPENAI-CODEX');
-
-// ★: their saved order, across providers, whatever is selected
-const favs = {
-  ...none,
-  favoriteModels: [
-    { provider: 'openai-codex', model: 'gpt-6.2-sol' },
-    { provider: 'anthropic', model: 'claude-opus-4-6' },
-    { provider: 'nous', model: 'nous/model-1' }, // unavailable: left out
-    { provider: 'gone', model: 'x' }, // no such provider: left out
-    { provider: 'anthropic', model: 'claude-sonnet-5-5' },
-  ],
-};
-const starred = buildPopoverModels(o, { model: 'claude-sonnet-5-5', provider: 'anthropic' }, favs);
-assert.equal(starred.isFavorites, true);
-assert.equal(starred.headerLabel, 'お気に入り');
-assert.deepEqual(starred.items, [
-  { model: 'gpt-6.2-sol', provider: 'openai-codex', providerName: 'OPENAI-CODEX' },
-  { model: 'claude-opus-4-6', provider: 'anthropic', providerName: 'ANTHROPIC' },
-  { model: 'claude-sonnet-5-5', provider: 'anthropic', providerName: 'ANTHROPIC' },
-]);
-assert.equal(starred.activeOutsideFavorites, null);
-for (const i of starred.items) assert.deepEqual(buildPopoverModels(o, i, favs).items, starred.items);
-const notStarred = buildPopoverModels(o, { model: 'claude-opus-5-5', provider: 'anthropic' }, favs);
-assert.deepEqual(notStarred.items, starred.items);
-assert.equal(notStarred.activeOutsideFavorites?.model, 'claude-opus-5-5');
-// a ★ on a provider that is not signed in is left out, and the usual newest four come back
-const signedOut = { providers: providers.map((p) => p.slug === 'openai-codex' ? { ...p, authenticated: false } : p) };
-const onlyCodex = { ...none, favoriteModels: [{ provider: 'openai-codex', model: 'gpt-6.2-sol' }] };
-assert.equal(buildPopoverModels(signedOut, { model: 'claude-opus-5-5', provider: 'anthropic' }, onlyCodex).isFavorites, false);
 // the same id under another provider is another model
 const sameId = { providers: [...providers, P('bedrock', ['claude-sonnet-5-5'])] };
-assert.equal(buildPopoverModels(sameId, { model: 'claude-sonnet-5-5', provider: 'bedrock' }, favs).activeOutsideFavorites?.provider, 'bedrock');
+assert.equal(buildPopoverModels(sameId, { model: 'claude-sonnet-5-5', provider: 'bedrock' }, none).headerLabel, 'BEDROCK');
+
+// what 管理 says of 表示するモデル: shown / all, providers that are not signed in left out
+const usable = nousModels.length + codex.length + anthropicAsc.length;
+assert.deepEqual(modelCounts(providers, none), { visible: usable, total: usable });
+assert.deepEqual(modelCounts(providers, hideSonnet), { visible: usable - 1, total: usable });
+assert.deepEqual(modelCounts(providers, { ...none, hiddenProviders: ['openai-codex'] }), { visible: usable - codex.length, total: usable });
 
 // picker partition: hidden and unavailable models behind 「ほかの N 件を表示」, hidden providers entirely
 const anthropicP = providers[3];

@@ -91,10 +91,9 @@ mock.module('../src/hermes/client-context', () => ({
   useAuthState: () => ({ state: 'connected' }), useHermesClient: () => client, useProfiles: () => [row],
 }));
 mock.module('../src/storage/prefs-store', () => ({
-  getPrefs: () => ({ pinnedTabs: ['home', 'today', 'board'] }),
-  usePrefs: () => ({ hiddenModels: [], hiddenProviders: [] }), isFavoriteModel: noop,
+  getPrefs: () => ({}), usePrefs: () => ({ hiddenModels: [], hiddenProviders: [] }),
 }));
-mock.module('../src/features/chat/parts', () => ({ ChatIcon: noop, joinName: noop, StarToggle: noop, useSettled: noop }));
+mock.module('../src/features/chat/parts', () => ({ ChatIcon: noop, joinName: noop, useSettled: noop }));
 mock.module('../src/features/chat/thread/ChatBanner', () => ({ InlineNotice: noop }));
 mock.module('../src/features/chat/thread/format', () => ({ friendlyError: String }));
 mock.module('../src/features/chat/default-model', () => ({ saveDefaultModel: assert.fail }));
@@ -137,8 +136,12 @@ function mount(screen: Function, params: any = { scope: 'bot', profile }) {
       const card = render().find(p => p.label === 'モデル');
       return { model: card.value, provider: card.note };
     },
-    checked: () => render().filter(p => p.checked).map(p => p.star?.props.model ?? p.title),
-    select: (provider: string) => render().find(p => p.star?.props.model.provider === provider).onPress(),
+    /** The checked model rows as { model, provider }, then the checked reset row. */
+    checked: () => render().flatMap(p => p.accessibilityRole === 'radiogroup' && providers.some(x => x.name === p.accessibilityLabel)
+      ? propsOf(p.children).filter(c => c.checked).map(() => ({ model, provider: p.accessibilityLabel }))
+      : p.checked && /既定に戻す$/.test(p.title) ? [p.title] : []),
+    select: (provider: string) => propsOf(render().find(p => p.accessibilityRole === 'radiogroup' && p.accessibilityLabel === provider)!.children)
+      .find(p => typeof p.checked === 'boolean').onPress(),
   };
 }
 
@@ -190,30 +193,79 @@ assert.deepEqual(picker.checked(), [original]); // cached successful write, not 
 failOptions = false;
 saved = { model: '', provider: '' };
 await picker.render().find(p => p.label === '再読み込み').onPress();
-assert.deepEqual(picker.checked(), ['アプリの既定に合わせる']);
+assert.deepEqual(picker.checked(), ['アプリの既定に戻す']);
 picker.close(); edit.close(); detail.close();
 
-// Fast/Approve card: only a chat's /model carries chat context; app scope and plain bot pickers do not.
-function showsControls(params: any) {
-  const controlPicker = mount(ModelPickerScreen, params);
-  const tree = controlPicker.render();
-  const shown = tree.some(p => p && typeof p.chat === 'object' && p.chat !== null && 'agentName' in p && 'connected' in p);
-  controlPicker.close();
-  return shown;
+// 使う範囲 and 高速化 belong to a chat's /model only; app scope and plain bot pickers do not have them.
+const nav: string[] = [];
+const navigation = { goBack: () => nav.push('back'), isFocused: () => true, navigate: noop };
+function open(params: any) {
+  const chatPicker = mount((p: any) => ModelPickerScreen({ ...p, navigation }), params);
+  const tree = () => chatPicker.render();
+  return {
+    ...chatPicker,
+    fast: () => tree().some(p => typeof p.chat === 'object' && p.chat !== null && 'modelKey' in p),
+    scopes: () => propsOf(tree().find(p => p.accessibilityLabel === '使う範囲')?.children).filter(p => 'checked' in p),
+  };
 }
-assert.equal(showsControls({ scope: 'app' }), false);
-assert.equal(showsControls({ scope: 'bot', profile }), false);
-assert.equal(showsControls({ scope: 'session', profile }), false);
-assert.equal(showsControls({ scope: 'bot', profile, chat: { profile } }), true); // draft: card shown, Fast disabled
-assert.equal(showsControls({ scope: 'session', profile, chat: { profile, sessionId: 'side-1' } }), true);
-assert.equal(showsControls({ scope: 'bot', profile, chat: { profile, draft: true } }), true);
-// Off requires confirmation and the existing device authorization, even for a draft.
-const { ModelControlsCard } = await import('../src/features/chat/ModelControlsCard');
-const controls = mount(() => ModelControlsCard({ chat: { profile, draft: true }, agentName: 'ルナ', connected: true }));
-controls.render();
+for (const params of [{ scope: 'app' }, { scope: 'bot', profile }, { scope: 'session', profile }]) {
+  const p = open(params);
+  assert.deepEqual([p.scopes().length, p.fast()], [0, false], JSON.stringify(params));
+  p.close();
+}
+saved = original;
+const main = open({ scope: 'bot', profile, chat: { profile } });
+assert.equal(main.fast(), true); // draft: the row is there, disabled
+assert.deepEqual(main.scopes().map(p => [p.title, p.checked, p.disabled]), [['この会話だけ', false, true], ['test2の既定を変える', true, false]]);
+assert.match(main.scopes()[0].hint, /メインチャットは、いつも/);
+main.close();
+
+// A side chat: この会話だけ switches that conversation and returns to it; the default moves both.
+const { setSessionModelSwitch } = await import('../src/features/chat/session-model-handoff');
+const switches: string[] = [];
+let switchOk = true;
+const sideParams = { scope: 'session', profile, chat: { profile, sessionId: 'side-1' }, currentModel: model, currentProvider: 'other' };
+setSessionModelSwitch(async (m, p) => { switches.push(`${p}/${m}`); return switchOk; });
+let side = open(sideParams);
+side.render();
 await Bun.sleep(0);
-const chooseOff = () => controls.render().find(p => p.accessibilityLabel?.startsWith('Off、')).onPress();
-const dialog = () => controls.render().find(p => p.confirmLabel === 'オフにする');
+assert.equal(side.fast(), true);
+assert.deepEqual(side.scopes().map(p => [p.title, p.checked, p.disabled]), [['この会話だけ', true, false], ['test2の既定を変える', false, false]]);
+assert.deepEqual(side.checked(), [switched], "the conversation's own model");
+writes.length = 0;
+await side.select('anthropic');
+assert.deepEqual([switches.splice(0), writes, nav.splice(0)], [[`anthropic/${model}`], [], ['back']]);
+side.close();
+setSessionModelSwitch(async (m, p) => { switches.push(`${p}/${m}`); return switchOk; });
+side = open(sideParams);
+side.render();
+await Bun.sleep(0);
+side.scopes()[1].onPress();
+assert.deepEqual(side.scopes().map(p => p.checked), [false, true]);
+await Bun.sleep(0);
+assert.equal(side.fast(), false, '高速化 is a conversation setting');
+assert.deepEqual(side.checked(), [original], "the Agent's default");
+await side.select('other');
+assert.deepEqual(writes, [{ name: profile, ...switched }]);
+assert.deepEqual(switches.splice(0), [`other/${model}`], 'the open conversation moves with it');
+assert.deepEqual(nav, []);
+switchOk = false;
+await side.select('anthropic');
+assert.equal(writes.length, 2);
+assert(side.render().some(p => p.message === 'test2の既定は変更しました。この会話のモデルは変更できませんでした'));
+side.close();
+
+// コマンドの承認 on the Agent's page: 確認しない requires confirmation and the existing device authorization.
+const { ApprovalRow } = await import('../src/features/bots/ApprovalRow');
+const said: string[] = [];
+const controls = mount(() => ApprovalRow({ profile, agentName: 'ルナ', connected: true, notify: (t: string) => said.push(t) }));
+const rowNow = () => controls.render().find(p => p.label === 'コマンドの承認');
+assert.equal(rowNow().onPress, undefined, 'nothing to change before the read');
+await Bun.sleep(0);
+assert.equal(rowNow().value, '必要なときだけ');
+rowNow().onPress();
+const chooseOff = () => controls.render().find(p => p.accessibilityLabel?.startsWith('確認しない、')).onPress();
+const dialog = () => controls.render().find(p => p.confirmLabel === '確認しない');
 chooseOff();
 assert.equal(dialog().visible, true);
 dialog().onCancel();
@@ -228,6 +280,7 @@ chooseOff();
 dialog().onConfirm();
 await Bun.sleep(0);
 assert.deepEqual(approvalWrites, [{ key: 'approvals.mode', value: 'off', profile }]);
-assert(controls.render().some(p => p.accessibilityLabel?.endsWith('、Off')));
+assert.equal(rowNow().value, '確認しない');
+assert.deepEqual(said, ['「確認しない」に変更しました']);
 controls.close();
-console.log('Bot model selection, confirmation, reload and fallback passed');
+console.log('Bot model selection, scope, confirmation, reload, fallback and command approval passed');

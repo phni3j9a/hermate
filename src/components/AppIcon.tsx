@@ -19,6 +19,7 @@ import Check from 'lucide-react-native/icons/check';
 import CheckCheck from 'lucide-react-native/icons/check-check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import CircleAlert from 'lucide-react-native/icons/circle-alert';
 import CircleCheck from 'lucide-react-native/icons/circle-check';
 import ClipboardList from 'lucide-react-native/icons/clipboard-list';
@@ -40,6 +41,7 @@ import Inbox from 'lucide-react-native/icons/inbox';
 import Info from 'lucide-react-native/icons/info';
 import KeyRound from 'lucide-react-native/icons/key-round';
 import Link from 'lucide-react-native/icons/link';
+import List from 'lucide-react-native/icons/list';
 import ListFilter from 'lucide-react-native/icons/list-filter';
 import Lock from 'lucide-react-native/icons/lock';
 import LogOut from 'lucide-react-native/icons/log-out';
@@ -72,6 +74,7 @@ import ShieldCheck from 'lucide-react-native/icons/shield-check';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
+import Terminal from 'lucide-react-native/icons/terminal';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import Unplug from 'lucide-react-native/icons/unplug';
@@ -100,6 +103,7 @@ const LUCIDE = {
   'check-check': CheckCheck,
   'chevron-down': ChevronDown,
   'chevron-right': ChevronRight,
+  'chevron-up': ChevronUp,
   'circle-alert': CircleAlert,
   'circle-check': CircleCheck,
   'clipboard-list': ClipboardList,
@@ -121,6 +125,7 @@ const LUCIDE = {
   info: Info,
   'key-round': KeyRound,
   link: Link,
+  list: List,
   'list-filter': ListFilter,
   lock: Lock,
   'log-out': LogOut,
@@ -153,6 +158,7 @@ const LUCIDE = {
   sparkles: Sparkles,
   square: Square,
   'square-pen': SquarePen,
+  terminal: Terminal,
   'trash-2': Trash2,
   'triangle-alert': TriangleAlert,
   unplug: Unplug,

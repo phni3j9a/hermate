@@ -12,8 +12,7 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { routineKey, scheduleLabel } from '../../hermes/routines/routine-format';
 import { routineScope, type Routine } from '../../hermes/routines/routines-api';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
-import { BACK_TO_HUB } from '../../navigation/hub-mode';
-import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
+import type { MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
 import { Icon } from './icons';
@@ -23,12 +22,12 @@ import {
 import { TodayScreen } from './TodayScreen';
 import { useRoutines } from './use-routines';
 
-type RoutinesProps = RootScreenProps<'Routines'> | MainTabScreenProps<'TodayTab'> | HubStackScreenProps<'HubToday'>;
+type RoutinesProps = RootScreenProps<'Routines'> | MainTabScreenProps<'TodayTab'>;
 
 export function RoutinesScreen({ navigation, route }: RoutinesProps) {
   const { theme } = useTheme();
   const rootNav = navigation as RootScreenProps<'Routines'>['navigation'];
-  const today = route.name === 'TodayTab' || route.name === 'HubToday';
+  const today = route.name === 'TodayTab';
   const scope = routineScope(route.params?.profile);
   const nameOf = useBotName();
   const rowOf = useProfileRow();
@@ -101,7 +100,6 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
           onOpenDetail={openDetail}
           onOpenRuns={openRuns}
           onRun={(target) => ask('run', target)}
-          onBackToHub={route.name === 'HubToday' ? () => navigation.dispatch(BACK_TO_HUB) : undefined}
         />
         <ConfirmDialog
           visible={!!confirmRun}

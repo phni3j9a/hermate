@@ -1,4 +1,4 @@
-// bun poc/test-settings-logic.ts — pure wording/state logic of Settings, Server, About and Push, plus the paper
+// bun poc/test-settings-logic.ts — pure wording/state logic of the settings on 管理, Server, About and Push, plus the paper
 // structure / no-decorative-face source checks for the five Phase 4a screens.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -118,7 +118,7 @@ assert.equal(pushServerNote(fullServer, true), 'テスト用プロファイル�
 // ---------------------------------------------------------------- source structure of the five screens
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const files = {
-  settings: read('../src/features/settings/SettingsScreen.tsx'),
+  hub: read('../src/features/hub/HubHomeScreen.tsx'),
   server: read('../src/features/settings/ServerScreen.tsx'),
   row: read('../src/features/settings/ServerRow.tsx'),
   about: read('../src/features/settings/AboutScreen.tsx'),
@@ -126,20 +126,25 @@ const files = {
 };
 for (const [name, source] of Object.entries(files)) {
   assert.doesNotMatch(source, /face-fill|BotFace|faceOf/, `${name}: no decorative faces`);
-  assert.doesNotMatch(source, /theme\.yellow|theme\.red|fontStyle\('800'\)/, `${name}: warning colour / 800 only where designed`);
+  assert.doesNotMatch(source, name === 'hub' ? /theme\.yellow|theme\.red/ : /theme\.yellow|theme\.red|fontStyle\('800'\)/, `${name}: warning colour / 800 only where designed`);
 }
-for (const key of ['settings', 'server', 'about', 'push'] as const) {
+for (const key of ['server', 'about', 'push'] as const) {
   for (const part of ['PageHead', 'PageSlab']) assert.ok(files[key].includes(part), `${key}: ${part}`);
 }
-for (const key of ['settings', 'server', 'push'] as const) assert.ok(files[key].includes('PageSection'), `${key}: PageSection`);
-assert.match(files.settings, /navigation\.navigate\('LockSettings'\)/);
-assert.match(files.settings, /lockSummary\(lock\.settings\)/);
-assert.doesNotMatch(files.settings, /LockSettingsSection|BottomSheet/);
-assert.doesNotMatch(files.settings, /サインイン方法|displayUser|authMethod|navigate\('RateLimits'\)/);
-assert.match(files.settings, /pushEnabled && !snap\.demo/);
-assert.match(files.settings, /作業の画面を自動で開く/);
-assert.match(files.settings, /タブバー/);
-assert.match(files.settings, /このアプリについて/);
+for (const key of ['hub', 'server', 'push'] as const) assert.ok(files[key].includes('PageSection'), `${key}: PageSection`);
+// 管理 holds what 設定 held: every item once, on this one page.
+for (const [label, route] of [['ロックと本人確認', 'LockSettings'], ['プッシュ通知', 'Push'], ['接続先', 'Server'], ['このアプリについて', 'About'],
+  ['既定のモデル', 'ModelPicker'], ['表示するモデル', 'ModelManage'], ['AI プロバイダー', 'Providers'],
+  ['パスワード・カード・住所', 'Vault'], ['外部パスワード管理', 'Managers'], ['API キー', 'ApiKeys'], ['使い方を見る', 'Intro']] as const) {
+  assert.equal(files.hub.split(`label="${label}"`).length, 2, `${label}: once`);
+  assert.ok(files.hub.includes(`navigate('${route}'`), route);
+}
+assert.match(files.hub, /lockSummary\(lock\.settings\)/);
+assert.match(files.hub, /pushEnabled && !snap\.demo/);
+assert.match(files.hub, /作業の画面を自動で開く/);
+assert.match(files.hub, /label="テーマ"/);
+assert.match(files.hub, /label="チームの表示"/);
+assert.doesNotMatch(files.hub, /navigate\('Settings'|タブバー|並べ替え/);
 assert.match(files.server, /接続を確認/);
 assert.match(files.server, /別のサーバーに接続/);
 assert.match(files.server, /serverUpdateNotice\(snap\.server\?\.version\)/);
@@ -169,4 +174,4 @@ assert.match(files.push, /hermes plugins enable/);
 assert.match(files.push, /hermes gateway restart --detach/);
 assert.ok(files.push.includes("operator_config: 'サーバー側の設定で固定されているプロファイルは、解除できませんでした。'"));
 
-console.log('OK: settings / server / about / push logic and source structure');
+console.log('OK: 管理 / server / about / push logic and source structure');

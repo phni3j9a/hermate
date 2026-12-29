@@ -1,6 +1,7 @@
 // Shared result navigation for Ask inline results and BotSearchScreen. Root-stack search pops back to Main's
 // nested chat / group route; the Bots stack opens its own BotChat / Group screens in place.
-import { featureLink, type FeatureId } from '../../navigation/hub-layout';
+import { homeLink, tabLink } from '../../navigation/tabs';
+import { openInboxTray } from '../notifications/tray-store';
 import type { SearchTarget } from './search-unified';
 
 export interface SearchResultNavigation {
@@ -10,7 +11,6 @@ export interface SearchResultNavigation {
 
 export interface OpenSearchTargetOptions {
   query?: string;
-  pinnedTabs: readonly FeatureId[];
   /** Open BotChat / Group in the current Bots stack instead of replacing Main's nested route. */
   inBotsStack?: boolean;
 }
@@ -18,7 +18,7 @@ export interface OpenSearchTargetOptions {
 export function openSearchTarget(
   navigation: SearchResultNavigation,
   target: SearchTarget,
-  { query, pinnedTabs, inBotsStack }: OpenSearchTargetOptions,
+  { query, inBotsStack }: OpenSearchTargetOptions = {},
 ): void {
   const searchQuery = query?.trim() || undefined;
   const openChat = (params: { profile: string; sessionId?: string; searchQuery?: string }) => {
@@ -30,7 +30,7 @@ export function openSearchTarget(
         ...(params.searchQuery ? { searchQuery: params.searchQuery } : {}),
       });
     } else {
-      navigation.popTo('Main', featureLink(pinnedTabs, 'home', { screen: 'BotChat', params }));
+      navigation.popTo('Main', homeLink({ screen: 'BotChat', params }));
     }
   };
   switch (target.kind) {
@@ -39,7 +39,7 @@ export function openSearchTarget(
       break;
     case 'group':
       if (inBotsStack) navigation.navigate('Group', { groupId: target.groupId });
-      else navigation.popTo('Main', featureLink(pinnedTabs, 'home', { screen: 'Group', params: { groupId: target.groupId } }));
+      else navigation.popTo('Main', homeLink({ screen: 'Group', params: { groupId: target.groupId } }));
       break;
     case 'chat':
       openChat({
@@ -48,9 +48,12 @@ export function openSearchTarget(
         ...(searchQuery ? { searchQuery } : {}),
       });
       break;
-    case 'feature':
-      if (inBotsStack) navigation.navigate('Main', featureLink(pinnedTabs, target.feature));
-      else navigation.popTo('Main', featureLink(pinnedTabs, target.feature));
+    case 'tab':
+      if (inBotsStack) navigation.navigate('Main', tabLink(target.tab));
+      else navigation.popTo('Main', tabLink(target.tab));
+      break;
+    case 'inbox':
+      openInboxTray();
       break;
     case 'app':
       navigation.navigate('AppDetail', { slug: target.slug });
@@ -59,17 +62,7 @@ export function openSearchTarget(
       navigation.navigate('McpDetail', { name: target.name });
       break;
     case 'route':
-      switch (target.route) {
-        case 'Vault': navigation.navigate('Vault'); break;
-        case 'Managers': navigation.navigate('Managers'); break;
-        case 'ApiKeys': navigation.navigate('ApiKeys'); break;
-        case 'Providers': navigation.navigate('Providers'); break;
-        case 'ModelManage': navigation.navigate('ModelManage'); break;
-        case 'Server': navigation.navigate('Server'); break;
-        case 'Push': navigation.navigate('Push'); break;
-        case 'About': navigation.navigate('About'); break;
-        case 'TabBarEditor': navigation.navigate('TabBarEditor'); break;
-      }
+      navigation.navigate(target.route);
       break;
   }
 }

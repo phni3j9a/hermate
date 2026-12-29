@@ -49,7 +49,6 @@ export interface TodayScreenProps {
   onOpenDetail: (job: Routine) => void;
   onOpenRuns: (job: Routine, focusAt?: number) => void;
   onRun: (job: Routine) => void;
-  onBackToHub?: () => void;
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -100,12 +99,11 @@ function StepButton({ icon, label, onPress }: { icon: FeatureIconName; label: st
 
 export function TodayScreen({
   jobs, error, banners, connected, connectionState, testMode, http, refreshing,
-  toggle, isRunning, onRefresh, onRetry, onReconnect, onCreate, onOpenAll, onOpenDetail, onOpenRuns, onRun, onBackToHub,
+  toggle, isRunning, onRefresh, onRetry, onReconnect, onCreate, onOpenAll, onOpenDetail, onOpenRuns, onRun,
 }: TodayScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const dockPadTabs = useDockPad('dockt');
-  const dockPad = onBackToHub ? 28 + insets.bottom : dockPadTabs;
+  const dockPad = useDockPad('dockt');
   const { width, height } = useWindowDimensions();
   const profiles = useProfiles();
   const nameOf = useBotName();
@@ -214,7 +212,6 @@ export function TodayScreen({
 
   const header = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-      {onBackToHub ? <HeaderBack label="管理に戻る" onPress={onBackToHub} /> : null}
       <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: ready ? skyInk : theme.fg }}>
         {dateLabel}
       </Text>

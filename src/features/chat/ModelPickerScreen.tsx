@@ -1,22 +1,23 @@
 // D-ModelPicker. `app`: the server's default model, the one new chats start with; `bot`: one Bot profile's model.
 // Both are written to the server (profiles.configure); a guarded (expensive) model asks first. `session`: the open
-// conversation's model, switched through the chat screen (session-model-handoff.ts). Opened from a chat's /model
-// (main or side, whose route params carry `chat`), the Fast / コマンドの承認 rows sit above the list
-// (ModelControlsCard); Settings' app default and BotDetail / BotEdit carry no chat context and never show it.
-// A main chat follows profile config: its picker is the Agent default (`bot`), never a per-conversation override,
-// and the scope copy says so. Models come grouped by AI provider, newest first, the provider in use on top, with ★
-// favourites at the top; hidden, unavailable and (for a long list) older models wait behind 「ほかの N 件を表示」
-// (logic/model-picker.ts). 思考の深さ shows only the levels the effective model takes.
+// conversation's model, switched through the chat screen (session-model-handoff.ts). Opened from a chat (main or
+// side, whose route params carry `chat`), 使う範囲 on top chooses between this conversation and the Agent's default,
+// and 高速化 of this conversation sits above the list; 管理's app default and BotDetail / BotEdit carry no chat
+// context and never show them. A main chat follows profile config, so only the Agent's default can be chosen there
+// and the other choice says why. Changing the default from a side chat switches that chat along with it. Models come
+// grouped by AI provider, newest first, the provider in use on top; hidden, unavailable and (for a long list) older
+// models wait behind 「他のモデルを表示」 (logic/model-picker.ts), the model in use never does. 思考の深さ shows only
+// the levels the effective model takes.
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as components from '../../components';
-import { ConfirmDialog, PillButton, PressableRow, Spinner, Tap, TextField } from '../../components';
+import { AppIcon, ConfirmDialog, PillButton, PressableRow, Spinner, Tap, TextField } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ModelOptionProvider, ModelOptionsResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import type { ReasoningLevel } from '../../storage/prefs-store';
-import { isFavoriteModel, usePrefs } from '../../storage/prefs-store';
+import { usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { liveBotSession } from '../bots/use-bot';
 import { useModelOptions } from './hooks/useModelOptions';
@@ -31,8 +32,8 @@ import {
   sameModelChoice, type ModelChoice, type PickerScope,
 } from './logic/model-picker';
 import { pickerChatContext } from './logic/model-controls';
-import { ModelControlsCard } from './ModelControlsCard';
-import { ChatIcon, StarToggle, useSettled } from './parts';
+import { FastRow } from './FastRow';
+import { ChatIcon, useSettled } from './parts';
 import { takeSessionModelSwitch, takeSessionReasoningSwitch } from './session-model-handoff';
 import { InlineNotice } from './thread/ChatBanner';
 import { friendlyError } from './thread/format';
@@ -60,17 +61,20 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const snap = useAuthState();
   const profiles = useProfiles();
   const params = route.params;
-  const scope: PickerScope = params.scope;
-  const bot = params.scope === 'bot' ? params.profile : null;
-  const session = params.scope === 'session' ? params : null;
-  // Only a session-scope picker may consume the conversation switches; an app/bot picker must never take them.
-  const [switchModel] = useState(() => (session ? takeSessionModelSwitch() : null));
-  const [switchReasoning] = useState(() => (session ? takeSessionReasoningSwitch() : null));
   const chatContext = pickerChatContext(params);
+  /** 使う範囲: a side chat's picker may write that conversation or its Agent's default. */
+  const [scope, setScope] = useState<PickerScope>(params.scope);
+  const bot = scope === 'bot' ? (params.scope === 'bot' ? params.profile : chatContext?.profile ?? null) : null;
+  const session = scope === 'session' && params.scope === 'session' ? params : null;
+  // Only a conversation's picker may consume its switches; an app/bot picker must never take them.
+  const [switchModel] = useState(() => (params.scope === 'session' ? takeSessionModelSwitch() : null));
+  const [switchReasoning] = useState(() => (params.scope === 'session' ? takeSessionReasoningSwitch() : null));
+  /** The conversation's model: the route's, then what was picked here. */
+  const [talk, setTalk] = useState(() => params.scope === 'session'
+    ? { model: params.currentModel, provider: params.currentProvider } : { model: null, provider: null });
   const o = useModelOptions(undefined, bot ?? session?.profile ?? chatContext?.profile);
   const prefs = usePrefs();
   const curation = {
-    favoriteModels: prefs.favoriteModels ?? [],
     hiddenModels: prefs.hiddenModels ?? [],
     hiddenProviders: prefs.hiddenProviders ?? [],
   };
@@ -145,17 +149,16 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
     locateModelChoice(o.providers, model, provider);
   const current = bot ? resolveBotModel(o, profile) : null;
   const own = current ? current.choice
-    : session ? located(session.currentModel, session.currentProvider) : located(o.model, o.provider);
+    : session ? located(talk.model, talk.provider) : located(o.model, o.provider);
   const chosen = pending ?? own;
   // providers keep the order they had once the model in use was known: a pick made here never moves them
   const inUse = useRef<string | null>(null);
   inUse.current ||= own?.provider || null;
   const pickerView = buildPickerView({
-    providers: o.providers, prefs: curation, query, expanded, currentProvider: inUse.current,
+    providers: o.providers, prefs: curation, query, expanded, currentProvider: inUse.current, keep: [own, chosen],
   });
   const groups = pickerView.groups;
-  const inFavorites = !!chosen && pickerView.favorites.some((i) => i.provider === chosen.provider && i.model === chosen.model);
-  const onScreen = !!chosen && (inFavorites || groups.some((g) => g.provider.slug === chosen.provider && g.visible.includes(chosen.model)));
+  const onScreen = !!chosen && groups.some((g) => g.provider.slug === chosen.provider && g.visible.includes(chosen.model));
 
   // Supported thinking levels for the effective model (the pending pick once one is in flight). Nothing is offered
   // until the model is known, so a loading/error list never falls back to another model's levels.
@@ -182,13 +185,13 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
     if (pending || reasoningPending) return;
     setFailure(null);
     setConfirm(null);
-    if (session && !switchModel) return setFailure('チャットに戻って、もう一度モデルを選んでください');
+    if (session && !switchModel) return setFailure('会話に戻って、もう一度モデルを選んでください');
     setPending(c);
     try {
-      if (switchModel) {
+      if (session && switchModel) {
         // back to the chat only from here: a screen opened meanwhile (AI プロバイダーを追加) stays
         if (await switchModel(c.model, c.provider)) return void (navigation.isFocused() && navigation.goBack());
-        return setFailure('このチャットのモデルを変更できませんでした');
+        return setFailure('この会話のモデルを変更できませんでした');
       }
       const result = bot ? await setBotModel(client, bot, c.model, c.provider, { confirmExpensive })
         : await saveDefaultModel(client, o, c.model, c.provider, confirmExpensive);
@@ -196,7 +199,12 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
       if ('effortFailed' in result && result.effortFailed) setFailure('モデルは変更しました。思考の設定は保存できませんでした');
       if (bot) {
         const reads = await Promise.allSettled([o.refreshAfterBotSave(c), client.refreshProfiles()]);
-        if (reads.some(r => r.status === 'rejected')) setFailure('モデルは保存しました。Agent の情報を再読み込みできませんでした');
+        if (reads.some(r => r.status === 'rejected')) setFailure('モデルは保存しました。エージェントの情報を再読み込みできませんでした');
+        // The conversation this was opened from moves with the default; other side chats keep their own model.
+        if (switchModel) {
+          if (await switchModel(c.model, c.provider).catch(() => false)) setTalk(c);
+          else if (alive.current) setFailure(`${agentName}の既定は変更しました。この会話のモデルは変更できませんでした`);
+        }
       } else await client.refreshProfiles().catch(() => {});
     } catch (e) { setFailure(friendlyError(String(e))); }
     finally { setPending(null); }
@@ -206,7 +214,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
     if (busy || effortState.kind !== 'ready' || effortState.selected === level) return;
     setFailure(null);
     if (scope === 'session') {
-      if (!switchReasoning) return setFailure('チャットに戻って、もう一度試してください');
+      if (!switchReasoning) return setFailure('会話に戻って、もう一度試してください');
       setReasoningPending(true);
       ++reasoningSeq.current;
       try {
@@ -215,7 +223,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
         if (ok) {
           setReasoning(level);
           setReasoningStatus('ready');
-        } else setFailure('このチャットの思考の深さを変更できませんでした');
+        } else setFailure('この会話の思考の深さを変更できませんでした');
       } catch (e) {
         if (alive.current) setFailure(friendlyError(String(e)));
       } finally {
@@ -295,15 +303,15 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const resetHint = (() => {
     if (scope === 'session') {
       if (!own) return 'エージェントの既定を使用中';
-      if (!switchModel) return 'チャットに戻って、もう一度試してください';
+      if (!switchModel) return '会話に戻って、もう一度試してください';
       if (!o.ready) return o.error || !connected ? 'エージェントの既定を確認できません' : 'エージェントの既定を確認しています';
       if (sessionReset?.kind === 'blocked') return sessionReset.message;
-      return `${agentName}の現在の既定に合わせます`;
+      return agentDefault ? shortModelName(agentDefault.model) : '';
     }
     if (current?.state === 'unset') return 'アプリの既定を使用中';
     if (current?.state === 'error' || !connected) return '現在のモデルを確認できません';
     if (current?.state === 'loading' || !current) return '現在のモデルを確認しています';
-    return `${agentName}のモデルを、アプリの既定に合わせます`;
+    return `${agentName}だけのモデル設定をやめます`;
   })();
   const resetDisabled = scope === 'session'
     ? busy || !switchModel || !connected || sessionReset?.kind !== 'ready'
@@ -315,13 +323,38 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const flatLabel = { ...fontStyle('700'), fontSize: 14, lineHeight: 21, color: theme.fg } as const;
   const flatLink = { flex: 1, lineHeight: 23, fontSize: 16, ...fontStyle('700'), color: theme.fg } as const;
 
+  // ---- 使う範囲 (only from a conversation) ----
+  const changeScope = (next: PickerScope) => {
+    if (busy || next === scope) return;
+    ++reasoningSeq.current;
+    setReasoning(null);
+    setReasoningStatus('idle');
+    setFailure(null);
+    setConfirm(null);
+    inUse.current = null;
+    setScope(next);
+  };
+  const base = located(o.model, o.provider);
+  const talkModel = located(talk.model, talk.provider);
+  const isSide = params.scope === 'session';
+  const talkHint = !isSide ? `メインチャットは、いつも${agentName}の既定を使います`
+    : talkModel && !sameModelChoice(talkModel, base) ? shortModelName(talkModel.model)
+    : base ? `${shortModelName(base.model)}・${agentName}の既定と同じ` : undefined;
+  const baseHint = [base && shortModelName(base.model), isSide ? 'メインチャット、この会話、これから作る会話に使います' : 'メインチャットと、これから作る会話に使います']
+    .filter(Boolean).join('・');
+  const showFast = !!chatContext && (scope === 'session' || !isSide);
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <MockPage title={scopeCopy.title} subtitle={scopeCopy.subtitle} onBack={() => navigation.goBack()} backLabel="戻る">
         {chatContext ? (
-          <ModelControlsCard key={`${chatContext.profile}\n${chatContext.sessionId ?? ''}\n${chatContext.draft ? 'draft' : ''}`}
-            chat={chatContext} agentName={chatAgentName} connected={connected}
-            modelKey={own ? `${own.provider}\n${own.model}` : ''} />
+          <View accessibilityRole="radiogroup" accessibilityLabel="使う範囲">
+            <Text style={[flatLabel, { paddingHorizontal: 4 }]}>使う範囲</Text>
+            <RadioRow first wrap title="この会話だけ" hint={talkHint} checked={scope === 'session'} disabled={!isSide || busy}
+              onPress={() => changeScope('session')} />
+            <RadioRow wrap title={`${agentName}の既定を変える`} hint={baseHint} checked={scope === 'bot'} disabled={busy}
+              onPress={() => changeScope('bot')} />
+          </View>
         ) : null}
 
         {effortState.kind !== 'hidden' ? (
@@ -343,6 +376,11 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
           </View>
         ) : null}
 
+        {chatContext && showFast ? (
+          <FastRow key={`${chatContext.profile}\n${chatContext.sessionId ?? ''}\n${chatContext.draft ? 'draft' : ''}`}
+            chat={chatContext} connected={connected} modelKey={own ? `${own.provider}\n${own.model}` : ''} />
+        ) : null}
+
         <View style={{ marginTop: effortState.kind !== 'hidden' ? 14 : 0 }}>
           <TextField label="モデルを検索" placeholder="モデルを検索" value={query} onChangeText={setQuery}
             returnKeyType="search" autoCorrect={false} autoCapitalize="none"
@@ -355,26 +393,9 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
         </View>
 
         <View style={{ marginTop: 8 }}>
-          {!query && pickerView.favorites.length > 0 ? (
-            <View accessibilityRole="radiogroup" accessibilityLabel="お気に入り">
-              <GroupHeader title="お気に入り" first />
-              {pickerView.favorites.map((item, i) => {
-                const c = { model: item.model, provider: item.provider };
-                const on = choiceKey(c) === choiceKey(chosen);
-                return (
-                  <RadioRow key={`fav\n${item.provider}\n${item.model}`} first={i === 0}
-                    title={shortModelName(item.model)} hint={item.providerName} checked={on} disabled={busy}
-                    busy={on && pending != null}
-                    star={<StarToggle model={c} on={isFavoriteModel(curation, c)} label={shortModelName(item.model)} />}
-                    onPress={() => !on && pick(c)} />
-                );
-              })}
-            </View>
-          ) : null}
-
           {chosen && !onScreen ? (
             <View accessibilityRole="radiogroup" accessibilityLabel="使用中">
-              <GroupHeader title="使用中" via={bot ? chosen.provider : undefined} first={!(!query && pickerView.favorites.length > 0)} />
+              <GroupHeader title="使用中" via={bot ? chosen.provider : undefined} first />
               <RadioRow first title={shortModelName(chosen.model)} subtitle={chosen.provider || undefined} checked busy={pending != null} />
             </View>
           ) : null}
@@ -391,15 +412,14 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
                   return (
                     <RadioRow key={m} first={i === 0} title={shortModelName(m)} checked={on} disabled={busy}
                       busy={on && pending != null}
-                      star={<StarToggle model={c} on={isFavoriteModel(curation, c)} label={shortModelName(m)} />}
                       onPress={() => !on && pick(c)} />
                   );
                 })}
                 {g.rest > 0 ? (
-                  <PressableRow accessibilityLabel={`${p.name} のほかの ${g.rest} 件を表示`} onPress={() => setExpanded((x) => [...x, p.slug])}
+                  <PressableRow accessibilityLabel={`${p.name} の他のモデルを表示（${g.rest}件）`} onPress={() => setExpanded((x) => [...x, p.slug])}
                     style={{ minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
                       borderTopWidth: 1, borderTopColor: theme.line }}>
-                    <Text style={flatLink}>{`ほかの ${g.rest} 件を表示`}</Text>
+                    <Text style={flatLink}>{`他のモデルを表示（${g.rest}件）`}</Text>
                     <ChatIcon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
                   </PressableRow>
                 ) : null}
@@ -412,10 +432,10 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
         </View>
 
         <View style={{ marginTop: 20 }}>
-          <PressableRow accessibilityRole="button" accessibilityLabel="表示とお気に入り" onPress={() => navigation.navigate('ModelManage')}
+          <PressableRow accessibilityRole="button" accessibilityLabel="表示するモデル" onPress={() => navigation.navigate('ModelManage')}
             style={{ minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <ChatIcon name="star" size={20} strokeWidth={2} color={theme.fg2} />
-            <Text style={flatLink}>表示とお気に入り</Text>
+            <AppIcon name="eye" size={20} strokeWidth={2} color={theme.fg2} />
+            <Text style={flatLink}>表示するモデル</Text>
             <ChatIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
           </PressableRow>
           <PressableRow accessibilityRole="button" accessibilityLabel="AI プロバイダーを追加" onPress={() => navigation.navigate('Providers')}
@@ -458,7 +478,7 @@ function listedLength(o: ModelOptionsResult) {
   return o.providers.filter((p) => p.models?.length).length;
 }
 
-/** A secondary action row (「既定に合わせる」): a button with an optional check mark when it already matches. */
+/** A secondary action row (「既定に戻す」): a button with an optional check mark when it already matches. */
 function ResetRow({ title, hint, checked, disabled, busy, onPress }: {
   title: string;
   hint: string;
@@ -502,9 +522,9 @@ function GroupHeader({ title, via, first }: { title: string; via?: string; first
   );
 }
 
-/** One line: the name, an optional note (a favourite's provider), then (model rows) the ★, then the radio.
- *  `hint` explains a row that cannot be chosen. */
-function RadioRow({ title, subtitle, hint, checked, disabled, busy, onPress, star, first, minHeight = 58 }: {
+/** One line: the name, an optional note, then the radio. `hint` explains what a row does or why it cannot be chosen
+ *  (`wrap`: over as many lines as it takes). */
+function RadioRow({ title, subtitle, hint, checked, disabled, busy, onPress, first, wrap, minHeight = 58 }: {
   title: string;
   subtitle?: string;
   hint?: string;
@@ -512,8 +532,8 @@ function RadioRow({ title, subtitle, hint, checked, disabled, busy, onPress, sta
   disabled?: boolean;
   busy?: boolean;
   onPress?: () => void;
-  star?: React.ReactNode;
   first?: boolean;
+  wrap?: boolean;
   minHeight?: number;
 }) {
   const { theme } = useTheme();
@@ -526,14 +546,13 @@ function RadioRow({ title, subtitle, hint, checked, disabled, busy, onPress, sta
       accessibilityLabel={second ? `${title}、${second}` : title}
       disabled={disabled || !onPress}
       onPress={onPress}
-      style={{ minHeight, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: star ? 4 : 12,
+      style={{ minHeight, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
         borderTopWidth: first ? 0 : 1, borderTopColor: theme.line }}
     >
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 23, color: quiet ? theme.fg2 : theme.fg }}>{title}</Text>
-        {second ? <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>{second}</Text> : null}
+        <Text numberOfLines={wrap ? undefined : 1} style={{ fontSize: 16, ...fontStyle(wrap ? '700' : '500'), lineHeight: 23, color: quiet ? theme.fg2 : theme.fg }}>{title}</Text>
+        {second ? <Text numberOfLines={wrap ? undefined : 1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>{second}</Text> : null}
       </View>
-      {star}
       {busy ? (
         <View style={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>
           <Spinner size={18} />

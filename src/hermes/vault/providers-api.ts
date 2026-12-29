@@ -191,6 +191,8 @@ export interface ProvidersData {
   providers: ProviderEntry[];
   currentProvider: string | null;
   currentModel: string | null;
+  /** Each provider's models as Hermes lists them (which ones the pickers show is this device's setting). */
+  modelLists: ModelOptionProvider[];
   /** False when the HTTP reads failed (dev-attach): kinds of connected providers may be `unknown`. */
   httpRead: boolean;
 }
@@ -268,6 +270,7 @@ export async function loadProviders(c: ProvidersClient, profile?: string): Promi
   return {
     providers: joinProviders(options.value, cards, keys),
     currentProvider: options.value.provider ?? null, currentModel: options.value.model ?? null,
+    modelLists: options.value.providers ?? [],
     httpRead: cards !== null && keys !== null,
   };
 }

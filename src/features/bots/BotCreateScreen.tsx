@@ -30,6 +30,7 @@ import { agentSurface, fontStyle, normalizeAgentColor, useTheme } from '../../th
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { setBotDesktopAutoStart, setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
+import { buildPopoverModels } from '../chat/logic/model-list';
 import { AgentColorPicker } from './agent-color-picker';
 import { guardMessage, useBotActions } from './bot-actions';
 import { EffortRow, NoticeBar } from './bot-parts';
@@ -142,12 +143,13 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   const lockedFields = busy === 'save' || !!made.current || !!blocked;
   const botModel = choice?.model ?? options.model;
   const allowed = modelEfforts(options, botModel, choice?.provider ?? options.provider);
-  const favorites = (prefs?.favoriteModels ?? []).map((ref) => ({ ...ref }));
-  const selectedOutside = choice && !favorites.some((ref) => ref.provider === choice.provider && ref.model === choice.model)
-    ? choice : null;
+  // 既定のモデル, the newest models of the provider in use, and the pick made in すべてのモデル when it is another one
+  const offered = buildPopoverModels(options, options, prefs).items;
+  const modelRefs = choice && !offered.some((ref) => ref.provider === choice.provider && ref.model === choice.model)
+    ? [choice, ...offered] : offered;
   const modelOptions = [
-    ...favorites.map((ref) => ({ value: `${ref.provider}\0${ref.model}`, label: shortModelName(ref.model) })),
-    ...(selectedOutside ? [{ value: `${selectedOutside.provider}\0${selectedOutside.model}`, label: shortModelName(selectedOutside.model) }] : []),
+    { value: '', label: '既定のモデル' },
+    ...modelRefs.map((ref) => ({ value: `${ref.provider}\0${ref.model}`, label: shortModelName(ref.model) })),
   ];
   const modelValue = choice ? `${choice.provider}\0${choice.model}` : '';
   const formMaxHeight = Math.min(windowHeight * 0.66, 580);
@@ -178,11 +180,10 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   }, []);
 
   function pickModel(value: string) {
-    const ref = [...favorites, ...(selectedOutside ? [selectedOutside] : [])]
-      .find((item) => `${item.provider}\0${item.model}` === value);
-    if (!ref) return;
+    const ref = modelRefs.find((item) => `${item.provider}\0${item.model}` === value);
+    if (value && !ref) return;
     hapticSelection();
-    setChoice({ model: ref.model, provider: ref.provider });
+    setChoice(ref ? { model: ref.model, provider: ref.provider } : null);
   }
 
   async function saveAutoStart(profile: string) {
@@ -580,24 +581,19 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
                 />
 
                 <Text style={{ ...fieldLabel, marginTop: 12, marginBottom: 2 }}>モデル</Text>
-                {modelOptions.length ? (
-                  <PillRow
-                    label="モデル"
-                    options={modelOptions}
-                    value={modelValue}
-                    onChange={pickModel}
-                    disabled={!!blocked || busy === 'save'}
-                  />
-                ) : null}
+                <PillRow
+                  label="モデル"
+                  options={modelOptions}
+                  value={modelValue}
+                  onChange={pickModel}
+                  disabled={!!blocked || busy === 'save'}
+                />
                 <PillButton
                   label="すべてのモデル"
                   disabled={!!blocked || busy === 'save'}
                   onPress={() => setModelOpen(true)}
                   style={{ alignSelf: 'flex-start', marginTop: 2 }}
                 />
-                {!favorites.length && !choice ? (
-                  <Text style={{ paddingHorizontal: 4, ...noteText }}>お気に入りのモデルはありません。「すべてのモデル」から選べます。</Text>
-                ) : null}
                 <View style={{ marginTop: 6 }}>
                   <EffortRow model={botModel} allowed={allowed} value={effort} onChange={setEffort} />
                 </View>
@@ -622,7 +618,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
                       setInheritFrom(profile === inheritFrom ? '' : profile);
                     }} />
                 ) : (
-                  <Text style={{ paddingHorizontal: 4, ...noteText }}>スキルを持つ Agent がいません。</Text>
+                  <Text style={{ paddingHorizontal: 4, ...noteText }}>スキルを持つエージェントがいません。</Text>
                 )}
               </View>
             ) : null}

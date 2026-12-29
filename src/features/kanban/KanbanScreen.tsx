@@ -16,8 +16,8 @@ import {
 } from '../../components';
 import type { KanbanBulkTaskPatch } from '../../hermes/kanban/kanban-api';
 import type { KanbanBulkResult, KanbanTask } from '../../hermes/kanban/types';
-import { BACK_TO_HUB, useTabReplacement } from '../../navigation/hub-mode';
-import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
+import { useTabReplacement } from '../../navigation/tab-replacement';
+import type { MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, readableInk, TABULAR_NUMS, useTheme } from '../../theme';
 import { Notice } from '../connectors/parts';
 import { useToast } from '../bots/Toast';
@@ -46,7 +46,7 @@ import { KanbanBoard, type BoardChip } from './KanbanBoard';
 import { KanbanLoading, PaperRow, useAgentName } from './parts';
 import { useKanban } from './use-kanban';
 
-type Props = RootScreenProps<'Kanban'> | MainTabScreenProps<'BoardTab'> | HubStackScreenProps<'HubBoard'>;
+type Props = RootScreenProps<'Kanban'> | MainTabScreenProps<'BoardTab'>;
 
 export function KanbanScreen({ navigation, route }: Props) {
   const { theme } = useTheme();
@@ -55,9 +55,8 @@ export function KanbanScreen({ navigation, route }: Props) {
   const dockPad = useDockPad('dockt');
   const barBottom = useDockFoot();
   const nameOf = useAgentName();
-  const toast = useToast();
+  const toast = useToast('tab');
   const pushed = route.name === 'Kanban';
-  const inHub = route.name === 'HubBoard';
   const params = pushed ? (route as RootScreenProps<'Kanban'>['route']).params : undefined;
   const kanban = useKanban({ profile: params?.profile, assignee: params?.assignee });
   const {
@@ -240,9 +239,7 @@ export function KanbanScreen({ navigation, route }: Props) {
   const closeBulkMenu = () => setBulkMenuOpen(false);
   const openMenu = () => setBoardMenuOpen(true);
 
-  const leftButton = inHub
-    ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
-    : pushed ? <HeaderBack onPress={() => navigation.goBack()} /> : undefined;
+  const leftButton = pushed ? <HeaderBack onPress={() => navigation.goBack()} /> : undefined;
 
   const openTaskById = (taskId: string) => {
     rootNav.navigate('KanbanTask', {

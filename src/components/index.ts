@@ -13,7 +13,7 @@ export { CrewPicker, type CrewPickerProps } from './CrewPicker';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { BottomActionBar } from './BottomActionBar';
 export {
-  DOCK_B_PAD, DOCK_PAD, DOCK_T_PAD, FloatingTabBar, TAB_ROW, setTabAttention, useDockFoot, useDockPad, useTabAttention,
+  DOCK_B_PAD, DOCK_PAD, DOCK_T_PAD, FloatingTabBar, TAB_ROW, useDockFoot, useDockPad,
   type FloatingTabBarProps,
 } from './FloatingTabBar';
 export { FloatingPopover, type FloatingPopoverProps } from './FloatingPopover';

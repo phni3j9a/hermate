@@ -513,7 +513,7 @@ assert.equal(kanbanBulkTimeoutMs(Number.NaN), 10_000);
   // Invalid/empty profile targets are refused before any request.
   const sent = f.calls.length;
   await assert.rejects(api.updateProfileDescription('', 'x'), (e: unknown) =>
-    e instanceof KanbanRequestError && e.status === 400 && /Agent 名を指定/.test(e.message));
+    e instanceof KanbanRequestError && e.status === 400 && /エージェント名を指定/.test(e.message));
   await assert.rejects(api.updateProfileDescription('..', 'x'), (e: unknown) =>
     e instanceof KanbanRequestError && e.status === 400 && e.detail === 'invalid profile name');
   await assert.rejects(api.describeProfileAuto('bad/name'), (e: unknown) =>
@@ -527,10 +527,10 @@ assert.equal(kanbanBulkTimeoutMs(Number.NaN), 10_000);
   });
   const apiErr = createKanbanApi(errs.client, { board: 'library' });
   await assert.rejects(apiErr.updateProfileDescription('nope', 'x'), (e: unknown) =>
-    e instanceof KanbanRequestError && e.status === 404 && /Agent が見つかりません（nope）/.test(e.message)
+    e instanceof KanbanRequestError && e.status === 404 && /エージェントが見つかりません（nope）/.test(e.message)
       && e.detail === "profile 'nope' not found");
   await assert.rejects(apiErr.saveOrchestration({ orchestrator_profile: 'nope' }), (e: unknown) =>
-    e instanceof KanbanRequestError && e.status === 400 && /Agent が見つかりません（nope）/.test(e.message)
+    e instanceof KanbanRequestError && e.status === 400 && /エージェントが見つかりません（nope）/.test(e.message)
       && e.detail === "profile 'nope' does not exist");
 
   // No request body/path in this section trips the profile guard.

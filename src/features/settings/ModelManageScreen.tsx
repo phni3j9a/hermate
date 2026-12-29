@@ -1,5 +1,5 @@
-// モデルの表示とお気に入り (from Settings), following design/mock PAGES.models: a paper slab with search, every
-// model by AI provider (newest first, provider in use on top) with its ★ and visibility switch, and the star note.
+// 表示するモデル (from 管理), following design/mock PAGES.models: a paper slab with search and every model by AI
+// provider (newest first, provider in use on top) with its visibility switch.
 // A provider's switch hides or shows all of its models; turning one model on in a hidden provider shows that model
 // alone. Kept on this device (prefs). No decorative faces.
 import React, { useState } from 'react';
@@ -9,14 +9,12 @@ import { AppSwitch, HeaderBack, ScreenHeader, useHeaderPad } from '../../compone
 import { useAuthState } from '../../hermes/client-context';
 import { matchesQuery } from '../../hermes/connectors/connectors-format';
 import type { RootScreenProps } from '../../navigation/types';
-import {
-  isFavoriteModel, isHiddenModel, showOnlyModel, toggleHiddenModel, toggleHiddenProvider, usePrefs,
-} from '../../storage/prefs-store';
+import { isHiddenModel, showOnlyModel, toggleHiddenModel, toggleHiddenProvider, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { shortModelName } from '../chat/logic/api';
 import { sortModelsNewestFirst, sortProviders } from '../chat/logic/model-list';
-import { StarToggle, useSettled } from '../chat/parts';
+import { useSettled } from '../chat/parts';
 import { friendlyError } from '../chat/thread/format';
 import { Blank, Loading, Notice, Note, PageHead, PageSection, PageSlab, SearchField } from '../connectors/parts';
 
@@ -66,7 +64,7 @@ export function ModelManageScreen({ navigation }: RootScreenProps<'ModelManage'>
           <RefreshControl refreshing={pulling} enabled={!offline} onRefresh={refresh} progressViewOffset={top}
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
         }>
-        <PageHead title="表示とお気に入り" subtitle="会話のメニューに表示するモデルを選びます" />
+        <PageHead title="表示するモデル" subtitle="オフにしたモデルは、選ぶときの一覧に出ません" />
         <PageSlab style={{ paddingBottom: 28 + insets.bottom }}>
           {offline && hasData ? (
             <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" style={{ marginBottom: 12 }} />
@@ -86,7 +84,7 @@ export function ModelManageScreen({ navigation }: RootScreenProps<'ModelManage'>
             const count = all.filter((m) => shownBy(m) && !unavailable.has(m)).length;
             return (
               <View key={p.slug}>
-                <PageSection title={p.name} aside={`表示 ${count} / ${all.length}`}
+                <PageSection title={p.name} aside={`${count} / ${all.length}`}
                   action={<AppSwitch label={`${p.name} のモデルをすべて表示`} value={!providerOff}
                     onValueChange={() => void toggleHiddenProvider(p.slug)} />} />
                 {models.map((m, i) => {
@@ -94,14 +92,14 @@ export function ModelManageScreen({ navigation }: RootScreenProps<'ModelManage'>
                   const name = shortModelName(m);
                   const on = shownBy(m);
                   const muted = !on || unavailable.has(m);
+                  const sub = [m !== name && m, p.slug === o.provider && m === o.model && '既定のモデル'].filter(Boolean).join('・');
                   return (
                     <View key={m} style={[{ minHeight: 58, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
                       i ? { borderTopWidth: 1, borderTopColor: theme.line } : null]}>
-                      <StarToggle model={ref} on={isFavoriteModel(prefs, ref)} label={name} />
                       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                         <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: muted ? theme.fg2 : theme.fg }}>{name}</Text>
-                        {m !== name ? (
-                          <Text numberOfLines={1} style={{ ...fontStyle('400', true), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>{m}</Text>
+                        {sub ? (
+                          <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>{sub}</Text>
                         ) : null}
                       </View>
                       <AppSwitch label={`${name} を一覧に表示`} value={on}
@@ -116,7 +114,7 @@ export function ModelManageScreen({ navigation }: RootScreenProps<'ModelManage'>
               </View>
             );
           })}
-          <Note style={{ marginTop: 14 }}>星を付けたモデルは、モデル選択の上部に表示されます。</Note>
+          <Note style={{ marginTop: 14 }}>使用中のモデルは、オフにしてもそのまま使えます。隠したモデルも、選ぶ画面で「他のモデルを表示」を押すと選べます。</Note>
         </PageSlab>
       </ScrollView>
       <ScreenHeader left={<HeaderBack onPress={() => navigation.goBack()} />} />

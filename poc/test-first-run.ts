@@ -5,13 +5,12 @@ import {
 } from '../src/features/notifications/first-run-logic';
 
 // --- Ask tooltip: only on the focused main Team root, pending, not asking, not dismissed
-const tip = { pending: true, focused: true, asking: false, dismissed: false, inHub: false };
+const tip = { pending: true, focused: true, asking: false, dismissed: false };
 assert.equal(shouldShowFirstAskTip(tip), true);
 assert.equal(shouldShowFirstAskTip({ ...tip, pending: false }), false);
 assert.equal(shouldShowFirstAskTip({ ...tip, focused: false }), false);
 assert.equal(shouldShowFirstAskTip({ ...tip, asking: true }), false);
 assert.equal(shouldShowFirstAskTip({ ...tip, dismissed: true }), false);
-assert.equal(shouldShowFirstAskTip({ ...tip, inHub: true }), false);
 
 // --- push offer claim: only a confirmed real send with the pending flag; demo never claims
 const claim = { pending: true, sent: true, demo: false };

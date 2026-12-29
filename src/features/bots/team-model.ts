@@ -132,7 +132,7 @@ export function agentLook(row: ProfileRow, meta: BotMeta = readBotMeta(row)): Ag
 
 export function roomMemberName(member: RoomMember | null | undefined): string {
   const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-  return text(member?.display_name) || text(member?.handle) || text(member?.profile) || text(member?.member_id) || 'Agent';
+  return text(member?.display_name) || text(member?.handle) || text(member?.profile) || text(member?.member_id) || 'エージェント';
 }
 
 /** Actual local Mate ids for a group's members: remote peers and unknown profiles are left out. */

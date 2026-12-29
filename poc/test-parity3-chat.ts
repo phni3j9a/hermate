@@ -74,7 +74,7 @@ mock.module('../src/components/motion', () => ({ SPRING_SNAPPY: {} }));
 mock.module('../src/features/rate-limits/UsageLimitsSection', () => ({ UsageLimitsSection: 'UsageLimitsSection' }));
 mock.module('../src/features/chat/thread/Icon', () => ({ Icon: 'Icon' }));
 mock.module('../src/features/chat/parts', () => ({
-  ChatIcon: 'ChatIcon', PopRow: 'PopRow', RoundRow: 'RoundRow', StarToggle: 'StarToggle', useSettled: (loading: boolean) => !loading,
+  ChatIcon: 'ChatIcon', PopRow: 'PopRow', RoundRow: 'RoundRow', useSettled: (loading: boolean) => !loading,
 }));
 mock.module('../src/features/artifacts/files', () => ({ saveLocal: async () => {} }));
 const menuOptions = {
@@ -88,11 +88,10 @@ mock.module('../src/features/chat/hooks/useModelOptions', () => ({
   useModelOptions: () => ({ ...menuOptions, ready: true, loading: false, error: null, refresh: async () => {}, refreshAfterBotSave: async () => [] }),
 }));
 mock.module('../src/storage/prefs-store', () => ({
-  usePrefs: () => ({ favoriteModels: [], hiddenModels: [], hiddenProviders: [] }),
-  isFavoriteModel: () => false,
+  usePrefs: () => ({ hiddenModels: [], hiddenProviders: [] }),
 }));
 mock.module('../src/features/chat/default-model', () => ({ saveDefaultModel: async () => ({ ok: true }) }));
-mock.module('../src/features/chat/ModelControlsCard', () => ({ ModelControlsCard: 'ModelControlsCard' }));
+mock.module('../src/features/chat/FastRow', () => ({ FastRow: 'FastRow' }));
 mock.module('../src/features/chat/thread/ChatBanner', () => ({ InlineNotice: 'InlineNotice' }));
 const fakeWrites: [string, any][] = [];
 const fakeClient = {

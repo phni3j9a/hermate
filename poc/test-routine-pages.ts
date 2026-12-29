@@ -127,9 +127,8 @@ mock.module('../src/theme', () => {
 mock.module('../src/features/routines/icons', () => ({ Icon: 'Icon' }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: 'BotAvatar' }));
 mock.module('../src/features/routines/TodayScreen', () => ({ TodayScreen: 'TodayScreen' }));
-mock.module('../src/navigation/hub-mode', () => ({ BACK_TO_HUB: { type: 'BACK_TO_HUB' } }));
-mock.module('../src/navigation/hub-layout', () => ({ featureLink: (_p: unknown, _f: unknown, link: unknown) => link }));
-mock.module('../src/storage/prefs-store', () => ({ getPrefs: () => ({ pinnedTabs: ['home'] }) }));
+mock.module('../src/navigation/tabs', () => ({ homeLink: (link: unknown) => link }));
+mock.module('../src/storage/prefs-store', () => ({ getPrefs: () => ({}) }));
 mock.module('../src/hermes/transport/client', () => ({ TEST_PROFILE_ONLY: false, TEST_PROFILE: 'hermate-test' }));
 mock.module('../src/hermes/client-context', () => ({
   useAuthState: () => auth,

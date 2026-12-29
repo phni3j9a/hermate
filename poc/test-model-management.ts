@@ -34,7 +34,7 @@ assert.equal(providerCliCommand(cli), 'hermes model');
 assert.equal(providerSub(cli), 'API キー / サーバー側の CLI');
 assert.equal(connectsHere(cli, true), true);
 
-// ---------------------------------------------------------------- model favourites / visibility prefs
+// ---------------------------------------------------------------- model visibility prefs
 const ref = { provider: 'p', model: 'm-1' };
 assert.equal(modelRefKey(ref), 'p\0m-1');
 assert.deepEqual(sanitizeRefs([ref, ref, { provider: 'p' }, null]), [ref]);
@@ -109,14 +109,13 @@ assert.match(detail, /OutcomeLine/);
 assert.doesNotMatch(detail, /fontStyle\('800'\)/);
 assert.doesNotMatch(providers, /fontStyle\('800'\)/);
 
-assert.match(manage, /StarToggle/);
+assert.doesNotMatch(manage, /お気に入り|Favorite|StarToggle/, 'one switch per model, nothing else');
 assert.match(manage, /AppSwitch/);
-assert.match(manage, /isFavoriteModel/);
 assert.match(manage, /toggleHiddenProvider/);
 assert.match(manage, /showOnlyModel/);
 assert.match(manage, /toggleHiddenModel/);
-assert.match(manage, /星を付けたモデルは、モデル選択の上部に表示されます。/);
-assert.match(manage, /表示 \$\{count\} \/ \$\{all\.length\}/);
+assert.match(manage, /オフにしたモデルは、選ぶときの一覧に出ません/);
+assert.match(manage, /\$\{count\} \/ \$\{all\.length\}/);
 assert.doesNotMatch(manage, /fontStyle\('800'\)/);
 
 console.log('OK: providers / model management logic and Phase 4a screen structure');

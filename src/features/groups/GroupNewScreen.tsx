@@ -10,7 +10,7 @@ import { displayName } from '../../hermes/bots/bot-meta';
 import { useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { getPrefs } from '../../storage/prefs-store';
-import { featureLink } from '../../navigation/hub-layout';
+import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
 import { GroupLabel, GroupNote, MemberFace, useGroups } from './group-parts';
@@ -69,7 +69,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
         } catch {
           Alert.alert('グループは作成しました', '目的を保存できませんでした。グループ詳細で設定してください。');
         }
-      navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'Group', params: { groupId: room.room_id } }));
+      navigation.popTo('Main', homeLink({ screen: 'Group', params: { groupId: room.room_id } }));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -78,7 +78,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
   }
   const note = [
     TEST_PROFILE_ONLY
-      ? '作成には異なる Agent が 2 人以上必要です。テスト中は hermate-test のみが対象のため、グループを作成できません。'
+      ? '作成には異なるエージェントが 2 人以上必要です。テスト中は hermate-test のみが対象のため、グループを作成できません。'
       : '',
     'メンバーは作成時に決まり、後から変更できません。',
   ]
@@ -135,7 +135,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
           accessibilityLabel={!rows.length && seatable === undefined ? '読み込んでいます' : undefined}
           style={{ paddingVertical: 22, alignItems: 'center', gap: 8 }}>
           {!rows.length && seatable === undefined ? <Spinner size={20} /> : (
-            <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>選べる Agent がいません</Text>
+            <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>選べるエージェントがいません</Text>
           )}
         </View>
       )}

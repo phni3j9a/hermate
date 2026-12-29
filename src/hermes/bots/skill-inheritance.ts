@@ -16,10 +16,10 @@ export type SkillInheritanceClient = SkillClient & {
   writeRpc<T>(method: string, params?: Record<string, unknown>): Promise<T>;
 };
 
-export const SKILL_INHERITANCE_SOURCE_REQUIRED_TEXT = '継承元の Agent を指定してください。';
-export const SKILL_INHERITANCE_DESTINATION_REQUIRED_TEXT = '継承先の Agent を指定してください。';
-export const SKILL_INHERITANCE_CURRENT_TEXT = '「current」という名前の Agent は指定できません。別の Agent を選んでください。';
-export const SKILL_INHERITANCE_SAME_TEXT = '継承元と継承先が同じ Agent です。別の Agent を選んでください。';
+export const SKILL_INHERITANCE_SOURCE_REQUIRED_TEXT = '継承元のエージェントを指定してください。';
+export const SKILL_INHERITANCE_DESTINATION_REQUIRED_TEXT = '継承先のエージェントを指定してください。';
+export const SKILL_INHERITANCE_CURRENT_TEXT = '「current」という名前のエージェントは指定できません。別のエージェントを選んでください。';
+export const SKILL_INHERITANCE_SAME_TEXT = '継承元と継承先が同じエージェントです。別のエージェントを選んでください。';
 export const SKILL_INHERITANCE_UNAVAILABLE_TEXT =
   'この Gateway はスキルの継承に対応していません。Gateway を更新してからもう一度お試しください。';
 
@@ -109,11 +109,11 @@ function loadError(role: 'source' | 'destination', profile: string, error: unkno
   const detail = errorDetail(error);
   if (detail && /does not exist|not found/i.test(detail)) {
     return new SkillInheritanceError(
-      `${label}の Agent「${profile}」が見つかりません。Agent の一覧を更新してからもう一度お試しください。\n${detail}`,
+      `${label}のエージェント「${profile}」が見つかりません。エージェントの一覧を更新してからもう一度お試しください。\n${detail}`,
     );
   }
   const reason = detail ?? (error instanceof Error && error.message.trim() ? error.message.trim() : '');
-  const base = `${label}の Agent「${profile}」のスキル情報を読み込めませんでした。`
+  const base = `${label}のエージェント「${profile}」のスキル情報を読み込めませんでした。`
     + 'Gateway の接続を確認してからもう一度お試しください。';
   return new SkillInheritanceError(reason ? `${base}\n${reason}` : base);
 }

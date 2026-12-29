@@ -15,7 +15,7 @@ export function useBotName() {
   const profiles = useProfiles();
   return useMemo(() => {
     const names = new Map(profiles.map((p) => [p.name, displayName(p)]));
-    return (name?: string | null) => name ? names.get(name) ?? name : 'Agent';
+    return (name?: string | null) => name ? names.get(name) ?? name : 'エージェント';
   }, [profiles]);
 }
 

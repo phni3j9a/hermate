@@ -1,4 +1,4 @@
-// The Fast / Approve card of the chat's ModelPicker. Pure: normalisation, state resolution, confirmation
+// 高速化（Fast） of a conversation's ModelPicker and コマンドの承認 of an agent's profile. Pure: normalisation, state resolution, confirmation
 // rules, display context and error mapping (the RPC calls live in logic/api.ts, their write/reload
 // sequence in logic/model-controls-actions.ts).
 import type { ModelPickerChatContext } from '../../../navigation/types';
@@ -6,9 +6,9 @@ import type { ModelPickerChatContext } from '../../../navigation/types';
 export type ApprovalMode = 'manual' | 'smart' | 'off';
 
 export const APPROVAL_OPTIONS: readonly { mode: ApprovalMode; label: string; description: string }[] = [
-  { mode: 'smart', label: 'Smart', description: 'Hermes が必要なときだけ確認します。' },
-  { mode: 'manual', label: 'Manual', description: '承認対象の操作を毎回確認します。' },
-  { mode: 'off', label: 'Off', description: '確認なしでコマンドを実行します。' },
+  { mode: 'smart', label: '必要なときだけ', description: 'Hermes が必要と判断した操作だけ確認します。' },
+  { mode: 'manual', label: '毎回', description: '承認の対象になる操作を、毎回確認します。' },
+  { mode: 'off', label: '確認しない', description: '確認なしでコマンドを実行します。' },
 ];
 
 /** `approvals.mode` as Hermes reads it (`approval.context._normalize_approval_mode`): trim/lower, and YAML's
@@ -21,18 +21,17 @@ export function normalizeApprovalMode(raw: unknown): ApprovalMode | null {
 }
 
 export function approvalModeLabel(mode: ApprovalMode): string {
-  return mode === 'off' ? 'Off' : mode === 'manual' ? 'Manual' : 'Smart';
+  return APPROVAL_OPTIONS.find((o) => o.mode === mode)!.label;
 }
 
-/** Changing to Off needs the confirmation dialog; already Off (or any Smart/Manual choice) does not. */
+/** Changing to 確認しない needs the confirmation dialog; staying there or any other choice does not. */
 export function needsOffConfirmation(current: ApprovalMode | null, next: ApprovalMode): boolean {
   return next === 'off' && current !== 'off';
 }
 
-export const approvalScope = (agentName: string) => `${agentName}のすべてのチャットに適用`;
-export const approvalRowSub = (agentName: string) => `${agentName}の全チャットに適用`;
-export const approvalOffTitle = () => '承認をオフにしますか？';
-export const approvalOffBody = (agentName: string) => `${agentName}のすべてのチャットで、確認なしでコマンドが実行されます。`;
+export const approvalScope = (agentName: string) => `${agentName}のすべての会話に使います`;
+export const approvalOffTitle = () => '確認なしで実行しますか？';
+export const approvalOffBody = (agentName: string) => `${agentName}のすべての会話で、確認なしでコマンドが実行されます。`;
 
 // ---- Fast (session-scoped service tier) ----
 
@@ -55,8 +54,8 @@ export const fastSupported = (options: unknown) => Array.isArray(options) && opt
 
 export type SessionFast = { value: string | null; options: string[] };
 
-export const FAST_SUBTITLE = 'このチャットだけ高速化';
-export const FAST_UNSUPPORTED = 'このモデルは非対応';
+export const FAST_SUBTITLE = 'この会話だけに使います';
+export const FAST_UNSUPPORTED = 'このモデルは対応していません';
 export const FAST_NO_SESSION = '最初のメッセージを送ると使えます';
 export const FAST_OFFLINE = 'サーバーに接続すると使えます';
 export const FAST_LOADING = '確認しています…';
@@ -119,8 +118,7 @@ export type ModelPickerParamsLike =
   | { scope: 'bot'; profile: string; chat?: ModelPickerChatContext | null }
   | { scope: 'session'; profile?: string | null; chat?: ModelPickerChatContext | null };
 
-/** The chat context for the Fast/Approve card, or null where the picker is not answering a chat's /model:
- *  Settings' app default (scope 'app'), BotDetail / BotEdit (scope 'bot' without `chat`), and any session
+/** The chat a picker was opened from, or null where it is not answering a chat's /model: 管理's app default (scope 'app'), BotDetail / BotEdit (scope 'bot' without `chat`), and any session
  *  picker opened without one. `draft` clears the session id. */
 export function pickerChatContext(params: ModelPickerParamsLike): { profile: string; sessionId?: string; draft: boolean } | null {
   if (params.scope === 'app') return null;
@@ -172,7 +170,7 @@ export function approvalErrorMessage(error: unknown, action: 'load' | 'write'): 
   const reason = info?.reason ?? '';
   const message = info?.message ?? '';
   if (reason === 'permission_denied') return '承認の設定を変更する権限がありません';
-  if (reason === 'profile_mismatch' || reason === 'runtime_draining' || reason === 'runtime_retired') return 'この Agent の承認設定を変更できません';
+  if (reason === 'profile_mismatch' || reason === 'runtime_draining' || reason === 'runtime_retired') return 'このエージェントの承認設定を変更できません';
   if (reason === 'invalid_params') return '承認の設定を変更できませんでした';
   if (/test authority required/i.test(message)) return 'テスト用のプロファイル以外には書き込めません';
   if (/not connected|websocket closed/i.test(message)) return '接続していません';

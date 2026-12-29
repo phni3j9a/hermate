@@ -17,7 +17,7 @@ import { createKanbanApi } from '../../hermes/kanban/kanban-api';
 import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api';
 import { listVault } from '../../hermes/vault/vault-api';
 import type { RootScreenProps } from '../../navigation/types';
-import { featureLink } from '../../navigation/hub-layout';
+import { homeLink } from '../../navigation/tabs';
 import { getPrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { currentAccount } from '../../storage/account-data';
 import { pushEnabled } from '../../config/release';
@@ -34,6 +34,7 @@ import {
   MemoryShareSheet, createMemoryShareSnapshot, encodeMemoryShareCode,
   memoryShareIsCurrent, type MemoryShareSnapshot,
 } from '../memory/MemoryShareSheet';
+import { ApprovalRow } from './ApprovalRow';
 import { BotIcon, type BotIconName } from './bot-icons';
 import { CardRow, EffortSlider, NoticeBar, PaperHeading } from './bot-parts';
 import { ProfileScene, profileThinkDepth } from './profile-scene';
@@ -320,7 +321,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
       return;
     }
     deleteBot(profile).then(
-      () => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotsHome', pop: true })),
+      () => navigation.popTo('Main', homeLink({ screen: 'BotsHome', pop: true })),
       (e: unknown) => toast.show(guardMessage(e)),
     );
   };
@@ -378,7 +379,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
       <View style={{ flex: 1 }}>
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: theme.bg }} />
         {rows.length ? (
-          <EmptyState icon="circle-alert" title="Agent が見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} style={{ paddingTop: top }} />
+          <EmptyState icon="circle-alert" title="エージェントが見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} style={{ paddingTop: top }} />
         ) : (
           <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
         )}
@@ -439,7 +440,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
 
           <View style={{ marginTop: 16, flexDirection: 'row', gap: 6 }}>
             <QuickAction icon="message-circle" label="会話"
-              onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotChat', params: { profile } }))} />
+              onPress={() => navigation.popTo('Main', homeLink({ screen: 'BotChat', params: { profile } }))} />
             <QuickAction icon="face" label="外見" onPress={() => navigation.navigate('Avatar', { profile })} />
             <QuickAction icon="star" label="記憶" onPress={() => navigation.navigate('Memory', { profile })} />
             <QuickAction icon="monitor" label="画面" onPress={() => navigation.navigate('Computer', { profile })} />
@@ -453,18 +454,21 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
             onPress={() => leaveWithReaction(() => navigation.navigate('BotSoul', { profile }))} />
           <CardRow paper icon="list" label="記憶の一覧" value={memoryCount != null ? `${memoryCount}個` : undefined}
             onPress={() => navigation.navigate('Memory', { profile })} />
-          <CardRow paper icon="tools" label="スキルとツール" value={typeof row.skill_count === 'number' ? `${row.skill_count}個` : undefined}
+
+          <PaperHeading>できること</PaperHeading>
+          <CardRow paper first icon="tools" label="スキルとツール" value={typeof row.skill_count === 'number' ? `${row.skill_count}個` : undefined}
             onPress={() => navigation.navigate('Skills', { profile })} />
+          <CardRow paper icon="link" label="利用できる連携" value={connectors != null ? `${connectors}個` : undefined}
+            onPress={() => navigation.navigate('Connectors')} />
+          <CardRow paper icon="key-round" label="保管中のログイン" value={vaultCount != null ? `${vaultCount}件` : undefined}
+            onPress={() => navigation.navigate('Vault', { profile })} />
+          <ApprovalRow profile={profile} agentName={bot.name} connected={!offline} disabled={!canWrite} notify={toast.show} />
 
           <PaperHeading>タスク</PaperHeading>
           <CardRow paper first icon="calendar-clock" label="ルーティン" value={routines != null ? `${routines}件` : undefined}
             onPress={() => navigation.navigate('Routines', { profile })} />
           <CardRow paper icon="board" label="担当タスク" value={kanbanCount != null ? `${kanbanCount}件` : undefined}
             onPress={() => navigation.navigate('Kanban', { profile, assignee: profile })} />
-          <CardRow paper icon="link" label="利用できる連携" value={connectors != null ? `${connectors}個` : undefined}
-            onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connect'))} />
-          <CardRow paper icon="key-round" label="保管中のログイン" value={vaultCount != null ? `${vaultCount}件` : undefined}
-            onPress={() => navigation.navigate('Vault', { profile })} />
 
           <PaperHeading>表示と通知</PaperHeading>
           <CardRow paper first icon="bell" label="返信や承認を通知" toggle={{ value: notifyValue, onChange: setNotification }} disabled={!canWrite} />

@@ -97,7 +97,7 @@ const sample = '---\nname: axolotl\ndescription: テスト用。\n---\n\n# 手�
 {
   const client = new HermesClient({ storage, fetchImpl: (async () => { throw Error('unexpected fetch'); }) as typeof fetch });
   const skillLoad = await loadSkillDocument(client, 'current', 'demo-notes');
-  assert('error' in skillLoad && /current/.test(skillLoad.error) && /Agent/.test(skillLoad.error));
+  assert('error' in skillLoad && /current/.test(skillLoad.error) && /エージェント/.test(skillLoad.error));
   await assert.rejects(saveSkillDocument(client, 'current', 'demo-notes', sample),
     (e: unknown) => e instanceof DocumentSaveError && /current/.test(e.message));
   const memoryLoad = await loadMemoryDocument(client, 'current', 'memory:memory:0:abc');
@@ -250,7 +250,7 @@ for (const [label, handler, opts] of catalogFailures) {
   assert.equal(rows[0].blocked, unsafe.message);
   assert.equal(rows[2].blocked, unsafe.message);
   assert.match(rows[0].blocked ?? '', /current/);
-  assert.match(rows[0].blocked ?? '', /Agent/);
+  assert.match(rows[0].blocked ?? '', /エージェント/);
   assert.deepEqual(rows[1], { name: 'demo-notes', label: 'demo-notes', on: true, openName: 'demo-notes' });
 }
 // Pure mapping with null catalog leaves non-duplicates unchanged; mapSkillRows keeps row enable flags.

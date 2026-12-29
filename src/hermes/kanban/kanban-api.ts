@@ -613,11 +613,11 @@ function normalizeBoardSlug(raw: string): string {
 
 function normalizeProfileTarget(raw: string): string {
   const value = (raw ?? '').trim().toLowerCase();
-  if (!value) throw new KanbanRequestError('Agent 名を指定してください', 400, 'profile name cannot be empty');
+  if (!value) throw new KanbanRequestError('エージェント名を指定してください', 400, 'profile name cannot be empty');
   // Server `get_profile_dir` rejects non-ids, but the PATCH handler wraps that as a 500;
   // refuse before any request (also keeps `..` out of the request path).
   if (!PROFILE_NAME_RE.test(value)) {
-    throw new KanbanRequestError('Agent 名の形式が不正です', 400, 'invalid profile name');
+    throw new KanbanRequestError('エージェント名の形式が不正です', 400, 'invalid profile name');
   }
   return value;
 }
@@ -777,7 +777,7 @@ function boardErrorMessage(err: KanbanRequestError): string | null {
 function profileErrorMessage(err: KanbanRequestError): string | null {
   const detail = (err.detail ?? '').trim();
   const missing = /^profile (.+?) (?:does not exist|not found)$/.exec(detail);
-  if (missing) return `Agent が見つかりません（${stripPyQuotes(missing[1] ?? '')}）`;
+  if (missing) return `エージェントが見つかりません（${stripPyQuotes(missing[1] ?? '')}）`;
   return null;
 }
 
@@ -1835,7 +1835,7 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
         return await requestWithDeadline<KanbanProfileDescribeResult>(
           client, undefined, `/profiles/${encodeURIComponent(name)}/describe-auto`,
           jsonInit('POST', buildDescribeAutoBody(opts)),
-          KANBAN_DESCRIBE_AUTO_TIMEOUT_MS, 'Agent 説明の自動生成',
+          KANBAN_DESCRIBE_AUTO_TIMEOUT_MS, 'エージェント説明の自動生成',
         );
       } catch (e) {
         throw rewriteRequestError(e, profileErrorMessage);

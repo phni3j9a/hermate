@@ -29,6 +29,7 @@ export type TeamItem = AgentWorldMateInput & {
   row?: ProfileRow;
   meta?: BotMeta;
   uri?: string;
+  owes?: boolean;
 };
 
 export type TeamRowTarget = RowTarget;

@@ -2,7 +2,7 @@
 // categories (すべて / エージェント / 連携 / 設定 / アーカイブ), section order, inline clipping and
 // 「ほかN件」 counting. No React Native imports so bun tests can drive it.
 import type { IconName } from '../../components/AppIcon';
-import type { FeatureId } from '../../navigation/hub-layout';
+import type { TabRoute } from '../../navigation/tabs';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { BotMeta } from '../../hermes/bots/bot-meta';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
@@ -20,7 +20,8 @@ export const SEARCH_CATEGORIES: readonly { value: SearchCategory; label: string 
 ];
 
 export type UnifiedRoute =
-  | 'Vault' | 'Managers' | 'ApiKeys' | 'Providers' | 'ModelManage' | 'Server' | 'Push' | 'About' | 'TabBarEditor';
+  | 'Vault' | 'Managers' | 'ApiKeys' | 'Providers' | 'ModelManage' | 'Server' | 'Push' | 'About'
+  | 'Connectors' | 'RateLimits' | 'LockSettings' | 'Routines';
 
 export type SearchTarget =
   | { kind: 'agent'; profile: string }
@@ -28,7 +29,8 @@ export type SearchTarget =
   | { kind: 'chat'; profile: string; sessionId?: string }
   | { kind: 'app'; slug: string }
   | { kind: 'mcp'; name: string }
-  | { kind: 'feature'; feature: FeatureId }
+  | { kind: 'tab'; tab: TabRoute }
+  | { kind: 'inbox' }
   | { kind: 'route'; route: UnifiedRoute };
 
 export type UnifiedKind = 'agent' | 'group' | 'conversation' | 'connector' | 'setting';
@@ -153,19 +155,19 @@ function setting(
 /** Mock PLACES / existing settings screens. `push` mirrors the root route's availability. */
 export function settingsShortcuts({ push = true }: { push?: boolean } = {}): UnifiedItem[] {
   return [
-    setting('inbox', '受信トレイ', '通知 承認 届いた inbox', { kind: 'feature', feature: 'inbox' }, 'inbox'),
-    setting('routines', 'すべてのルーティン', '定期実行 予定 毎朝 ルーティン routines today', { kind: 'feature', feature: 'today' }, 'calendar'),
-    setting('connect', '連携', 'コネクタ アプリ MCP connectors connect', { kind: 'feature', feature: 'connect' }, 'plug'),
+    setting('inbox', '受信トレイ', '通知 承認 対応待ち 届いた 新着 inbox', { kind: 'inbox' }, 'inbox'),
+    setting('routines', 'すべてのルーティン', '定期実行 予定 毎朝 ルーティン routines', { kind: 'route', route: 'Routines' }, 'calendar'),
+    setting('limits', '利用枠', 'レート制限 使用状況 残り usage rate limits', { kind: 'route', route: 'RateLimits' }, 'gauge'),
+    setting('connect', '連携', 'コネクタ アプリ MCP connectors connect', { kind: 'route', route: 'Connectors' }, 'plug'),
     setting('vault', '保管庫', 'パスワード ログイン カード 住所 vault', { kind: 'route', route: 'Vault' }, 'lock'),
-    setting('managers', '外部パスワード管理', '1Password Bitwarden managers', { kind: 'route', route: 'Managers' }, 'lock'),
-    setting('keys', 'API キー', '環境変数 keys env api', { kind: 'route', route: 'ApiKeys' }, 'key-round'),
-    setting('limits', '利用枠', 'レート制限 使用状況 残り usage rate limits', { kind: 'feature', feature: 'limits' }, 'gauge'),
-    setting('providers', 'AI プロバイダー', 'モデル サインイン providers', { kind: 'route', route: 'Providers' }, 'plug'),
-    setting('models', 'モデルの表示とお気に入り', 'モデル管理 モデル models model manage', { kind: 'route', route: 'ModelManage' }, 'settings'),
-    setting('setup', '設定', 'テーマ 夜 アプリロック settings setup', { kind: 'feature', feature: 'setup' }, 'settings'),
+    setting('managers', '外部パスワード管理', '1Password Bitwarden managers', { kind: 'route', route: 'Managers' }, 'key-round'),
+    setting('keys', 'API キー', '環境変数 keys env api', { kind: 'route', route: 'ApiKeys' }, 'terminal'),
+    setting('models', '表示するモデル', 'モデル管理 モデルの表示 非表示 models model manage', { kind: 'route', route: 'ModelManage' }, 'eye'),
+    setting('providers', 'AI プロバイダー', 'モデル サインイン providers', { kind: 'route', route: 'Providers' }, 'server'),
     ...(push ? [setting('push', 'プッシュ通知', '通知 お知らせ push', { kind: 'route', route: 'Push' }, 'bell-ring')] : []),
-    setting('server', '接続先', 'サーバー server', { kind: 'route', route: 'Server' }, 'server'),
-    setting('tabs', 'タブの並べ替え', 'ピン留め タブ tab bar', { kind: 'route', route: 'TabBarEditor' }, 'layout-grid-circles'),
-    setting('about', 'このアプリについて', 'バージョン ライセンス about', { kind: 'route', route: 'About' }, 'info'),
+    setting('lock', 'ロックと本人確認', 'アプリロック 指紋 顔認証 lock', { kind: 'route', route: 'LockSettings' }, 'shield'),
+    setting('setup', '管理', '設定 テーマ 夜 ダーク 表示 一覧 settings setup', { kind: 'tab', tab: 'Hub' }, 'layout-grid-circles'),
+    setting('server', '接続先', 'サーバー サインアウト server', { kind: 'route', route: 'Server' }, 'server'),
+    setting('about', 'このアプリについて', 'バージョン ライセンス プライバシー about', { kind: 'route', route: 'About' }, 'info'),
   ];
 }

@@ -299,11 +299,11 @@ export interface RoomPreview {
   attention?: boolean;
 }
 
-/** A group in the Bot list (D-Bots 64-71): the face disc, name and 「N Bot」 over the newest message (its members while
+/** A group in the Bot list (D-Bots 64-71): the face disc, name and 「N人」 over the newest message (its members while
  * that is unknown), the time on the right; a yellow question mark and dot while the room waits on the user. */
 export function RoomRow({ room, onPress, preview, now = new Date() }: { room: Room; onPress: () => void; preview?: RoomPreview; now?: Date }) {
   const { theme } = useTheme();
-  const count = `${room.members.length} Agent${room.members.length === 1 ? '' : 's'}`;
+  const count = `${room.members.length}人`;
   const attention = !!preview?.attention;
   const snippet = preview?.text ? (preview.who ? `${preview.who}: ${preview.text}` : preview.text) : '';
   const line = snippet || room.members.map(memberName).join('、') || 'まだ会話はありません';

@@ -242,14 +242,14 @@ const skill = (name: string, content: string, options: Partial<FakeSkill> = {}):
 {
   const gateway = makeGateway({ source: [skill('a', sampleA)], dest: [] });
   for (const [input, pattern] of [
-    [['', 'dest'], /継承元の Agent を指定してください/],
-    [['   ', 'dest'], /継承元の Agent を指定してください/],
-    [['source', ''], /継承先の Agent を指定してください/],
-    [['source', '  '], /継承先の Agent を指定してください/],
+    [['', 'dest'], /継承元のエージェントを指定してください/],
+    [['   ', 'dest'], /継承元のエージェントを指定してください/],
+    [['source', ''], /継承先のエージェントを指定してください/],
+    [['source', '  '], /継承先のエージェントを指定してください/],
     [['current', 'dest'], /current/],
     [['source', 'Current'], /current/],
-    [['source', ' source '], /同じ Agent/],
-    [['Source', 'source'], /同じ Agent/],
+    [['source', ' source '], /同じエージェント/],
+    [['Source', 'source'], /同じエージェント/],
   ] as const) {
     await assert.rejects(inheritSkills(gateway.client, input[0], input[1]),
       (error: unknown) => error instanceof SkillInheritanceError && pattern.test(error.message));
@@ -642,7 +642,7 @@ const skill = (name: string, content: string, options: Partial<FakeSkill> = {}):
   const missing = makeGateway({ dest: [] });
   await assert.rejects(inheritSkills(missing.client, 'missing', 'dest'), (error: unknown) => {
     assert(error instanceof SkillInheritanceError);
-    assert.match(error.message, /継承元の Agent「missing」が見つかりません/);
+    assert.match(error.message, /継承元のエージェント「missing」が見つかりません/);
     assert.match(error.message, /does not exist/);
     return true;
   });
@@ -654,7 +654,7 @@ const skill = (name: string, content: string, options: Partial<FakeSkill> = {}):
   });
   await assert.rejects(inheritSkills(describeFail.client, 'source', 'dest'), (error: unknown) => {
     assert(error instanceof SkillInheritanceError);
-    assert.match(error.message, /継承先の Agent「dest」のスキル情報を読み込めませんでした/);
+    assert.match(error.message, /継承先のエージェント「dest」のスキル情報を読み込めませんでした/);
     assert.match(error.message, /describe exploded/);
     return true;
   });

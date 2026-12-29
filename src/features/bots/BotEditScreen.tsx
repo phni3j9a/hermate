@@ -1,7 +1,7 @@
 // D-BotEdit (#227): editing an existing Bot as the mock's PAGES.edit — a page with the Agent's face beside the
 // heading (名前と説明を編集), a paper slab holding the name, description, SOUL.md, model, effort / skills / profile
 // under 詳細設定, and a fixed bottom 保存. The model row opens a concise model sheet in this edit context (all
-// usable models, favourites first, hidden ones behind ほかの N 件, or the app default) and saves the chosen model
+// usable models, hidden ones behind 他のモデルを表示, or the app default) and saves the chosen model
 // with the rest on 保存, keeping the expensive-model confirmation. Creating a Bot (no profile) goes straight to
 // BotCreateScreen. Test mode stays read-only and the profile's SOUL.md still opens in its full-screen editor when
 // the Gateway does not offer inline SOUL editing.
@@ -14,7 +14,7 @@ import {
 import { useHermesClient } from '../../hermes/client-context';
 import { loadSoulDocument, saveSoulDocument } from '../../hermes/bots/soul-api';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
-import { featureLink } from '../../navigation/hub-layout';
+import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
 import { getPrefs, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
@@ -45,7 +45,7 @@ type AutoStartState =
 const modelKey = (choice: { provider: string; model: string }) => `${choice.provider}\0${choice.model}`;
 
 /** The concise model sheet opened from the edit page: favourites first, current even when unlisted, all providers
- *  in the picker's order, hidden / long-tail models behind ほかの N 件, and a row for the app default. */
+ *  in the picker's order, hidden / long-tail models behind 他のモデルを表示, and a row for the app default. */
 function ModelChoices({ options, selected, onPick, onDefault, onRetry, disabled, canPick }: {
   options: ReturnType<typeof useModelOptions>;
   selected: ModelPick | null;
@@ -62,7 +62,6 @@ function ModelChoices({ options, selected, onPick, onDefault, onRetry, disabled,
   const [query, setQuery] = useState('');
   const needle = query.trim().toLowerCase();
   const curation = {
-    favoriteModels: prefs.favoriteModels ?? [],
     hiddenModels: prefs.hiddenModels ?? [],
     hiddenProviders: prefs.hiddenProviders ?? [],
   };
@@ -80,9 +79,7 @@ function ModelChoices({ options, selected, onPick, onDefault, onRetry, disabled,
     : groups.flatMap(({ p, visible, hidden }) =>
       [...visible, ...(all ? hidden : [])].map((model) => ({ model, provider: p.slug, providerName: p.name })));
   const base = [...(chosen && (!needle || `${chosen.model} ${chosen.provider} ${chosen.providerName}`.toLowerCase().includes(needle)) ? [chosen] : []), ...shownEntries];
-  const favorites = new Set(curation.favoriteModels.map((ref) => modelKey(ref)));
-  const ordered = [...base.filter((entry) => favorites.has(modelKey(entry))), ...base.filter((entry) => !favorites.has(modelKey(entry)))];
-  const shown = new Set(ordered.map((entry) => modelKey(entry)));
+  const shown = new Set(base.map((entry) => modelKey(entry)));
   const rest = groups.reduce((n, group) => n + group.hidden.filter((model) => !shown.has(`${group.p.slug}\0${model}`)).length, 0);
   const pick = (choice: ModelPick) => { if (canPick && !disabled) { hapticSelection(); onPick(choice); } };
 
@@ -105,11 +102,11 @@ function ModelChoices({ options, selected, onPick, onDefault, onRetry, disabled,
       {!needle ? (
         <SheetRow
           lead={<BotIcon name="cpu" size={20} />}
-          title="アプリの既定に合わせる"
+          title="アプリの既定に戻す"
           onPress={() => { if (canPick && !disabled) onDefault(); }}
         />
       ) : null}
-      {ordered.map((entry) => (
+      {base.map((entry) => (
         <SheetRow
           key={modelKey(entry)}
           lead={<BrandMark slug={entry.provider} name={entry.providerName} size={22} />}
@@ -120,17 +117,17 @@ function ModelChoices({ options, selected, onPick, onDefault, onRetry, disabled,
         />
       ))}
       {rest > 0 && !all && !needle ? (
-        <SheetRow lead={<BotIcon name="chevron-down" size={20} />} title={`ほかの ${rest} 件を表示`} onPress={() => setAll(true)} />
+        <SheetRow lead={<BotIcon name="chevron-down" size={20} />} title={`他のモデルを表示（${rest}件）`} onPress={() => setAll(true)} />
       ) : null}
-      {needle && !ordered.length ? (
+      {needle && !base.length ? (
         <Text style={{ paddingHorizontal: 8, paddingVertical: 12, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
           見つかりませんでした
         </Text>
       ) : null}
-      {!ordered.length && !options.loading && !needle ? (
+      {!base.length && !options.loading && !needle ? (
         <SheetRow lead={<BotIcon name="rotate-cw" size={20} />} title="再読み込み" onPress={onRetry} />
       ) : null}
-      {options.error && !ordered.length && !needle ? (
+      {options.error && !base.length && !needle ? (
         <Text style={{ paddingHorizontal: 8, paddingVertical: 8, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
           モデルを読み込めませんでした。
         </Text>
@@ -349,7 +346,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
     }
     setBusy('delete');
     deleteBot(profile).then(
-      () => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotsHome', pop: true })),
+      () => navigation.popTo('Main', homeLink({ screen: 'BotsHome', pop: true })),
       (e: unknown) => {
         toast.show(guardMessage(e));
         setBusy(null);
@@ -380,7 +377,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
 
       <View style={{ marginTop: 14 }}>
         <AreaField variant="paper" label="説明" height={52} value={desc} onChangeText={setDesc}
-          placeholder="この Agent は何を手伝いますか？" editable={!lockedFields} />
+          placeholder="このエージェントは何を手伝いますか？" editable={!lockedFields} />
         <Text style={{ marginTop: 6, paddingHorizontal: 4, ...fontStyle(), fontSize: 14, lineHeight: 24, color: theme.fg2 }}>
           タスクの割り当てや、依頼先の選択に使われます。
         </Text>
@@ -430,7 +427,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
       </View>
 
       <View style={{ marginTop: 14 }}>
-        <QuietAction icon="trash-2" danger label="Agent を削除" busy={busy === 'delete'}
+        <QuietAction icon="trash-2" danger label="エージェントを削除" busy={busy === 'delete'}
           disabled={!canWrite || !!busy} onPress={() => setAsking(true)} />
       </View>
 

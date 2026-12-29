@@ -114,7 +114,7 @@ const isRawHttpError = (status: number, detail?: RegExp) => (e: unknown) => {
   assert.equal(cleared.default_assignee, 'daily-helper');
   assert.equal(cleared.resolved_default_assignee, 'daily-helper');
   await assert.rejects(api.saveOrchestration({ default_assignee: 'nope' }),
-    isRequestError(400, /Agent が見つかりません（nope）/, /profile 'nope' does not exist/));
+    isRequestError(400, /エージェントが見つかりません（nope）/, /profile 'nope' does not exist/));
   assert.equal((await api.fetchOrchestration()).default_assignee, 'daily-helper', 'failed PUT keeps state');
 
   // Profile description editing + deterministic describe-auto.
@@ -150,7 +150,7 @@ const isRawHttpError = (status: number, detail?: RegExp) => (e: unknown) => {
   });
   assert.equal((await api.fetchProfiles()).find((p) => p.name === 'research-bot')?.description, '');
   await assert.rejects(api.updateProfileDescription('nope', 'x'),
-    isRequestError(404, /Agent が見つかりません（nope）/, /profile 'nope' not found/));
+    isRequestError(404, /エージェントが見つかりません（nope）/, /profile 'nope' not found/));
   assert.deepEqual(await api.describeProfileAuto('nope'), {
     ok: false, profile: 'nope', reason: 'profile not found', description: null,
   });
@@ -159,13 +159,13 @@ const isRawHttpError = (status: number, detail?: RegExp) => (e: unknown) => {
   // the real HermesClient profile-guard lets it through, and the demo resolves it literally.
   await assert.rejects(api.updateProfileDescription('current', 'x'), (e: unknown) => {
     assert(!(e instanceof UnsafeProfileTargetError), 'path profile=current is not the query alias');
-    return isRequestError(404, /Agent が見つかりません（current）/, /profile 'current' not found/)(e);
+    return isRequestError(404, /エージェントが見つかりません（current）/, /profile 'current' not found/)(e);
   });
   assert.deepEqual(await api.describeProfileAuto('current'), {
     ok: false, profile: 'current', reason: 'profile not found', description: null,
   });
-  await assert.rejects(api.updateProfileDescription('..', 'x'), isRequestError(400, /Agent 名の形式が不正/));
-  await assert.rejects(api.describeProfileAuto(''), isRequestError(400, /Agent 名を指定/));
+  await assert.rejects(api.updateProfileDescription('..', 'x'), isRequestError(400, /エージェント名の形式が不正/));
+  await assert.rejects(api.describeProfileAuto(''), isRequestError(400, /エージェント名を指定/));
   await assert.rejects(api.createBoard({ slug: 'bad slug' }), isRequestError(400, /ボード slug/));
   client.stopDemo();
 }

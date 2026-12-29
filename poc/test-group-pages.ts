@@ -126,8 +126,10 @@ mock.module('../src/hermes/client-context', () => ({
 }));
 mock.module('../src/hermes/transport/client', () => ({ TEST_PROFILE: 'hermate-test', TEST_PROFILE_ONLY: false }));
 mock.module('../src/features/notifications/first-push-offer', () => ({ noteFirstRealSend: noop }));
-mock.module('../src/storage/prefs-store', () => ({ getPrefs: () => ({ pinnedTabs: ['home'] }) }));
-mock.module('../src/navigation/hub-layout', () => ({ featureLink: (_prefs: any, _feature: any, link: any) => link }));
+mock.module('../src/storage/prefs-store', () => ({ getPrefs: () => ({}) }));
+mock.module('../src/navigation/tabs', () => ({ homeLink: (link: any) => link }));
+mock.module('@react-navigation/native', () => ({ useIsFocused: () => true }));
+mock.module('../src/features/chat/thread/ApprovalBody', () => ({ ApprovalBody: 'ApprovalBody' }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: 'BotAvatar' }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: 'BotIcon' }));
 mock.module('../src/features/bots/bot-parts', () => ({ AreaField: 'AreaField', HeaderAction: 'HeaderAction' }));

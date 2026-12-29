@@ -45,8 +45,8 @@ export function unsafeProfileAlias(path: string, init?: RequestInit): string | n
 export class UnsafeProfileTargetError extends Error {
   constructor(profile?: string) {
     super(profile !== undefined && !profile.trim()
-      ? 'Agent の指定が空のため、この接続では読み書きできません。Agent を選び直してください。'
-      : '「current」という名前の Agent は、Gateway が接続先自身の Agent として扱うため、この接続では読み書きできません。別の名前に変えてからもう一度お試しください。');
+      ? 'エージェントの指定が空のため、この接続では読み書きできません。エージェントを選び直してください。'
+      : '「current」という名前のエージェントは、Gateway が接続先自身のエージェントとして扱うため、この接続では読み書きできません。別の名前に変えてからもう一度お試しください。');
     this.name = 'UnsafeProfileTargetError';
   }
 }

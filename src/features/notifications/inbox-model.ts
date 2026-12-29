@@ -1,5 +1,5 @@
 // The Inbox's state (D-Inbox): routine results from `inbox.list` with the shared read state, the approvals a
-// running result waits on, the filters and the tab's attention dot. Pure TS so the bun test can drive it.
+// running result waits on. Pure TS so the bun test can drive it.
 import { parseRoutineName } from '../../hermes/routines/routine-format';
 import type { InboxItem } from '../../hermes/vendor/gateway-contract.generated';
 
@@ -31,20 +31,6 @@ export interface ApprovalCard {
   /** When this client first saw the request (ms). */
   since: number;
 }
-
-/** Where the request holds things up, for its Inbox card. */
-export function approvalWhere(card: Pick<ApprovalCard, 'routine' | 'title'>, bot: string): string {
-  if (card.routine) return `ルーティン「${card.title}」の途中で止まっています`;
-  return card.title === 'チャット' ? `${bot}のチャットで止まっています` : `チャット「${card.title}」で止まっています`;
-}
-
-export type InboxFilter = 'all' | 'waiting' | 'unread';
-
-export const INBOX_FILTERS: readonly { value: InboxFilter; label: string }[] = [
-  { value: 'all', label: 'すべて' },
-  { value: 'waiting', label: '対応待ち' },
-  { value: 'unread', label: '未読' },
-];
 
 export function toEntries(profile: string, items: readonly InboxItem[]): InboxEntry[] {
   return items.map((item) => ({ ...item, profile, ...parseRoutineName(item.job_name || item.job_id) }));
@@ -78,38 +64,6 @@ export const unreadCount = (items: readonly InboxEntry[]) => items.filter((i) =>
 /** What すべて既読にする marks. */
 export const unreadIds = (items: readonly InboxEntry[]) => items.filter((i) => i.unread).map((i) => i.session_id);
 
-/** What a filter shows: the 対応待ち section, the results, and the line when a filter has nothing. */
-export function inboxView(
-  filter: InboxFilter,
-  items: readonly InboxEntry[],
-  approvals: readonly ApprovalCard[],
-  questions = 0,
-): { waiting: readonly ApprovalCard[]; results: readonly InboxEntry[]; nothing: string | null } {
-  if (filter === 'waiting') {
-    return { waiting: approvals, results: [], nothing: approvals.length + questions ? null : '対応待ちはありません' };
-  }
-  if (filter === 'unread') {
-    const results = items.filter((i) => i.unread);
-    return { waiting: [], results, nothing: results.length ? null : '未読はありません' };
-  }
-  return { waiting: approvals, results: items, nothing: null };
-}
-
-export const needsAttention = (items: readonly InboxEntry[], approvals: readonly unknown[]) =>
-  unreadCount(items) > 0 || approvals.length > 0;
-
-/** The filter pills: すべて / 対応待ち N / 未読 N (questions wait alongside approvals). */
-export function inboxFilterOptions(
-  items: readonly InboxEntry[],
-  approvals: readonly ApprovalCard[],
-  questions = 0,
-): { value: InboxFilter; label: string; count?: number }[] {
-  const counts = { waiting: approvals.length + questions, unread: unreadCount(items) };
-  return INBOX_FILTERS.map((f) => f.value === 'all'
-    ? { value: f.value, label: f.label }
-    : { value: f.value, label: f.label, count: counts[f.value] });
-}
-
 /** The same approval card (a refresh replaces its object, so identity is by its ids). */
 export function sameApproval(
   a: Pick<ApprovalCard, 'profile' | 'sessionId' | 'requestId' | 'generation'>,
@@ -141,9 +95,3 @@ export function inboxAnswerBlocked(testProfileOnly: boolean, connected: boolean)
   if (testProfileOnly) return 'テストモードでは回答できません';
   return connected ? null : '回答できませんでした。接続を確かめてください。';
 }
-
-/** The 未読 n 件 / すべて既読 note on the results heading. */
-export const unreadText = (items: readonly InboxEntry[]) => {
-  const n = unreadCount(items);
-  return n ? `未読 ${n} 件` : 'すべて既読';
-};

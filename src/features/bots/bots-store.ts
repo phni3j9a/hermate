@@ -46,6 +46,12 @@ export function reportAttention(profile: string, on: boolean, text = '', questio
   }
   for (const l of listeners) l();
 }
+/** What each Bot waits on, by conversation: `MAIN_ATTENTION_KEY` or a side chat's stored id. */
+export function useAttentionNotes(): Readonly<Record<string, Readonly<Record<string, AttentionNote>>>> {
+  const { origin, username } = useAuthState();
+  const owner = JSON.stringify([origin, username]);
+  return useSyncExternalStore(subscribe, () => attentionOwner === owner ? attention : noPrompts);
+}
 function rememberSessions(profile: string, ids: readonly string[], sessions: readonly CanonicalSessionListRow[]) {
   const add = (id: string | null | undefined, main: boolean, key: string) => {
     if (!id) return;

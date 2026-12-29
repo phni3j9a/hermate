@@ -13,8 +13,6 @@ mock.module('@react-navigation/native', () => ({
   useIsFocused: () => true,
   useFocusEffect: (fn: () => void) => { focus = fn; }, StackActions: { popTo: (name: string) => ({ type: 'POP_TO', payload: { name } }) },
 }));
-const { InHub } = await import('../src/navigation/hub-mode');
-const inHub = false;
 const slots: any[] = [];
 let cursor = 0;
 function useState(initial: any) {
@@ -25,7 +23,7 @@ function useState(initial: any) {
 mock.module('react', () => ({
   ...react, useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
   useState, useRef: (current: any) => useState({ current })[0],
-  useContext: (ctx: any) => ctx === InHub ? inHub : [false, noop],
+  useContext: () => [false, noop],
   useEffect: noop, useCallback: (fn: Function) => fn, useMemo: (fn: Function) => fn(),
 }));
 mock.module('react-native', () => ({
@@ -46,7 +44,7 @@ mock.module('../src/components', () => ({
   AppIcon: noop, BottomSheet: noop, Card: noop, FieldNote: noop, SegmentedControl: noop, Separator: noop,
   EmptyState: noop, BotFace: noop, FloatingPopover: noop, HeaderCircleButton: noop, HeaderBack: noop, SectionLabel: noop,
   PillButton: noop, PrimaryButton: noop, PressableRow: noop, ScreenHeader: noop, Spinner: noop, Tap: noop,
-  SecondaryButton: noop, TAB_ROW: 0, setTabAttention: noop, useDockFoot: zero, useDockPad: zero, useHeaderPad: zero,
+  SecondaryButton: noop, TAB_ROW: 0, useDockFoot: zero, useDockPad: zero, useHeaderPad: zero,
   useKeyboardHeight: zero, useReducedMotion: noop,
   usePresence: (visible: boolean) => ({ mounted: visible, progress: { interpolate: () => 0 } }),
 }));
@@ -113,7 +111,7 @@ mock.module('../src/features/agent-world/use-team-feed', () => ({
     start: () => true, cancel: noop, lookRef: { current: null }, node: null,
   }),
 }));
-mock.module('../src/features/notifications/use-inbox', () => ({ useInbox: () => ({ items: [], approvals: [] }) }));
+mock.module('../src/features/notifications/use-waiting', () => ({ useWaiting: () => ({ items: [], inbox: { items: [], approvals: [] }, links: [] }) }));
 const client = {
   getSnapshot: () => snap,
   onEvent: () => noop,
@@ -319,7 +317,7 @@ assert.equal(confirmSheet.confirmLabel, '解散する');
 groupEvents.length = 0; confirmSheet.onConfirm(); await Bun.sleep(0);
 assert.deepEqual(groupEvents, ['disband:r1', 'close', 'notify:解散しました']);
 // a failed disband stays visible and reports the guard message (no optimistic removal)
-disbandError = new Error('テスト中は hermate-test 以外の Agent を含むグループには書き込めません');
+disbandError = new Error('テスト中は hermate-test 以外のエージェントを含むグループには書き込めません');
 reset(); tree = GroupMenuSheet({ ...gp, onDisband: async () => { throw disbandError; } } as any);
 press('グループを解散', tree);
 reset(false); tree = GroupMenuSheet({ ...gp, onDisband: async () => { throw disbandError; } } as any);

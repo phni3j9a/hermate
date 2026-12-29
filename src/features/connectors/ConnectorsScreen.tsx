@@ -3,7 +3,7 @@
 // pills at the top of the paper slab, 要確認 notices for anything needing the person, then アプリ / MCP サーバー rows,
 // パスワードとログイン (external managers aggregated into one row that opens the existing Managers screen) and 追加.
 // No faces are drawn here: app ownership is not in the connectors RPC, so only real values (names, counts, states) show.
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, RefreshControl, ScrollView, Text, View } from 'react-native';
 import {
@@ -15,8 +15,7 @@ import {
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { apiKeyGroups } from '../../hermes/vault/providers-api';
 import { SOURCE_STATE_LABEL } from '../../hermes/vault/vault-api';
-import { BACK_TO_HUB } from '../../navigation/hub-mode';
-import type { HubStackScreenProps, MainTabScreenProps } from '../../navigation/types';
+import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
 import { useEnvKeys, useVault, useVaultSources } from '../vault/use-vault';
 import { Icon } from './icons';
@@ -26,15 +25,12 @@ import {
 } from './parts';
 import {
   catalogSearchResults, connectorCounts, CONNECT_FILTERS, filterConnectorRows, passwordVisibility,
-  showAddSection, showConnectAction, type ConnectFilter, type ConnectorAppRow as AppRow, type ConnectorMcpRow as McpRow,
+  showAddSection, type ConnectFilter, type ConnectorAppRow as AppRow, type ConnectorMcpRow as McpRow,
 } from './connector-logic';
 import { useApps, useMcpServers } from './use-connectors';
 
-export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | HubStackScreenProps<'HubConnect'>) {
-  const navigation = useNavigation();
+export function ConnectorsScreen({ navigation }: RootScreenProps<'Connectors'>) {
   const { theme } = useTheme();
-  const padTabs = useDockPad('dockt');
-  const inHub = route.name === 'HubConnect';
   const apps = useApps();
   const mcp = useMcpServers();
   const vault = useVault();
@@ -80,8 +76,6 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
   const toApp = (slug: string) => navigation.navigate('AppDetail', { slug });
   const toMcp = (name: string) => navigation.navigate('McpDetail', { name });
 
-  const settings = <HeaderCircleButton icon="settings" label="設定" onPress={() => navigation.navigate('Settings')} />;
-
   const refresh = (
     <RefreshControl refreshing={apps.refreshing || mcp.refreshing || vault.refreshing || sources.refreshing || envKeys.refreshing}
       onRefresh={refreshAll} colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
@@ -93,7 +87,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
   const pending = connected && ((!apps.data && !apps.error) || (!mcp.data && !mcp.error));
   const initial = (!apps.data && !mcp.data && !error) || pending;
 
-  const connectAction = showConnectAction(route.name, TEST_PROFILE_ONLY) && connected && !initial
+  const connectAction = !TEST_PROFILE_ONLY && connected && !initial
     && !apps.error && apps.data?.available;
 
   // ---------------------------------------------------------------- the list
@@ -181,9 +175,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
     <MockPage
       title="連携"
       subtitle="メール、予定、ツールを利用できるようにします"
-      onBack={inHub ? () => navigation.dispatch(BACK_TO_HUB) : undefined}
-      backLabel={inHub ? '管理に戻る' : undefined}
-      right={settings}
+      onBack={() => navigation.goBack()}
       act={connectAction ? {
         label: 'アプリを連携', onPress: toCatalog,
         icon: <Icon name="plus" size={22} strokeWidth={2.5} color={theme.invfg} />,
@@ -311,7 +303,6 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
           ) : null}
 
           {testNote}
-          {!inHub ? <View style={{ height: padTabs }} /> : null}
         </>
       )}
     </MockPage>

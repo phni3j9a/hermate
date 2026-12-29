@@ -1,23 +1,22 @@
-// bun poc/test-settings-pages.ts — dedicated checks for the #258 settings pages: Settings cleanup, the provider
+// bun poc/test-settings-pages.ts — dedicated checks for the #258 settings pages: the provider
 // list/detail split, and the standalone LockSettings page with a lock-screen preview kept apart from the real lock.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const settings = read('../src/features/settings/SettingsScreen.tsx');
+const hub = read('../src/features/hub/HubHomeScreen.tsx');
 const providers = read('../src/features/settings/ProvidersScreen.tsx');
 const detail = read('../src/features/settings/ProviderDetailScreen.tsx');
 const lockScreen = read('../src/features/lock/LockSettingsScreen.tsx');
 const appLock = read('../src/features/lock/AppLock.tsx');
 const lockStore = read('../src/features/lock/lock-store.ts');
 
-// ---------------------------------------------------------------- Settings: duplicates moved to their own places
-assert.match(settings, /navigation\.navigate\('LockSettings'\)/);
-assert.match(settings, /lockSummary\(lock\.settings\)/);
-assert.doesNotMatch(settings, /label="アカウント"|label="サインイン方法"/, 'no duplicate account / sign-in rows');
-assert.doesNotMatch(settings, /label="利用枠"|navigate\('RateLimits'\)/, 'usage lives on Hub / RateLimits');
-assert.doesNotMatch(settings, /LockSettingsSection|BottomSheet/, 'lock settings are a page, not a sheet');
-assert.match(settings, /デモ中は変更不可/);
+// ---------------------------------------------------------------- 管理: each setting is a row that opens its page
+assert.match(hub, /navigation\.navigate\('LockSettings'\)/);
+assert.match(hub, /lockSummary\(lock\.settings\)/);
+assert.doesNotMatch(hub, /label="アカウント"|label="サインイン方法"/, 'no duplicate account / sign-in rows');
+assert.doesNotMatch(hub, /LockSettingsSection|BottomSheet/, 'lock settings are a page, not a sheet');
+assert.match(hub, /デモ中は変更不可/);
 
 // ---------------------------------------------------------------- Providers list: search + two sections, rows open detail
 assert.match(providers, /MockPage/);
@@ -109,4 +108,4 @@ assert.doesNotMatch(appLock, /LockPreview|LockSettings/);
 assert.match(lockStore, /currentAccount\(\)\.demo/);
 assert.match(lockStore, /useLockCovered/);
 
-console.log('OK: settings cleanup, provider pages and isolated lock-settings preview');
+console.log('OK: 管理 rows, provider pages and isolated lock-settings preview');

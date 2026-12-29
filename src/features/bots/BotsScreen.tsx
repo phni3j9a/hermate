@@ -1,16 +1,17 @@
 // Team screen (#224 Phase 3): the shared Skia team view, headline and filter pills, with the list view as a
-// handoff overlay (rowTargets / onRowsSettled) over the same world. Bot/group menus, inbox badges and recovery
-// paths come from the existing stores and screens.
+// handoff overlay (rowTargets / onRowsSettled) over the same world. Which of the two is shown is remembered on the
+// device; in the list the canvas rests and only the faces at work move. Bot/group menus and recovery paths come
+// from the existing stores and screens.
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState, BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, BotFace, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PillButton, PressableRow,
-  PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
+  AppIcon, BotFace, EmptyState, FloatingPopover, HeaderCircleButton, PillButton, PressableRow,
+  PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
   type FloatingPopoverProps, type IconName,
 } from '../../components';
 import { readBotMeta, displayName, botTag } from '../../hermes/bots/bot-meta';
@@ -22,19 +23,17 @@ import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import { JsonRpcGatewayError, JSON_RPC_METHOD_NOT_FOUND } from '../../hermes/vendor/json-rpc-channel';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
-import { featureLink, tabBarGeometry, visibleTabRoutes } from '../../navigation/hub-layout';
-import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
+import { tabBarGeometry } from '../../navigation/tabs';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { currentAccount } from '../../storage/account-data';
-import { getPrefs, updatePrefs, usePrefs } from '../../storage/prefs-store';
+import { setTeamView, updatePrefs, usePrefs, type TeamView as TeamViewPref } from '../../storage/prefs-store';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { headline, TeamScene, type MateState, type ViewState } from '../agent-world';
 import { TeamView, useAgentWorld, type TeamItem, type TeamRowTarget } from '../agent-world/react';
 import type { FeedPoint } from '../agent-world/team-feed';
 import { useTeamFeed } from '../agent-world/use-team-feed';
 import { FaceCluster, GroupIcon, useGroups, type GroupIconName, type RoomPreview } from '../groups/group-parts';
-import { unreadCount } from '../notifications/inbox-model';
-import { useInbox } from '../notifications/use-inbox';
+import { useWaiting } from '../notifications/use-waiting';
 import { FirstPushOfferHost } from '../notifications/FirstPushOffer';
 import { noteFirstRealSend } from '../notifications/first-push-offer';
 import { setFirstAskTipVisible } from '../notifications/first-run-store';
@@ -65,13 +64,12 @@ const SEARCH_HEIGHT = 50, SEARCH_MARGIN = 2;
 const FOLD_HEIGHT = 48, FOLD_MARGIN = 6;
 const AVATAR_SIZE = 48;
 const AVATAR_CENTER_X = 12 + AVATAR_SIZE / 2;
+const NO_ROWS: ReadonlyMap<string, TeamRowTarget> = new Map();
+const VIEWS = [{ value: 'body', label: '全体', icon: 'layout-grid-circles' }, { value: 'list', label: '一覧', icon: 'list' }] as const;
 const STATE_LABEL: Partial<Record<MateState, string>> = { wait: '対応待ち', work: '作業中', news: '新着' };
 
 type PreviewState = RoomPreview & { running?: boolean; attentionText?: string };
 type Box = NonNullable<FloatingPopoverProps['anchor']>;
-
-// The most recent focused roster owns the room previews; only the permanent Agents tab writes the dot.
-export const RoomAttention = createContext<[boolean, (on: boolean) => void]>([false, () => {}]);
 
 function sameTargets(a: ReadonlyMap<string, TeamRowTarget>, b: ReadonlyMap<string, TeamRowTarget>): boolean {
   if (a.size !== b.size) return false;
@@ -175,6 +173,45 @@ function ListRow({
         style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
         <AppIcon name="ellipsis" size={22} strokeWidth={2} color={theme.fg2} />
       </Tap>
+    </View>
+  );
+}
+
+/** Ask mode in the list: every row is a recipient, without sections or menus. */
+function AskRow({ avatar, name, role, on, onPress }: { avatar: React.ReactNode; name: string; role: string; on: boolean; onPress: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <PressableRow accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={[name, role].filter(Boolean).join('、')} onPress={onPress}
+      style={{ height: ROW_HEIGHT, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 24,
+        backgroundColor: on ? theme.fill : undefined }}>
+      <View style={{ width: AVATAR_SIZE, height: AVATAR_SIZE, alignItems: 'center', justifyContent: 'center' }}>{avatar}</View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 17, lineHeight: 24, color: theme.fg }}>{name}</Text>
+        {role ? <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: on ? theme.fg : theme.fg2 }}>{role}</Text> : null}
+      </View>
+      {on ? <AppIcon name="check" size={22} strokeWidth={2.8} color={theme.fg} /> : null}
+    </PressableRow>
+  );
+}
+
+/** 全体 / 一覧 in the header (mock .vsw). */
+function ViewSwitch({ value, disabled, onChange }: { value: TeamViewPref; disabled: boolean; onChange: (view: TeamViewPref) => void }) {
+  const { theme } = useTheme();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel="チームの表示"
+      style={{ height: 44, padding: 3, borderRadius: 22, flexDirection: 'row', backgroundColor: theme.fill }}>
+      {VIEWS.map((v) => {
+        const on = v.value === value;
+        return (
+          <Tap key={v.value} accessibilityRole="radio" accessibilityLabel={v.label} accessibilityState={{ checked: on, disabled }} disabled={disabled}
+            onPress={() => onChange(v.value)} hitSlop={{ top: 5, bottom: 5 }}
+            style={{ width: 44, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center',
+              backgroundColor: on ? (theme.dark ? 'rgba(220, 223, 228, 0.14)' : theme.surface) : undefined,
+              boxShadow: on && !theme.dark ? '0 1px 4px rgba(0, 0, 0, 0.16)' : undefined }}>
+            <AppIcon name={v.icon} size={21} strokeWidth={2.1} color={on ? theme.fg : theme.fg2} />
+          </Tap>
+        );
+      })}
     </View>
   );
 }
@@ -328,8 +365,6 @@ async function readPreview(api: ReturnType<typeof useGroups>, room: Room): Promi
 }
 
 export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
-  const inHub = useContext(InHub);
-  const [roomAttention, setRoomAttention] = useContext(RoomAttention);
   const { theme } = useTheme();
   const client = useHermesClient();
   const { world, invalidate } = useAgentWorld();
@@ -342,13 +377,12 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const refreshDelay = useCallback(() =>
     !world.reducedMotion && world.mates.some(m => m.e.x > 0.003) ? 320 : 0, [world]);
   const chats = useRosterStatus(rows, local.sessionSeen, refreshDelay);
-  const inbox = useInbox();
+  const { items: waiting, inbox } = useWaiting();
   const { saveMeta } = useBotActions();
-  const toast = useToast();
+  const toast = useToast('team');
   const top = useHeaderPad();
   const insets = useSafeAreaInsets();
-  const dockPad = useDockPad('dockt');
-  const bottom = inHub ? 28 + insets.bottom : dockPad;
+  const bottom = useDockPad('dockt', true);
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
   const { width: windowWidth } = useWindowDimensions();
@@ -356,7 +390,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const account = JSON.stringify([origin, username]);
 
   const [filter, setFilter] = useState<TeamFilter>('all');
-  const [listing, setListing] = useState(false);
+  const listing = prefs.teamView === 'list';
   const [showHidden, setShowHidden] = useState(false);
   const [menu, setMenu] = useState({ profile: '', open: false });
   const [create, setCreate] = useState<{ open: boolean; anchor?: Box }>({ open: false });
@@ -371,7 +405,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const [bodySize, setBodySize] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const [rowTargets, setRowTargets] = useState<ReadonlyMap<string, TeamRowTarget> | null>(null);
   const [rowsSnapped, setRowsSnapped] = useState(false);
-  const [handoffSkipped, setHandoffSkipped] = useState(false);
+  // Only 全体 → 一覧 and the way back from a conversation walk the faces to their rows; the list itself never wakes the canvas.
+  const [flightSkipped, setFlightSkipped] = useState(listing);
+  const handoffSkipped = flightSkipped && !world.mates.some((m) => m.e.x > 0.003);
 
   // Ask mode (mock 依頼): the ink dock replaces the tab bar; typing searches and auto-picks a recipient.
   const [asking, setAsking] = useState(false);
@@ -392,13 +428,16 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const tipRect = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
   const tipSeen = useRef(false);
   const { start: startFeed, cancel: cancelFeed, lookRef: feedLookRef, node: feedNode } = useTeamFeed(world, invalidate);
+  const syncRowsRef = useRef<() => boolean>(() => false);
   const loadRooms = useRef<() => Promise<void>>(async () => {});
   const bodySizeRef = useRef(bodySize);
   const listRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scrollTopRef = useRef(0);
+  const askListRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const askScrollRef = useRef(0);
   const rowsSnappedRef = useRef(false);
   rowsSnappedRef.current = rowsSnapped;
-  const listStart = useMemo(() => listing ? { x: 0, y: scrollTopRef.current } : undefined, [listing]);
+  const listStart = useMemo(() => listing ? { x: 0, y: scrollTopRef.current } : undefined, [listing, asking]);
 
   const askExtras = useAskExtras(rows, asking && state === 'connected');
   useEffect(() => subscribeAskRequest(() => setAskReq(askRequestVersion())), []);
@@ -419,8 +458,17 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         ...(sid ? { attentionSessionId: sid } : {}),
       };
     }
+    // An input only its conversation can take: a tap opens that conversation.
+    for (const item of waiting) {
+      if (item.kind !== 'input' || out[item.profile]?.attention) continue;
+      const row = rows.find((r) => r.name === item.profile);
+      if (row) out[item.profile] = { ...out[item.profile], attention: true,
+        ...(canonicalIds(row).includes(item.sessionId) ? {} : { attentionSessionId: item.sessionId }) };
+    }
     return out;
-  }, [chats, inbox.approvals, rows]);
+  }, [chats, inbox.approvals, waiting, rows]);
+  // Blocked tasks wait on the person too, but not in a conversation: they are said, and answered in the inbox tray.
+  const owing = useMemo(() => new Set(waiting.flatMap((item) => item.kind === 'task' && item.profile ? [item.profile] : [])), [waiting]);
 
   const roster = useMemo(() => buildRoster(rows, { folders: local.folders, status, seen: local.seen, filter: 'all' }),
     [rows, local.folders, local.seen, status]);
@@ -445,7 +493,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         role: bot.tag,
         ...look,
         state,
-        line: faceLine(state, bot.attentionText),
+        owes: owing.has(row.name),
+        line: state !== 'wait' && owing.has(row.name) ? STATE_LABEL.wait : faceLine(state, bot.attentionText),
         away: bot.meta.hidden ? true : asking ? false : !botMatchesFilter(bot.meta, activeFilter),
         row: bot.row,
         meta: bot.meta,
@@ -466,7 +515,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       };
     });
     return [...agents, ...groups];
-  }, [rows, botMap, rooms, previews, activeFilter, asking, local.groupPrefs]);
+  }, [rows, botMap, rooms, previews, activeFilter, asking, owing, local.groupPrefs]);
 
   const askCandidates = useMemo<AskCandidate[]>(() => {
     const out: AskCandidate[] = [];
@@ -520,14 +569,6 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const headlineText = headline({
     mates: teamItems, view: teamView, asking, pick: pickedAsk ? { name: pickedAsk.name } : null,
   });
-  const roomWaiting = rooms.reduce((n, r) => n + (previews[r.room_id]?.attention ? 1 : 0), 0);
-  const unread = unreadCount(inbox.items);
-  // Count cards, not agents: two pending requests can belong to the same profile.
-  const liveOnly = rows.filter(({ name }) => {
-    const live = chats[name];
-    return live?.attention && (live.question || !inbox.approvals.some(a => (a.bot || a.profile) === name));
-  }).length;
-  const badge = inbox.approvals.length + liveOnly + roomWaiting + unread;
   const many = rows.length + rooms.length > 9;
   const showPills = hasData && !asking && (many || listing || activeFilter !== 'all');
   const menuRoom = groupMenu.open ? rooms.find((r) => r.room_id === groupMenu.roomId) : undefined;
@@ -551,6 +592,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     }
     return centers;
   }, [listSections, isSectionOpen]);
+  const askCenters = useMemo(() => new Map(askCandidates.map((c, i) => [c.id, (i + 0.5) * ROW_HEIGHT])), [askCandidates]);
 
   const refresh = useCallback(() => {
     if (state !== 'connected') {
@@ -565,7 +607,6 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     ]).finally(() => setRefreshing(false));
   }, [client, refreshing, state, rows]);
 
-  const openInbox = () => navigation.navigate('Main', featureLink(getPrefs().pinnedTabs, 'inbox'));
   const openBot = useCallback((profile: string) => {
     if (!navigation.isFocused()) return;
     const st = status[profile];
@@ -617,9 +658,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
   const startAsk = useCallback(() => {
     askRunRef.current += 1;
-    setListing(false);
-    setRowTargets(null);
-    setHandoffSkipped(false);
+    // In the list the same rows become the recipients.
+    setFlightSkipped(true);
+    askScrollRef.current = 0;
     setMenu({ profile: '', open: false });
     setCreate((c) => ({ ...c, open: false }));
     setGroupMenu({ roomId: '', open: false });
@@ -653,9 +694,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     focused,
     asking,
     dismissed: tipDismissed,
-    inHub,
   });
-  const tabGeom = tabBarGeometry(visibleTabRoutes(prefs.pinnedTabs).length, windowWidth - insets.left - insets.right);
+  const tabGeom = tabBarGeometry(windowWidth - insets.left - insets.right);
   const tipRight = Math.max(14, insets.right + tabGeom.marginHorizontal + tabGeom.padding + tabGeom.requestWidth / 2 - 45);
   const consumeTip = useCallback(() => {
     tipSeen.current = false;
@@ -685,10 +725,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     if (tipSeen.current && !tipDismissed) consumeTip();
   }, [showFirstAskTip, tipDismissed, consumeTip]);
   useEffect(() => {
-    if (inHub) return;
     setFirstAskTipVisible(showFirstAskTip);
     return () => setFirstAskTipVisible(false);
-  }, [inHub, showFirstAskTip]);
+  }, [showFirstAskTip]);
 
   // Skipping the flight is not a cancellation. A pending group RPC owns its draft and event id until it settles.
   const closeAsk = useCallback(() => {
@@ -755,6 +794,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         return;
       }
       const profile = recipient.id;
+      syncRowsRef.current();
       if (askSideActive) {
         const draftId = newDraftId();
         queueQuickSend({ kind: 'draft', profile, draftId }, text, { literal: true });
@@ -775,7 +815,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     rememberSearch(askText);
     const query = askText.trim();
     endAsk();
-    openSearchTarget(navigation, item.target, { query, pinnedTabs: getPrefs().pinnedTabs, inBotsStack: true });
+    openSearchTarget(navigation, item.target, { query, inBotsStack: true });
   }, [askText, endAsk, navigation, rememberSearch]);
 
   const showAllAskResults = useCallback(() => {
@@ -844,7 +884,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     const y = e.nativeEvent.contentOffset.y;
     const moved = Math.abs(y - scrollTopRef.current) > 0.5;
     scrollTopRef.current = y;
-    if (moved && listing && !rowsSnappedRef.current) setHandoffSkipped(true);
+    if (moved && listing && !rowsSnappedRef.current) setFlightSkipped(true);
   }, [listing]);
 
   useEffect(() => {
@@ -854,28 +894,22 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     setRoomStatus('loading');
     setFailedProfiles(null);
     setFilter('all');
-    setListing(false);
     setShowHidden(false);
     setMenu({ profile: '', open: false });
     setCreate({ open: false });
     setGroupMenu({ roomId: '', open: false });
     setRowTargets(null);
     setRowsSnapped(false);
-    setHandoffSkipped(false);
+    setFlightSkipped(true);
     scrollTopRef.current = 0;
-    setRoomAttention(false);
     listRef.current?.scrollTo({ y: 0, animated: false });
     endAsk();
     return () => { askRunRef.current++; };
-  }, [account, setRoomAttention, endAsk, cancelFeed]);
+  }, [account, endAsk, cancelFeed]);
 
   useEffect(() => {
-    if (!inHub) setTabAttention('home', roster.counts.attention > 0 || roomAttention);
-  }, [inHub, roster.counts.attention, roomAttention]);
-
-  useEffect(() => {
-    if (!inHub && rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {});
-  }, [inHub, rows]);
+    if (rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {});
+  }, [rows]);
 
   // Open Team's Ask state when the tab bar's 依頼 is pressed from any tab; close it when this screen blurs.
   // Registered before the room-loading focus effect: test harnesses keep the last focus callback.
@@ -916,13 +950,11 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       setRooms(list);
       if (!list.length) {
         setPreviews({});
-        setRoomAttention(false);
         return;
       }
       const read = await Promise.all(list.map((r) => readPreview(api, r).catch((): PreviewState => ({}))));
       if (active && n === generation) {
         setPreviews(Object.fromEntries(list.map((r, i) => [r.room_id, read[i]])));
-        setRoomAttention(read.some((p) => !!p.attention));
       }
     };
     // Keep first load immediate. On return let the expanded face start shrinking before the room fan-out.
@@ -935,7 +967,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       timer = setTimeout(() => void load(), 500);
     });
     return () => { active = false; clearTimeout(timer); loadRooms.current = async () => {}; off(); };
-  }, [api, client, state, setRoomAttention, account, refreshDelay]));
+  }, [api, client, state, account, refreshDelay]));
 
   useEffect(() => {
     if (!filter.startsWith('folder:')) return;
@@ -947,13 +979,14 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     const next = new Map<string, TeamRowTarget>();
     const viewport = bodySizeRef.current.height;
     if (viewport <= 0) return next;
-    for (const [mateId, center] of rowCenters) {
-      const y = center - scrollTopRef.current;
+    const top = asking ? askScrollRef.current : scrollTopRef.current;
+    for (const [mateId, center] of asking ? askCenters : rowCenters) {
+      const y = center - top;
       if (y < -ROW_HEIGHT / 2 || y > viewport + ROW_HEIGHT / 2) continue;
       next.set(mateId, { x: AVATAR_CENTER_X, y, radius: 24 });
     }
     return next;
-  }, [rowCenters]);
+  }, [asking, askCenters, rowCenters]);
 
   useEffect(() => {
     if (!listing || bodySizeRef.current.height <= 0) {
@@ -962,62 +995,57 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     }
     const next = computeTargets();
     setRowTargets((prev) => (prev && sameTargets(prev, next) ? prev : next));
-  }, [listing, focused, computeTargets, bodySize.height]);
+  }, [listing, focused, computeTargets, bodySize.height, account]);
+  // Back from a conversation: the face shrinks into its row, whatever opened that conversation.
+  useEffect(() => {
+    if (focused && listing && world.mates.some((m) => m.e.x > 0.003)) setFlightSkipped(false);
+  }, [focused, listing, world]);
+  const onRowsSettled = useCallback((settled: boolean) => {
+    setRowsSnapped(settled);
+    if (settled) setFlightSkipped(true);
+  }, []);
 
-  const openListBot = (id: string) => {
-    if (!navigation.isFocused() || !(world.scene instanceof TeamScene)) return;
+  /** Puts the resting bodies where the rows are now, so a conversation grows out of its row. */
+  const syncListRows = () => {
+    if (!(world.scene instanceof TeamScene)) return false;
     const latest = computeTargets();
     world.scene.syncRows(world, latest, bodySizeRef.current);
     setRowTargets(latest);
-    setHandoffSkipped(false);
-    openBot(id);
+    setFlightSkipped(false);
+    return true;
+  };
+  syncRowsRef.current = listing ? syncListRows : () => false;
+  const openListBot = (id: string) => {
+    if (navigation.isFocused() && syncListRows()) openBot(id);
   };
 
-  const toggleList = () => {
-    if (asking) return;
-    setHandoffSkipped(false);
-    if (listing) {
-      setListing(false);
-      setRowTargets(null);
-      return;
-    }
-    setListing(true);
-    setRowTargets(computeTargets());
+  const showView = (view: TeamViewPref) => {
+    if (asking || view === prefs.teamView) return;
+    setFlightSkipped(false);
+    setRowTargets(view === 'list' ? computeTargets() : null);
+    void setTeamView(view).catch(() => {});
   };
+
+  // The recipient found while typing may be further down the list.
+  const askAt = asking && listing && pickedAskId ? askCenters.get(pickedAskId) : undefined;
+  useEffect(() => {
+    if (askAt === undefined) return;
+    const top = askAt - ROW_HEIGHT / 2, view = bodySize.height;
+    if (top < askScrollRef.current) askListRef.current?.scrollTo({ y: Math.max(0, top - 6), animated: true });
+    else if (top + ROW_HEIGHT > askScrollRef.current + view) askListRef.current?.scrollTo({ y: top + ROW_HEIGHT - view + 6, animated: true });
+  }, [askAt, bodySize.height]);
 
   const dateText = dateLabel(now);
-  const back = inHub ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : null;
-  const headerLeft = inHub ? (
-    <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 }}>
-      {back}
-      <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg }}>{dateText}</Text>
-    </View>
-  ) : (
+  const headerLeft = (
     <View style={{ height: 44, justifyContent: 'center' }}>
       <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg }}>{dateText}</Text>
     </View>
   );
-  const inboxLabel = badge > 0 ? `受信トレイ、${badge}件` : '受信トレイ';
   const headerRight = (
-    <View style={{ flexDirection: 'row', gap: 2 }}>
-      <HeaderCircleButton icon={listing ? 'layout-grid-circles' : 'list-filter'}
-        iconSize={listing ? 22 : 21} label={listing ? '全体表示に戻す' : 'リスト表示'}
-        accessibilityState={{ selected: listing, disabled: asking }}
-        onPress={asking ? () => {} : toggleList} />
-      <View>
-        <HeaderCircleButton icon="inbox" iconSize={22} label={inboxLabel} onPress={openInbox} />
-        {badge > 0 ? (
-          <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-            style={{ position: 'absolute', top: -2, right: -2, minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10,
-              backgroundColor: theme.inv, borderWidth: 2, borderColor: theme.bg, alignItems: 'center', justifyContent: 'center' }}>
-            <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 12, lineHeight: 15, color: theme.invfg, ...TABULAR_NUMS }}>
-              {badge > 99 ? '99+' : badge}
-            </Text>
-          </View>
-        ) : null}
-      </View>
+    <View style={{ flexDirection: 'row', gap: 6 }}>
+      <ViewSwitch value={prefs.teamView} disabled={asking} onChange={showView} />
       <View ref={plusRef} collapsable={false}>
-        <HeaderCircleButton icon="plus" variant="inv" iconSize={22} strokeWidth={2.3} label="Agent またはグループを作成"
+        <HeaderCircleButton icon="plus" variant="inv" iconSize={22} strokeWidth={2.3} label="エージェントまたはグループを作成"
           accessibilityState={{ expanded: create.open }} onPress={handleCreatePress} />
       </View>
     </View>
@@ -1039,7 +1067,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     const time = preview?.at ? timeLabel(preview.at, now) : '';
     const stateWord = STATE_LABEL[state] ?? '';
     const title = room.name || 'グループ';
-    const tag = `${members.length} Agent${members.length === 1 ? '' : 's'}`;
+    const tag = `${members.length}人`;
     if (hiddenRow) {
       return (
         <ListRow key={mateId} avatar={<FaceCluster members={members} size={AVATAR_SIZE} />} placeholder={false}
@@ -1056,7 +1084,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     return (
       <ListRow key={mateId} avatar={<FaceCluster members={members} size={AVATAR_SIZE} />} placeholder={placeholder}
         title={title} tag={tag} state={state} preview={line} time={time} sideActive={false}
-        accessibilityLabel={[room.name, 'グループ', `${members.length} Agent`, stateWord, line, time].filter(Boolean).join('、')}
+        accessibilityLabel={[room.name, 'グループ', tag, stateWord, line, time].filter(Boolean).join('、')}
         menuLabel={`${title}のメニュー`}
         onPress={() => openRoom(room.room_id)} onMenu={() => openMenu(mateId)}
         highlighted={groupMenu.open && groupMenu.roomId === room.room_id} />
@@ -1129,8 +1157,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             items={teamItems}
             view={teamView}
             bounds={bodySize}
-            rowTargets={rowTargets}
-            onRowsSettled={setRowsSnapped}
+            rowTargets={listing ? rowTargets ?? NO_ROWS : null}
+            onRowsSettled={onRowsSettled}
             skipHandoff={handoffSkipped}
             asking={asking}
             pickedId={asking ? pickedAskId : null}
@@ -1139,7 +1167,25 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             onMenu={openMenu}
           />
 
-          {listing ? <ScrollView
+          {listing && asking ? (
+            <ScrollView ref={askListRef} style={StyleSheet.absoluteFill} showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
+              onScroll={(e) => { askScrollRef.current = e.nativeEvent.contentOffset.y; }}
+              contentContainerStyle={{ paddingHorizontal: 12 }}>
+              <View accessibilityRole="radiogroup" accessibilityLabel="依頼先">
+                {askCandidates.map((c) => {
+                  const bot = botMap.get(c.id);
+                  const room = c.group ? rooms.find((r) => roomMateId(r.room_id) === c.id) : undefined;
+                  return (
+                    <AskRow key={c.id} name={c.name} role={c.role ?? ''} on={c.id === pickedAskId} onPress={() => handleTeamOpen(c.id)}
+                      avatar={room ? <FaceCluster members={room.members ?? []} size={AVATAR_SIZE} />
+                        : <BotAvatar row={bot?.row} meta={bot?.meta} size={60} box={48} running={connected && bot?.running} />} />
+                  );
+                })}
+              </View>
+            </ScrollView>
+          ) : null}
+          {listing && !asking ? <ScrollView
             ref={listRef}
             contentOffset={listStart}
             style={StyleSheet.absoluteFill}
@@ -1162,7 +1208,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                   {open && section.kind === 'groups' ? section.rooms.map((room) => renderRoomRow(room)) : null}
                   {open && section.kind === 'agents' ? section.bots.map((bot) => {
                     const mateId = bot.row.name;
-                    const state = mateStateForBot(bot);
+                    const base = mateStateForBot(bot);
+                    const state = owing.has(mateId) ? 'wait' : base;
                     const preview = botPreview(bot) || 'まだ会話はありません';
                     const time = timeLabel(bot.lastActive, now);
                     const stateWord = STATE_LABEL[state] ?? '';
@@ -1171,7 +1218,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                     return (
                       <ListRow
                         key={mateId}
-                        avatar={<BotAvatar row={bot.row} meta={bot.meta} size={60} box={48} />}
+                        avatar={<BotAvatar row={bot.row} meta={bot.meta} size={60} box={48} running={connected && bot.running} />}
                         placeholder={placeholder}
                         title={bot.name}
                         tag={bot.tag}
@@ -1201,7 +1248,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             {!listSections.length ? (
               <View style={{ paddingTop: 28, paddingHorizontal: 12, alignItems: 'center', gap: 10 }}>
                 <Text style={{ ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>
-                  {activeFilter === 'all' ? '表示できる Agent がありません' : '該当する Agent がいません'}
+                  {activeFilter === 'all' ? '表示できるエージェントがいません' : '該当するエージェントがいません'}
                 </Text>
                 {activeFilter !== 'all' ? <PillButton label="すべて表示" onPress={() => setFilter('all')} /> : null}
               </View>
@@ -1222,7 +1269,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           ) : null}
 
           {teamView === 'loading' ? (
-            <View accessible accessibilityLabel="Agent 一覧を読み込んでいます"
+            <View accessible accessibilityLabel="エージェントを読み込んでいます"
               style={[StyleSheet.absoluteFill, { backgroundColor: theme.bg, alignItems: 'center', justifyContent: 'center' }]}>
               <Spinner size={20} />
             </View>
@@ -1241,20 +1288,18 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           ) : null}
 
           {noVisibleInTeam && activeFilter !== 'all' ? (
-            <CenterMessage icon="list-filter" title="該当する Agent がいません"
-              body={'絞り込みを解除すると、\nすべての Agent が表示されます。'}
+            <CenterMessage icon="list-filter" title="該当するエージェントがいません"
+              body={'絞り込みを解除すると、\n全員が表示されます。'}
               actionLabel="すべて表示" onAction={() => setFilter('all')} />
           ) : null}
 
           {noVisibleInTeam && activeFilter === 'all' && hiddenCount > 0 ? (
-            <CenterMessage icon="eye-off" title={`非表示の Agent が ${hiddenCount} 人います`}
-              body={'リストの「非表示」から、\nいつでも一覧に戻せます。'}
-              actionLabel="非表示の Agent を表示"
+            <CenterMessage icon="eye-off" title={`${hiddenCount}人を非表示にしています`}
+              body={'一覧の「非表示」から、\nいつでも戻せます。'}
+              actionLabel="非表示を見る"
               onAction={() => {
                 setShowHidden(true);
-                setHandoffSkipped(false);
-                setListing(true);
-                setRowTargets(computeTargets());
+                showView('list');
                 setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
               }} />
           ) : null}
@@ -1312,22 +1357,20 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           <FirstAskTip onPress={openAskFromTip} />
         </View>
       ) : null}
-      {!inHub ? (
-        <FirstPushOfferHost
-          client={client}
-          notify={toast.show}
-          renderFace={(ctx) => {
-            if (ctx.members?.length) return <FaceCluster members={ctx.members} size={84} />;
-            if (ctx.profile) {
-              const row = rows.find((r) => r.name === ctx.profile);
-              return row
-                ? <BotAvatar row={row} meta={readBotMeta(row)} size={84} box={84} />
-                : <BotFace name={ctx.profile} size={84} />;
-            }
-            return null;
-          }}
-        />
-      ) : null}
+      <FirstPushOfferHost
+        client={client}
+        notify={toast.show}
+        renderFace={(ctx) => {
+          if (ctx.members?.length) return <FaceCluster members={ctx.members} size={84} />;
+          if (ctx.profile) {
+            const row = rows.find((r) => r.name === ctx.profile);
+            return row
+              ? <BotAvatar row={row} meta={readBotMeta(row)} size={84} box={84} />
+              : <BotFace name={ctx.profile} size={84} />;
+          }
+          return null;
+        }}
+      />
       {toast.node}
     </View>
   );
