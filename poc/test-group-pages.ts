@@ -146,9 +146,10 @@ mock.module('../src/features/chat/thread/ConversationMessages', () => ({ InkUser
 mock.module('../src/features/chat/thread/FindBar', () => ({ FindBar: 'FindBar' }));
 mock.module('../src/features/chat/thread/Fill', () => ({ Fill: 'Fill' }));
 mock.module('../src/features/chat/thread/pickers', () => ({ deviceIO: { base64: async () => '' }, discard: noop }));
+let flashNote = '';
 mock.module('../src/features/chat/thread/InputBar', () => ({
   FlashNote: 'FlashNote', InputBar: 'InputBar',
-  useFlash: () => ({ note: '', flash: noop }),
+  useFlash: () => ({ note: flashNote, flash: noop }),
   useComposerDraft: () => ({ items: [], preparing: false, menu: false, anchor: undefined, pick, closeMenu: noop, clear: noop, remove: noop }),
 }));
 const reading = { props: {}, onFailed: () => false, awayFromLatest: false, jumpToLatest: mock(noop) };
@@ -575,11 +576,20 @@ assert.equal(groupSubtitle(3), 'グループチャット · 3人');
   assert.equal(jump(), undefined);
   reading.awayFromLatest = true;
   tree = rerender(() => GroupScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
-  const button = findType(JumpToLatest(jump().props), 'Tap');
+  const props = jump().props;
+  const panelBottom = 300;
+  const tight = { ...props, above: 852 - panelBottom - 53, topInset: panelBottom };
+  assert.equal(JumpToLatest(tight), null, 'keyboard and panel leave too little space for the button');
+  assert.ok(JumpToLatest({ ...tight, above: tight.above - 1 }));
+  const button = findType(JumpToLatest(props), 'Tap');
   assert.equal(button.props.accessibilityLabel, '最新へジャンプ');
   assert.equal(button.props.children.props.name, 'arrow-down');
   button.props.onPress();
   assert.equal(reading.jumpToLatest.mock.calls.length, 1);
+  flashNote = '添付できません';
+  tree = rerender(() => GroupScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  assert.equal(jump(), undefined, 'do not cover the notice above the composer');
+  flashNote = '';
 
   // single composer dock remains (one InputBar) and search still opens in that dock
   assert.equal(elements(tree).filter((el) => el.type === 'InputBar').length, 1);

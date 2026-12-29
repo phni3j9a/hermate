@@ -46,7 +46,7 @@ import { useVaultPromptViewer } from '../chat/hooks/useVaultPromptViewer';
 import { vaultPromptStore } from '../chat/logic/vault-prompts';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController, type ChatLivePanelAutoInput } from '../live/ChatLivePanel';
-import { isLiveToolName, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
+import { isLiveToolName, liveDockHeight, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
@@ -2081,8 +2081,9 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
   // is the room under the header (and any live panel / connection pill floating below it).
   const bottomPad = Math.max(8, contentClear - headerBottom);
   const emptyTop = bottomPad;
+  const jumpTop = dockVisible ? panelTop + liveDockHeight(live.botSummary.dockFooter) : contentClear;
   const showJump = reading.awayFromLatest && showHistory && phase === 'ready' && !suppressed && !edit
-    && !selectedTool && !vaultPrompt && !queue.dialog && !draft.dictation && !completions.length
+    && !selectedTool && !vaultPrompt && !queue.dialog && !draft.dictation && !completions.length && !toastNode
     && !live.covered && live.panel?.view !== 'full';
   const retry = () => {
     if (auth.state === 'offline') return void client.reconnect().catch(() => {});
@@ -2338,7 +2339,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         ) : null}
       </View>
 
-      {showJump && <JumpToLatest above={dockBottom + dockH} onPress={reading.jumpToLatest} />}
+      {showJump && <JumpToLatest above={dockBottom + dockH} topInset={jumpTop} onPress={reading.jumpToLatest} />}
 
       {writable && !search && completions.length > 0 ? (
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />

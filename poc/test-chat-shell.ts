@@ -26,13 +26,14 @@ assert.equal(chatScreen.match(/navigate\('BotDetail'/g)?.length, 1, 'one title b
 // Both inverted lists use the measured dock and the shared reading hook, not the live panel's focus flag.
 const groupScreen = readFileSync(new URL('../src/features/groups/GroupScreen.tsx', import.meta.url), 'utf8');
 for (const screen of [chatScreen, groupScreen]) {
-  assert.match(screen, /showJump && <JumpToLatest above=\{dockBottom \+ dockH\} onPress=\{reading\.jumpToLatest\}/);
+  assert.match(screen, /showJump && <JumpToLatest above=\{dockBottom \+ dockH\} .*onPress=\{reading\.jumpToLatest\}/);
   assert.match(screen, /const showJump = reading\.awayFromLatest/);
 }
 const botJump = chatScreen.match(/const showJump = [^;]+/)![0];
 assert.match(chatScreen, /const suppressed = search \|\|/);
 assert.match(botJump, /!suppressed && !edit/);
 assert.doesNotMatch(botJump, /panelShown/, 'focused chats count as panelShown even with no live panel');
+assert.match(chatScreen, /const jumpTop = dockVisible \? panelTop \+ liveDockHeight/);
 
 // Swipe-down curve: body shrinks to 0.3, text/log fades out over 110 dp, release past 105 closes.
 assert.equal(chatSwipeExpansion(0), 1);

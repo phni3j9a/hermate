@@ -112,7 +112,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   }, [search, closeSearch, navigation]);
   const blocked = room && rosterBlocked(room.members);
   const showJump = reading.awayFromLatest && loaded && !search && !picker && !discard && !selectedTool
-    && !draft.menu && !draft.dictating;
+    && !draft.menu && !draft.dictating && !note;
   const actions = (driver?.pending_actions ?? []).map(pendingAction).filter((a) => !!a);
   const pauses = useMemo(() => pausedActions(events, driver?.max_continues ?? 0), [events, driver?.max_continues]);
   const targets = useMemo(() => recipientTargets(room?.members ?? []), [room?.members]);
@@ -439,7 +439,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           </View>
         </View>
       </View>
-      {showJump && <JumpToLatest above={dockBottom + dockH} onPress={reading.jumpToLatest} />}
+      {showJump && <JumpToLatest above={dockBottom + dockH} topInset={layout.headerHeight} onPress={reading.jumpToLatest} />}
       <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, height: layout.headerHeight }}>
         <Tap
           accessibilityRole="button"
