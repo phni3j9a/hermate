@@ -41,6 +41,7 @@ import { AttachMenu } from '../chat/thread/Attachments';
 import { FlashNote, InputBar, useComposerDraft, useFlash } from '../chat/thread/InputBar';
 import { InkUserBubble } from '../chat/thread/ConversationMessages';
 import { FindBar } from '../chat/thread/FindBar';
+import { JumpToLatest } from '../chat/thread/JumpToLatest';
 import {
   CHAT_FACE_HEIGHT, CHAT_NAME_HEIGHT, CHAT_SUB_ROW, CHAT_SUB_TARGET, CHAT_TITLE_HEIGHT, CHAT_TITLE_WIDTH, chatHeaderLayout, findCountLabel,
 } from '../chat/logic/chat-shell';
@@ -110,6 +111,8 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     return () => sub.remove();
   }, [search, closeSearch, navigation]);
   const blocked = room && rosterBlocked(room.members);
+  const showJump = reading.awayFromLatest && loaded && !search && !picker && !discard && !selectedTool
+    && !draft.menu && !draft.dictating && !note;
   const actions = (driver?.pending_actions ?? []).map(pendingAction).filter((a) => !!a);
   const pauses = useMemo(() => pausedActions(events, driver?.max_continues ?? 0), [events, driver?.max_continues]);
   const targets = useMemo(() => recipientTargets(room?.members ?? []), [room?.members]);
@@ -436,6 +439,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           </View>
         </View>
       </View>
+      {showJump && <JumpToLatest above={dockBottom + dockH} topInset={layout.headerHeight} onPress={reading.jumpToLatest} />}
       <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, height: layout.headerHeight }}>
         <Tap
           accessibilityRole="button"
