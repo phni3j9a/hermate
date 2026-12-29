@@ -1,17 +1,27 @@
 // bun poc/test-chat-shell.ts — #229 Phase 5a conversation shell logic: header geometry, swipe-to-back curve,
 // composer action states, find count, sidebar row markers, and the ChatScene world hand-off.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { AgentWorld, ChatScene } from '../src/features/agent-world';
 import {
-  CHAT_HEADER_HEIGHT, CHAT_SWIPE_CLOSE, COMPOSER_ACTION_LABEL, chatHeaderLayout, chatSwipeExpansion, chatSwipeFade,
+  CHAT_HEADER_HEIGHT, CHAT_NAME_HEIGHT, CHAT_SUB_ROW, CHAT_SUB_TARGET, CHAT_SWIPE_CLOSE, CHAT_TITLE_HEIGHT, CHAT_TITLE_WIDTH, COMPOSER_ACTION_LABEL, chatHeaderLayout, chatSwipeExpansion, chatSwipeFade,
   composerActionDisabled, composerActionState, findCountLabel, shouldCloseChatSwipe, sideRowMeta, withAlpha,
 } from '../src/features/chat/logic/chat-shell';
 
 // Header geometry below the safe area (face anchor = safe top + 38, header body = 136).
 const layout = chatHeaderLayout(24);
 assert.equal(CHAT_HEADER_HEIGHT, 136);
-assert.deepEqual(layout, { headerHeight: 160, faceY: 62, faceTop: 26, nameTop: 94, subTop: 126 });
-assert.deepEqual(chatHeaderLayout(-5), { headerHeight: 136, faceY: 38, faceTop: 2, nameTop: 70, subTop: 102 });
+assert.deepEqual(layout, { headerHeight: 160, faceY: 62, faceTop: 26, nameTop: 97, subTop: 123 });
+assert.deepEqual(chatHeaderLayout(-5), { headerHeight: 136, faceY: 38, faceTop: 2, nameTop: 73, subTop: 99 });
+// The face and the name are one target; the context row starts exactly where it ends. Both are at least 48 dp, and the
+// context row's words stay inside the header while only its target reaches past the bottom edge.
+assert.deepEqual([CHAT_TITLE_WIDTH, CHAT_TITLE_HEIGHT, CHAT_SUB_TARGET], [144, 97, 48]);
+assert.equal(layout.nameTop + CHAT_NAME_HEIGHT, layout.faceTop + CHAT_TITLE_HEIGHT);
+assert.equal(layout.subTop, layout.faceTop + CHAT_TITLE_HEIGHT);
+assert.ok(layout.subTop + CHAT_SUB_ROW <= layout.headerHeight);
+const chatScreen = readFileSync(new URL('../src/features/bots/BotChatScreen.tsx', import.meta.url), 'utf8');
+assert.doesNotMatch(chatScreen, /navigate\('Memory'/, 'the face no longer opens Memory; the profile does');
+assert.equal(chatScreen.match(/navigate\('BotDetail'/g)?.length, 1, 'one title button opens the profile');
 
 // Swipe-down curve: body shrinks to 0.3, text/log fades out over 110 dp, release past 105 closes.
 assert.equal(chatSwipeExpansion(0), 1);

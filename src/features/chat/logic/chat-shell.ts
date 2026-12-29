@@ -3,6 +3,14 @@
 
 /** Height of the conversation header below the safe-area top (face + name + context row). */
 export const CHAT_HEADER_HEIGHT = 136;
+/** The header's title button: the face area with the name under it, one target that opens the profile / group detail. */
+export const CHAT_TITLE_WIDTH = 144;
+export const CHAT_FACE_HEIGHT = 71;
+export const CHAT_NAME_HEIGHT = 26;
+export const CHAT_TITLE_HEIGHT = CHAT_FACE_HEIGHT + CHAT_NAME_HEIGHT;
+/** The context row's words sit in the top 32 dp; its touch target reaches 48 dp, past the header's bottom edge. */
+export const CHAT_SUB_ROW = 32;
+export const CHAT_SUB_TARGET = 48;
 /** A downward header drag past this distance goes back (mock `q.dy > 105`). */
 export const CHAT_SWIPE_CLOSE = 105;
 
@@ -11,20 +19,23 @@ export interface ChatHeaderLayout {
   headerHeight: number;
   /** Eye anchor passed to the shared AgentWorld face. */
   faceY: number;
-  /** Tap target for the face / photo (opens Memory). */
+  /** Top of the title button (face + name). */
   faceTop: number;
+  /** Top of the name inside the title button. */
   nameTop: number;
+  /** Top of the context row, directly below the title button. */
   subTop: number;
 }
 
 export function chatHeaderLayout(safeTop: number): ChatHeaderLayout {
   const top = Math.max(0, Number.isFinite(safeTop) ? safeTop : 0);
+  const faceTop = top + 2;
   return {
     headerHeight: top + CHAT_HEADER_HEIGHT,
     faceY: top + 38,
-    faceTop: top + 2,
-    nameTop: top + 70,
-    subTop: top + 102,
+    faceTop,
+    nameTop: faceTop + CHAT_FACE_HEIGHT,
+    subTop: faceTop + CHAT_TITLE_HEIGHT,
   };
 }
 

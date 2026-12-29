@@ -77,8 +77,8 @@ svg { display: block; flex: none; }
 
 /* 会話 */
 #chatTop { position: absolute; z-index: 3; inset: 0 0 auto; height: calc(var(--top) + 136px); touch-action: none; } #b-back { position: absolute; left: 8px; top: calc(var(--top) + 2px); } #b-threads { position: absolute; right: 8px; top: calc(var(--top) + 2px); }
-#b-eye { position: absolute; left: 50%; top: calc(var(--top) + 2px); width: 130px; height: 70px; margin-left: -65px; border-radius: 35px; }
-#who { position: absolute; left: 50%; transform: translateX(-50%); top: calc(var(--top) + 76px); min-height: 48px; padding: 2px 16px; border-radius: 20px; max-width: 78%; text-align: center; line-height: 1.35; transition: opacity .2s; } #who b { display: block; font-size: 18px; font-weight: 800; } #who span { display: block; font-size: 13px; font-weight: 700; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .gulp #who { opacity: 0; }
+#b-eye { position: absolute; left: 50%; top: calc(var(--top) + 2px); width: 144px; height: 97px; margin-left: -72px; border-radius: 32px; transition: transform .3s var(--spring); } #b-eye:active { transform: scale(.94); }
+#who { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); width: max-content; max-width: min(74vw, 288px); padding: 0 14px; font-size: 18px; font-weight: 800; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity .2s; } .gulp #who { opacity: 0; }
 #log { position: absolute; inset: calc(var(--top) + 126px) 0 0; padding: 22px 20px 104px; display: flex; flex-direction: column; gap: 16px; user-select: text; -webkit-user-select: text; -webkit-mask-image: linear-gradient(transparent, #000 22px); mask-image: linear-gradient(transparent, #000 22px); }
 #log > * { flex: none; max-width: 100%; } #log > .in { animation: rise .45s var(--out); } @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
 .a { font-size: 17px; line-height: 1.82; font-weight: 400; } .a p { text-wrap: pretty; } .a p + p { margin-top: .7em; } .a b { font-weight: 800; } .a ul { margin-top: .5em; padding-left: 1.15em; }
