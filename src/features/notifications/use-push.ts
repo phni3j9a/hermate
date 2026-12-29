@@ -79,9 +79,10 @@ function setPaired(next: boolean) {
 export function refreshPushSummary(): void {
   if (!pushEnabled || currentAccount().demo) return;
   const owner = currentAccount();
-  void pushBridge().pushStore.load().then(c => {
+  if (!owner.scope) { setPaired(false); return; }
+  void pushBridge().pushStore.load(owner.scope).then(c => {
     if (owner === currentAccount()) {
-      setPaired(!!c && !!owner.scope && scopeOf(c) === owner.scope && c.profile === PUSH_PROFILE &&
+      setPaired(!!c && scopeOf(c) === owner.scope && c.profile === PUSH_PROFILE &&
         normalizeRelayUrl(c.relayUrl) === RELAY_URL);
     }
   }, () => {});
@@ -184,7 +185,7 @@ export function usePush() {
     setPreview: async (on: boolean) => {
       if (on) await updatePrefs({ pushPreviewEnabled: true });
       if (owner !== currentAccount()) return;
-      await pushBridge().pushNative.setPreviewEnabled(on);
+      await pushBridge().pushNative.setPreviewEnabled(on, owner.scope);
       if (!on) await updatePrefs({ pushPreviewEnabled: false });
     },
   };
@@ -254,14 +255,27 @@ function useEnabledPushLinks(nav: Nav, ready: boolean) {
   const live = useRef({ ready, profiles, state });
   live.current = { ready, profiles, state };
 
-  const open = useCallback((params: PushOpenParams | null) => {
-    if (!params || currentAccount().demo) return;
+  // A tap may outlive its server, including a tap that launches a cold or locked app. Never route
+  // another account's session/request id through the active gateway. Old unscoped links open no detail.
+  const drain = useCallback(async () => {
+    const params = pending.current, owner = currentAccount();
+    if (!params || owner.demo || !live.current.ready || !nav.isReady()) return;
+    if (params.install_id) {
+      if (!owner.scope) return;
+      const creds = await pushBridge().pushStore.load(owner.scope).catch(() => null);
+      if (owner !== currentAccount() || pending.current !== params) return;
+      if (!creds || creds.installId !== params.install_id) { pending.current = null; return; }
+    }
     const { ready: up, profiles: rows, state: s } = live.current;
-    pending.current = params; // the latest tap wins over an older one still waiting
     if (!up || !nav.isReady() || !canGo(params, rows, s)) return;
     pending.current = null;
-    go(nav, params, rows);
+    go(nav, params.install_id || params.kind === 'test' ? params : {}, rows);
   }, [nav]);
+  const open = useCallback((params: PushOpenParams | null) => {
+    if (!params || currentAccount().demo) return;
+    pending.current = params;
+    void drain();
+  }, [drain]);
 
   useEffect(() => {
     void Linking.getInitialURL().then((url) => open(parsePushOpenUrl(url)), () => {});
@@ -277,12 +291,7 @@ function useEnabledPushLinks(nav: Nav, ready: boolean) {
     };
   }, [open]);
 
-  useEffect(() => {
-    if (!ready || !pending.current || !nav.isReady() || !canGo(pending.current, profiles, state)) return;
-    const params = pending.current;
-    pending.current = null;
-    go(nav, params, profiles);
-  }, [ready, nav, profiles, state]);
+  useEffect(() => { void drain(); }, [drain, ready, profiles, state]);
 
   // Once per launch, and when FCM rotates the token: re-register so the relay has the current token and prefs.
   useEffect(() => {

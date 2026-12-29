@@ -1,4 +1,4 @@
-// Notification taps: `hermate://push-open?kind=&profile=&session_id=&request_id=` (built by the app and by the
+// Notification taps: `hermate://push-open?install_id=&kind=&profile=&session_id=&request_id=` (built by the app and by the
 // native HermateFirebaseMessagingService the same way) → a screen. Every value is untrusted: unknown or malformed
 // values are dropped, never navigated with.
 import { canonicalIds } from '../bots/roster';
@@ -7,6 +7,7 @@ import type { ProfileRow } from '../transport/client';
 export const PUSH_OPEN_URL = 'hermate://push-open';
 
 export interface PushOpenParams {
+  install_id?: string;
   kind?: string;
   profile?: string;
   session_id?: string;
@@ -32,6 +33,7 @@ export function inboxOpenOf(params: PushOpenParams): InboxOpen | undefined {
 }
 
 const VALID: Record<keyof PushOpenParams, RegExp> = {
+  install_id: /^[a-f0-9]{64}$/,
   kind: /^[a-z_]{1,32}$/,
   profile: /^[a-z0-9][a-z0-9_-]{0,63}$/, // Hermes' profile id rule (plugin pair_api.py)
   session_id: /^[A-Za-z0-9._:-]{1,256}$/,

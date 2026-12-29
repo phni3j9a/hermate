@@ -200,14 +200,34 @@ const gateway = Bun.serve({
 });
 const origin = `http://127.0.0.1:${gateway.port}`;
 let saved: StoredAuth | null = null;
+let savedKey: string | null = null;
+let onCommit: (() => void) | undefined;
+const secure = new Map<string, string>();
+const seedLegacy = (auth: StoredAuth) => {
+  for (const key of [...secure.keys()]) if (key === 'hermate.connections.v1' || key.startsWith('hermate.auth.')) secure.delete(key);
+  secure.set('hermate.auth.v1', JSON.stringify(auth));
+  saved = parseStoredAuth(JSON.stringify(auth));
+  savedKey = null;
+};
 mock.module('expo-secure-store', () => ({
   async setItemAsync(key: string, json: string) {
-    assert.equal(key, 'hermate.auth.v1');
-    saved = JSON.parse(json);
-    assert.deepEqual(parseStoredAuth(json), saved);
+    if (key.startsWith('hermate.auth.')) {
+      onCommit?.();
+      assert.match(key, /^hermate\.auth\.v2\.[A-Za-z0-9._-]+$/);
+      assert.deepEqual(parseStoredAuth(json), JSON.parse(json));
+      saved = JSON.parse(json);
+      savedKey = key;
+    } else {
+      assert.equal(key, 'hermate.connections.v1');
+      assert(!json.includes('secret'));
+    }
+    secure.set(key, json);
   },
-  async getItemAsync() { return saved && JSON.stringify(saved); },
-  async deleteItemAsync() { saved = null; },
+  async getItemAsync(key: string) { return secure.get(key) ?? null; },
+  async deleteItemAsync(key: string) {
+    secure.delete(key);
+    if (key === savedKey) saved = null;
+  },
 }));
 const { authStore: storage } = await import('../src/storage/auth-store');
 const nativeLogouts: { url: string; init: RequestInit }[] = [];
@@ -386,6 +406,11 @@ try {
   unsubscribe(); delay = undefined;
   assert(!states.includes('connected')); assert.equal(snap().state, 'signed_out'); assert.equal(saved, null);
   assert.equal(nativeLogouts.length, 0, 'cancelled login is not an explicit sign-out');
+  onCommit = () => client.cancelProviderSignIn();
+  await client.signInWithProvider(origin, 'nous');
+  onCommit = undefined;
+  assert.equal(snap().state, 'connected', 'once the non-cancellable secure write starts, finish activating that account');
+  assert.equal((await storage.load())?.username, snap().username);
   loginId = undefined;
   for (badRefresh of [Response.json({ access_token: 'foreign', user_id: 'u2' }),
     Response.json({ access_token: 'foreign', provider: 'other' }), new Response('{'), Response.json({})]) {
@@ -402,7 +427,7 @@ try {
   rejectCurrent = true;
   const beforeMe = rejected;
   await assert.rejects(client.signInWithProvider(origin, 'nous'), { message: 'auth' });
-  assert.equal(rejected, beforeMe + 1); assert.equal(saved, null);
+  assert.equal(rejected, beforeMe + 1); assert.equal(saved?.accessToken, '', 'a failed login preserves the saved (expired) server');
   badRefresh = undefined;
   rejectCurrent = true;
   await client.signInWithProvider(origin, 'nous');
@@ -430,7 +455,7 @@ try {
   rejectCurrent = false;
   providers = [nous, basic, { ...basic, name: 'directory' }];
   const legacy = { ...cookie, origin };
-  saved = parseStoredAuth(JSON.stringify(legacy));
+  seedLegacy(parseStoredAuth(JSON.stringify(legacy))!);
   assert(await client.restoreSession()); assert.equal(scopeOf(snap()), scopeOf(legacy));
   for (const provider of [undefined, 'basic']) {
     await client.signIn(origin, 'alice', 'pw', provider);

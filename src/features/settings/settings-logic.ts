@@ -1,6 +1,7 @@
 // Pure presentation logic for the Settings group (Settings, Server, About and Push): wording derived from the
 // real snapshot / PushStatus, never invented values. No React Native imports, so `bun poc/test-settings-*.ts`
 // can check every state without a device.
+import type { BackendKind } from '../../storage/auth-record';
 import { MIN_SERVER_VERSION } from './app-info';
 
 export type NotifyKey = 'reply' | 'ask' | 'routine';
@@ -47,7 +48,9 @@ export function compareServerVersion(version: string | null | undefined): -1 | 0
   return prerelease ? -1 : 0;
 }
 
-export function serverUpdateNotice(version: string | null | undefined): string | null {
+/** The Hermes Agent version floor does not apply to nanoHermes. */
+export function serverUpdateNotice(version: string | null | undefined, kind?: BackendKind): string | null {
+  if (kind === 'nanohermes') return null;
   return compareServerVersion(version) === -1
     ? `Hermes Agent v${MIN_SERVER_VERSION} 以上への更新をおすすめします。`
     : null;

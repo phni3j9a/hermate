@@ -9,6 +9,7 @@ import { createKanbanApi } from '../../hermes/kanban/kanban-api';
 import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
 import { currentAccount } from '../../storage/account-data';
+import { supportsFeature } from '../backend-features';
 import { MAIN_ATTENTION_KEY, useAttentionNotes } from '../bots/bots-store';
 import { isCanonical } from '../bots/conversation';
 import { loadApps, loadMcp } from '../connectors/use-connectors';
@@ -22,8 +23,9 @@ function storeFor(client: HermesClient, account: string): WaitingStore {
   return waitingStore(client, account, () => {
     const owner = currentAccount(), groups = groupsApi(client), profile = connectorProfile();
     return new WaitingStore(client, {
-      rooms: (last, only) => fetchRoomAsks(groups, last, only),
-      tasks: (last) => fetchBlockedTasks((board) => createKanbanApi(client, { board }), last),
+      rooms: (last, only) => supportsFeature(client.getSnapshot(), 'groups') ? fetchRoomAsks(groups, last, only) : Promise.resolve([]),
+      tasks: (last) => supportsFeature(client.getSnapshot(), 'kanban')
+        ? fetchBlockedTasks((board) => createKanbanApi(client, { board }), last) : Promise.resolve([]),
       links: async () => {
         const [apps, mcp] = await Promise.allSettled([loadApps(client, profile), loadMcp(client, profile)]);
         if (apps.status === 'rejected' && mcp.status === 'rejected') throw apps.reason;

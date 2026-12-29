@@ -7,8 +7,14 @@ import type { ServerRequestHandler } from '../vendor/json-rpc-channel';
 import type { DemoBackend } from '../demo/backend';
 import type { GatewayEvent, GatewayEventName } from '../vendor/json-rpc-gateway';
 import type { CanonicalProfileRow, RuntimeDescribeResult } from '../vendor/gateway-contract.generated';
-import type { StoredAuth } from '../../storage/auth-record';
-export type { StoredAuth } from '../../storage/auth-record';
+import {
+  authScope, isNanoHermesCapability,
+  type ActiveConnection, type BackendKind, type ConnectionPatch, type ConnectionStorage,
+  type SavedConnection, type ServerConnection, type StoredAuth, type UpsertResult,
+} from '../../storage/auth-record';
+export type {
+  AuthStorage, BackendKind, ConnectionPatch, ConnectionStorage, SavedConnection, ServerConnection, StoredAuth,
+} from '../../storage/auth-record';
 import { authorize, nativeTokens, type NativeAuthPlatform } from './native-auth';
 import { type Bearer, GatewaySession, loginSession, validateGatewayOrigin, type SocketTicket } from './session';
 import { GatewayEventHub, JsonRpcGatewayClient } from '../vendor/json-rpc-gateway';
@@ -25,12 +31,6 @@ export const TEST_PROFILE = 'hermate-test';
 
 export type ConnectionState = 'signed_out' | 'connecting' | 'connected' | 'reconnecting' | 'offline' | 'auth_expired';
 
-export interface AuthStorage {
-  load(): Promise<StoredAuth | null>;
-  save(auth: StoredAuth): Promise<void>;
-  clear(): Promise<void>;
-}
-
 /** `GET /api/status` (unauthenticated). */
 export interface ServerStatus {
   version: string;
@@ -38,6 +38,8 @@ export interface ServerStatus {
   authProviders: string[];
   authFlows: string[];
   latencyMs: number;
+  /** Present when the gateway identifies itself as nanoHermes. */
+  backend?: BackendKind;
 }
 
 interface LoginProvider { name: string; displayName: string; }
@@ -53,6 +55,12 @@ export type ProfileRow = CanonicalProfileRow;
 
 export interface HermesSnapshot {
   state: ConnectionState;
+  /** Saved connection id for the trusted active account, if any. */
+  connectionId: string | null;
+  /** Backend kind for the active/restored connection ('hermes' until nanoHermes is identified). */
+  kind: BackendKind;
+  /** Capabilities reported by runtime.describe for the current connection (empty when unknown/offline). */
+  capabilities: string[];
   lastConnectedAt: number | null;
   /** Kept through 'offline' and 'auth_expired' so Offline / SignIn can show and prefill them. */
   origin: string | null;
@@ -74,10 +82,15 @@ export interface HermesSnapshot {
 }
 
 export interface HermesClientOptions {
-  storage: AuthStorage;
+  storage: ConnectionStorage;
   nativeAuth?: NativeAuthPlatform;
   now?: () => number;
-  onSignOut?: () => Promise<void>;
+  /** Legacy active sign-out hook (receives the removed connection's scope when available). */
+  onSignOut?: (scope: string | null) => Promise<void> | void;
+  /** Explicit saved-connection removal (active sign-out or inactive delete); receives only that connection's scope. */
+  onConnectionRemoved?: (scope: string | null) => Promise<void> | void;
+  /** Trusted active local account changed (secure restore incl offline/expired, switch, detach, sign-out, active delete). */
+  onAccountScopeChange?: (scope: string | null) => void | Promise<void>;
   fetchImpl?: typeof fetch;
   /** Defaults to the global WebSocket; nativeAttach is the __DEV__ dev-attach path (see chat.ts). */
   createSocket?: (url: string, protocols: string[], nativeAttach: boolean) => WebSocket;
@@ -93,8 +106,26 @@ export function normalizeOrigin(input: string): string {
   return validateGatewayOrigin(/^\w+:\/\//.test(value) ? value : `https://${value}`).origin;
 }
 
+/** Pure backend identification shared by status and runtime.describe (OR; null means no nanoHermes signal). */
+export function backendKindFrom(input: { backend?: unknown; capabilities?: readonly unknown[] | null }): BackendKind | null {
+  if (input.backend === 'nanohermes') return 'nanohermes';
+  if (Array.isArray(input.capabilities) && input.capabilities.some(isNanoHermesCapability)) return 'nanohermes';
+  return null;
+}
+
+/** UI capability check: is this connection nanoHermes (known even while offline/auth_expired)? */
+export function isNanoHermes(snap: Pick<HermesSnapshot, 'kind'>): boolean {
+  return snap.kind === 'nanohermes';
+}
+
+/** UI capability check against runtime.describe capabilities. */
+export function hasCapability(snap: Pick<HermesSnapshot, 'capabilities'>, capability: string): boolean {
+  return snap.capabilities.includes(capability);
+}
+
 const initial = (): HermesSnapshot => ({
-  state: 'signed_out', lastConnectedAt: null, origin: null, username: null, server: null, runtime: null,
+  state: 'signed_out', connectionId: null, kind: 'hermes', capabilities: [],
+  lastConnectedAt: null, origin: null, username: null, server: null, runtime: null,
   authMode: null, provider: null, issuer: null, subject: null,
   profiles: [], writable: false, devAttach: false, demo: false, error: null,
 });
@@ -289,10 +320,17 @@ export class HermesClient {
   private identity = 0;
   // Retained after exhaustion for foreground recovery, cleared on success or explicit cancellation.
   private retry?: { next: number; timer?: ReturnType<typeof setTimeout> };
-  private storageTail?: Promise<void>;
+  private storageTail?: Promise<unknown>;
+  private rotations = new Map<string, Promise<void>>();
   private readonly fetchImpl: typeof fetch;
+  private readonly connections: ConnectionStorage;
+  /** Trusted saved connection represented by the current snapshot/session. */
+  private connection?: ServerConnection;
+  /** Backend signals for the current identity; both signals are needed before downgrading a saved kind. */
+  private signals?: { origin: string; status?: 'nano' | 'legacy'; runtime?: 'nano' | 'legacy' };
   constructor(private options: HermesClientOptions) {
     this.fetchImpl = withTimeout(options.fetchImpl ?? ((input, init) => fetch(input, init)));
+    this.connections = options.storage;
   }
 
   getSnapshot(): HermesSnapshot { return this.snap; }
@@ -323,12 +361,14 @@ export class HermesClient {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  private update(patch: Partial<HermesSnapshot>) {
+  private update(patch: Partial<HermesSnapshot>, scope?: string | null) {
     this.snap = { ...this.snap, ...patch };
+    // Account listeners (notably Push) must see the new snapshot, and screens must see the new owner.
+    if (scope !== undefined) this.notifyScope(scope);
     for (const listener of this.listeners) listener();
   }
   // Serialize rotations, expiry and deletion even when secure storage is slow.
-  private store(action: () => Promise<void>) {
+  private store<T>(action: () => Promise<T>): Promise<T> {
     const result = (this.storageTail ?? Promise.resolve()).then(action);
     const tail = result.catch(() => {});
     this.storageTail = tail;
@@ -347,6 +387,12 @@ export class HermesClient {
   private reset() {
     this.cancelProviderSignIn();
     this.providerLogin = undefined;
+    const id = this.connection?.id, pending = this.session?.pendingRefresh;
+    if (id && pending) {
+      // A→B need not wait for A, but A→B→A must not replay A's spent refresh token.
+      const settled = pending.catch(() => {}).finally(() => this.rotations.delete(id));
+      this.rotations.set(id, settled);
+    }
     this.identity++;
     const rpc = this.rpc;
     this.rpc = undefined;
@@ -362,16 +408,51 @@ export class HermesClient {
     const { origin, username, provider, issuer } = this.snap;
     return { mode: 'cookie', origin: origin!, username: username!, cookies, ...(provider && issuer && { provider, issuer }) };
   }
-  private sessionOptions() {
+  private notifyScope(scope: string | null) {
+    const notify = this.options.onAccountScopeChange;
+    if (!notify) return;
+    try { void Promise.resolve(notify(scope)).catch(() => {}); } catch { /* Listener errors cannot break transport. */ }
+  }
+  private sessionOptions(state: { connectionId?: string }) {
     const identity = this.identity;
     return { fetchImpl: this.fetchImpl, onCookiesChanged: (cookies: Record<string, string>) => {
-      if (identity === this.identity && this.session) {
-        const auth = this.cookieRecord(cookies);
-        void this.store(() => this.options.storage.save(auth)).catch(() => {
-          if (identity === this.identity) this.update({ error: 'Cookie storage failed' });
-        });
-      }
+      if (!state.connectionId) return;
+      if (identity !== this.identity || !this.session) return;
+      const id = state.connectionId;
+      const auth = this.cookieRecord(cookies);
+      void this.store(async () => {
+        if (identity !== this.identity || state.connectionId !== id) return;
+        const saved = await this.connections.saveAuth(id, auth);
+        if (!saved && identity === this.identity && this.connection?.id === id) throw Error('Connection removed');
+      }).catch(() => {
+        if (identity === this.identity) this.update({ error: 'Cookie storage failed' });
+      });
     } };
+  }
+  private noteBackendSignal(origin: string, source: 'status' | 'runtime', signal: 'nano' | 'legacy', capabilities?: string[]) {
+    if (!this.signals || this.signals.origin !== origin) this.signals = { origin };
+    this.signals[source] = signal;
+    if (this.snap.origin !== origin) return;
+    const kind: BackendKind = this.signals.status === 'nano' || this.signals.runtime === 'nano' ? 'nanohermes'
+      : this.signals.status === 'legacy' && this.signals.runtime === 'legacy' ? 'hermes' : this.snap.kind;
+    const patch: Partial<HermesSnapshot> = {};
+    if (kind !== this.snap.kind) patch.kind = kind;
+    if (capabilities && JSON.stringify(capabilities) !== JSON.stringify(this.snap.capabilities)) patch.capabilities = capabilities;
+    if (Object.keys(patch).length) this.update(patch);
+    if (patch.kind && this.connection && this.connection.kind !== kind) {
+      this.connection = { ...this.connection, kind };
+      this.persistMeta({ kind });
+    }
+  }
+  private persistMeta(patch: ConnectionPatch) {
+    const connection = this.connection;
+    if (!connection) return;
+    const identity = this.identity;
+    void this.store(async () => {
+      if (identity !== this.identity || this.connection?.id !== connection.id) return;
+      const updated = await this.connections.updateConnection(connection.id, patch);
+      if (updated && identity === this.identity && this.connection?.id === updated.id) this.connection = updated;
+    }).catch(() => { /* Metadata is best-effort; the session and other saved servers stay intact. */ });
   }
   private async probe(origin: string, path: '/api/status' | '/api/auth/providers') {
     const controller = new AbortController();
@@ -391,10 +472,15 @@ export class HermesClient {
     origin = normalizeOrigin(origin);
     const identity = this.identity, start = Date.now();
     const data = await this.probe(origin, '/api/status');
-    const server = { version: typeof data.version === 'string' ? data.version : '', authRequired: !!data.auth_required,
+    const statusBackend = backendKindFrom({ backend: data?.backend });
+    const server: ServerStatus = { version: typeof data.version === 'string' ? data.version : '', authRequired: !!data.auth_required,
       authProviders: Array.isArray(data.auth_providers) ? data.auth_providers : [],
-      authFlows: Array.isArray(data.auth_flows) ? data.auth_flows : [], latencyMs: Date.now() - start };
-    if (identity === this.identity && origin === this.snap.origin) this.update({ server });
+      authFlows: Array.isArray(data.auth_flows) ? data.auth_flows : [], latencyMs: Date.now() - start,
+      ...(statusBackend ? { backend: statusBackend } : {}) };
+    if (identity === this.identity && origin === this.snap.origin) {
+      this.update({ server });
+      this.noteBackendSignal(origin, 'status', statusBackend === 'nanohermes' ? 'nano' : 'legacy');
+    }
     return server;
   }
   async getLoginOptions(origin: string): Promise<LoginOptions> {
@@ -441,7 +527,7 @@ export class HermesClient {
       }
     });
   }
-  private async establish(g: number, ticket?: SocketTicket) {
+  private async establish(g: number, ticket?: SocketTicket, beforeConnect?: (time: number) => Promise<void>) {
     this.check(g);
     const rpc = this.rpc!;
     const endpoint = ticket ?? await this.session!.mintWsTicket(this.guard ? { profile: TEST_PROFILE } : undefined);
@@ -451,12 +537,25 @@ export class HermesClient {
     this.check(g);
     const runtime = await rpc.request<RuntimeDescribeResult>('runtime.describe');
     this.check(g);
+    const capabilities = Array.isArray(runtime.capabilities) ? runtime.capabilities.filter((c): c is string => typeof c === 'string') : [];
+    if (this.snap.origin) this.noteBackendSignal(this.snap.origin, 'runtime',
+      backendKindFrom({ capabilities }) === 'nanohermes' ? 'nano' : 'legacy', capabilities);
     const { profiles } = await rpc.request<{ profiles: ProfileRow[] }>('profiles.list', {});
     this.check(g);
     if (rpc.connectionState !== 'open') throw Error('Disconnected');
+    const lastConnectedAt = Date.now();
+    if (beforeConnect) {
+      await beforeConnect(lastConnectedAt);
+      this.check(g);
+      if (rpc.connectionState !== 'open') throw Error('Disconnected');
+    }
     this.retry = undefined;
-    this.update({ state: 'connected', lastConnectedAt: Date.now(), runtime, profiles, error: null,
+    this.update({ state: 'connected', lastConnectedAt, runtime, profiles, error: null,
       writable: !this.guard || runtime.profile_id.endsWith('/profiles/' + TEST_PROFILE) });
+    if (!beforeConnect && this.connection) {
+      this.connection = { ...this.connection, lastConnectedAt };
+      this.persistMeta({ lastConnectedAt });
+    }
   }
   signIn(origin: string, username: string, password: string, provider?: string): Promise<void> {
     return this.login(origin, { mode: 'cookie', username, password, provider });
@@ -470,25 +569,27 @@ export class HermesClient {
   signInWithSessionToken(origin: string, token: string): Promise<void> {
     return this.login(origin, { mode: 'session-token', sessionToken: token });
   }
-  private bearerSession(origin: string, bearer: Bearer) {
+  private bearerSession(origin: string, bearer: Bearer, state?: { connectionId?: string }) {
     const identity = this.identity;
     return new GatewaySession(origin, { now: this.options.now, bearer, nativeLogoutFetch: this.fetchImpl,
       fetchImpl: (url, init) => identity === this.identity ? this.fetchImpl(url, init) : Promise.reject(Error('Cancelled')),
       onRotation: async (tokens, usedRefreshToken) => {
         // /me can itself refresh; persist only after we know the owner.
-        if (identity === this.identity && !this.session) { Object.assign(bearer, tokens); return; }
+        if (identity === this.identity && !state?.connectionId) { Object.assign(bearer, tokens); return; }
+        const id = state?.connectionId;
         await this.store(async () => {
-          // A disposed session may still have spent the stored token.
+          if (!id) return;
           try {
-            const stored = await this.options.storage.load();
+            // Always persist to the connection this session belongs to, never whichever is active now.
+            const stored = await this.connections.loadAuth(id);
             if (stored?.mode !== 'native-bearer' || stored.origin !== origin || stored.refreshToken !== usedRefreshToken ||
                 stored.provider !== tokens.provider || stored.subject !== tokens.subject) return;
-            await this.options.storage.save({ ...stored, ...tokens });
-          }
-          catch {
-            // Never replay a spent refresh token after restart: reuse can revoke the whole session.
-            await this.options.storage.clear().catch(() => {});
-            if (identity === this.identity) this.update({ error: 'Token storage failed' });
+            const saved = await this.connections.saveAuth(id, { ...stored, ...tokens });
+            if (!saved && identity === this.identity && this.connection?.id === id) throw Error('Connection removed');
+          } catch {
+            // Never replay a spent refresh token after restart: clear only this connection, never other saved servers.
+            await this.connections.clearAuth(id).catch(() => {});
+            if (identity === this.identity && this.connection?.id === id) this.update({ error: 'Token storage failed' });
           }
         });
         if (identity !== this.identity) throw Error('cancelled');
@@ -498,6 +599,26 @@ export class HermesClient {
     const { origin, username, issuer, subject, provider } = this.snap;
     return { ...bearer, origin: origin!, username: username!, issuer: issuer!, subject: subject!, provider: provider! };
   }
+  private async persistLogin(g: number, auth: StoredAuth, lastConnectedAt?: number): Promise<UpsertResult> {
+    const signals = this.signals && this.signals.origin === auth.origin ? this.signals : undefined;
+    const kind: BackendKind | undefined = signals
+      ? signals.status === 'nano' || signals.runtime === 'nano' ? 'nanohermes'
+        : signals.status === 'legacy' && signals.runtime === 'legacy' ? 'hermes' : undefined
+      : undefined;
+    const scope = authScope(auth);
+    return this.store(async () => {
+      if (g !== this.generation) throw Error('Cancelled');
+      return this.connections.upsertConnection({
+        origin: auth.origin, username: auth.username, scope,
+        ...(kind ? { kind } : {}),
+        lastConnectedAt,
+      }, { auth, active: true });
+    });
+  }
+  private applyLoginResult(result: UpsertResult): void {
+    this.connection = result.connection;
+    this.update({ connectionId: result.connection.id, kind: result.connection.kind }, result.connection.scope);
+  }
   private async login(origin: string, input:
     | { mode: 'cookie'; username: string; password: string; provider?: string }
     | { mode: 'native-bearer'; provider: string }
@@ -505,7 +626,10 @@ export class HermesClient {
     if (this.demo) return;
     try { origin = normalizeOrigin(origin); } catch { throw Error('unreachable'); }
     if (input.mode === 'native-bearer' && !this.options.nativeAuth) throw Error('unsupported');
+    const previous = this.connection;
     const g = this.reset();
+    this.connection = undefined;
+    this.signals = { origin };
     const controller = input.mode === 'native-bearer' ? new AbortController() : undefined;
     this.providerLogin = controller;
     const check = () => this.check(g);
@@ -515,10 +639,23 @@ export class HermesClient {
       provider: input.mode === 'native-bearer' ? input.provider : null });
     let session: GatewaySession | undefined;
     let authorizeError: string | undefined;
+    const owner: { connectionId?: string } = {};
+    let auth: StoredAuth | undefined;
+    let saving = false;
+    const persist = async (time?: number) => {
+      check();
+      // SecureStore writes cannot be cancelled. Commit is the end of the cancellable browser flow.
+      this.providerLogin = undefined;
+      saving = true;
+      const record = input.mode === 'cookie' ? this.cookieRecord(session!.jar.snapshot()) : auth!;
+      const result = await this.persistLogin(g, record, time);
+      owner.connectionId = result.connection.id;
+      check();
+      this.applyLoginResult(result);
+    };
     try {
-      let auth: StoredAuth;
       if (input.mode === 'cookie') {
-        const login = await loginSession(origin, input.username, input.password, this.sessionOptions(), input.provider);
+        const login = await loginSession(origin, input.username, input.password, this.sessionOptions(owner), input.provider);
         session = login;
         check();
         if (!login.defaultProvider) this.update({ provider: login.provider, issuer: `provider:${login.provider}` });
@@ -546,20 +683,19 @@ export class HermesClient {
         this.update({ username: display, subject: me.user_id, provider, issuer: `provider:${provider}` });
         auth = this.bearerRecord(bearer);
         // Subsequent refreshes must match /me even if the exchange omitted user_id.
-        if (auth.mode === 'native-bearer') session = this.bearerSession(origin, auth);
+        if (auth.mode === 'native-bearer') session = this.bearerSession(origin, auth, owner);
       }
       check();
       this.session = session;
-      await this.store(() => this.options.storage.save(auth));
-      check();
       await this.probeServer(origin).catch(() => {});
       check();
       this.createRpc();
-      await this.establish(g);
-      check();
+      // Do not publish a connected snapshot until storage and the trusted account scope are ready.
+      await this.establish(g, undefined, persist);
     } catch (e) {
       if (g !== this.generation) {
-        if (input.mode === 'cookie' && session !== this.session) void session?.logout().catch(() => {});
+        // Superseded by switch/detach/reset: never delete or log out a connection this attempt already saved.
+        if (input.mode === 'cookie' && !owner.connectionId && session !== this.session) void session?.logout().catch(() => {});
         throw Error('cancelled');
       }
       const status = statusOf(e), message = (e as Error)?.message;
@@ -567,16 +703,18 @@ export class HermesClient {
         // Only the browser step may report these; an RPC error can also say "timeout".
         : authorizeError === 'browser' || authorizeError === 'timeout' ? authorizeError
         : status === 401 || status === 400 || status === 403 || message === 'auth' || message === 'No session cookie' ? 'auth' : 'unreachable';
-      if (this.rpc && input.mode !== 'cookie' && error !== 'cancelled') {
+      if (!saving && this.rpc && input.mode !== 'cookie' && error !== 'cancelled' && auth) {
         // A validated bearer session survives a transient ticket / WS failure.
+        await persist().catch(() => {});
+        if (g !== this.generation) throw Error('cancelled');
+      }
+      if (owner.connectionId && error !== 'cancelled') {
         if (status === 401) await this.expire().catch(() => {});
         else this.retryLater(g);
       } else {
         const cleanup = this.reset();
-        await this.store(async () => {
-          if (input.mode === 'cookie') await session?.logout().catch(() => {});
-          await this.options.storage.clear();
-        }).catch(() => {});
+        this.connection = previous;
+        if (input.mode === 'cookie' && !owner.connectionId) await session?.logout().catch(() => {});
         if (cleanup === this.generation) this.update({ ...initial(), origin, username, error });
       }
       throw Error(error);
@@ -584,42 +722,122 @@ export class HermesClient {
       if (this.providerLogin === controller) this.providerLogin = undefined;
     }
   }
-  async restoreSession(): Promise<boolean> {
-    if (this.demo) return false;
-    const previous = this.snap;
-    const g = this.reset();
-    this.update(initial());
-    await this.storageTail;
-    this.check(g);
-    const auth = await this.options.storage.load();
-    this.check(g);
-    if (!auth) return false;
-    const { origin, username } = auth;
-    const lastConnectedAt = previous.origin === origin && previous.username === username ? previous.lastConnectedAt : null;
-    const expired = auth.mode === 'cookie' ? !Object.keys(auth.cookies).length
-      : auth.mode === 'native-bearer' ? !auth.accessToken : !auth.sessionToken;
-    this.update({ origin, username, lastConnectedAt, authMode: auth.mode, provider: auth.provider ?? null,
-      issuer: auth.issuer ?? null, subject: auth.mode === 'cookie' ? null : auth.subject, state: expired ? 'auth_expired' : 'connecting' });
-    if (expired) return true;
+  private async applyRestore(g: number, loaded: ActiveConnection, previous: HermesSnapshot): Promise<boolean> {
+    const { connection, auth } = loaded;
+    const { origin, username } = connection;
+    const same = previous.connectionId === connection.id ||
+      (previous.connectionId === null && previous.origin === origin && previous.username === username);
+    const lastConnectedAt = same && previous.lastConnectedAt !== null ? previous.lastConnectedAt : connection.lastConnectedAt;
+    this.connection = connection;
+    this.signals = { origin };
+    const expired = !auth || (auth.mode === 'cookie' ? !Object.keys(auth.cookies).length
+      : auth.mode === 'native-bearer' ? !auth.accessToken : !auth.sessionToken);
+    this.update({
+      ...initial(), connectionId: connection.id, kind: connection.kind,
+      origin, username, lastConnectedAt,
+      authMode: auth?.mode ?? null, provider: auth?.provider ?? null, issuer: auth?.issuer ?? null,
+      subject: auth && auth.mode !== 'cookie' ? auth.subject : null,
+      state: expired ? 'auth_expired' : 'connecting',
+    }, connection.scope);
+    if (expired || !auth) return true;
+    const state = { connectionId: connection.id };
     this.session = auth.mode === 'cookie'
-      ? new GatewaySession(origin, { ...this.sessionOptions(), cookies: auth.cookies })
-      : this.bearerSession(origin, { ...auth });
+      ? new GatewaySession(origin, { ...this.sessionOptions(state), cookies: auth.cookies })
+      : this.bearerSession(origin, { ...auth }, state);
     this.createRpc();
     void this.probeServer(origin).catch(() => {});
     await this.attempt(g);
     return true;
   }
+  async restoreSession(): Promise<boolean> {
+    if (this.demo) return false;
+    const previous = this.snap;
+    const g = this.reset();
+    this.connection = undefined;
+    this.signals = undefined;
+    this.update(initial());
+    await this.storageTail;
+    this.check(g);
+    let loaded = await this.connections.loadActiveConnection();
+    this.check(g);
+    if (!loaded) return false;
+    const rotation = this.rotations.get(loaded.connection.id);
+    if (rotation) {
+      await rotation;
+      loaded = await this.connections.loadActiveConnection();
+      this.check(g);
+      if (!loaded) return false;
+    }
+    return this.applyRestore(g, loaded, previous);
+  }
+  /** Switch to a saved connection via the normal restore lifecycle (no logout/purge of any server). */
+  async switchConnection(id: string): Promise<boolean> {
+    if (this.demo) return false;
+    const identity = this.identity;
+    const rotation = this.rotations.get(id) ?? (id === this.connection?.id ? this.session?.pendingRefresh : undefined);
+    // Rotation persists on the storage queue, so wait outside that queue.
+    if (rotation) await rotation.catch(() => {});
+    // Keep the current session usable if the requested record is missing or SecureStore fails.
+    const loaded = await this.store(async () => {
+      if (identity !== this.identity) return null;
+      return this.connections.activateConnection(id);
+    });
+    if (identity !== this.identity || !loaded) return false;
+    return this.applyRestore(this.reset(), loaded, this.snap);
+  }
+  /** Return to the sign-in form without logging out any saved server. */
+  async beginAddConnection(): Promise<void> {
+    if (this.demo) return;
+    const identity = this.identity;
+    await this.store(async () => {
+      if (identity === this.identity) await this.connections.activateConnection(null);
+    });
+    if (identity !== this.identity) return;
+    this.reset();
+    this.connection = undefined;
+    this.signals = undefined;
+    this.update(initial(), null);
+  }
+  async listConnections(): Promise<SavedConnection[]> {
+    if (this.demo) return [];
+    const index = await this.store(() => this.connections.loadConnections());
+    return index.connections.map(connection => ({ ...connection, active: connection.id === index.activeConnectionId }));
+  }
+  private removeSaved(id: string) {
+    return this.store(async () => {
+      const removed = await this.connections.removeConnection(id);
+      if (!removed) return false;
+      await this.options.onConnectionRemoved?.(removed.scope);
+      return true;
+    });
+  }
+  async deleteConnection(id: string): Promise<boolean> {
+    if (this.demo) return false;
+    if (id !== this.connection?.id) return this.removeSaved(id);
+    await this.signOut();
+    return true;
+  }
   private async expire() {
-    const { origin, username, authMode, provider, issuer, subject, lastConnectedAt } = this.snap;
+    const { origin, username, authMode, provider, issuer, subject, lastConnectedAt, connectionId, kind, capabilities } = this.snap;
+    const connection = this.connection;
     const auth: StoredAuth = authMode === 'native-bearer'
       ? this.bearerRecord({ mode: authMode, provider: provider!, accessToken: '', refreshToken: '', expiresAt: 0 })
       : authMode === 'session-token' ? this.bearerRecord({ mode: authMode, sessionToken: '' })
       : this.cookieRecord({});
     this.reset();
-    const saved = this.store(() => this.options.storage.save(auth).catch(() => this.options.storage.clear()));
-    this.update({ ...initial(), origin, username, authMode, provider, issuer, subject, lastConnectedAt,
+    this.update({ ...initial(), connectionId: connectionId ?? connection?.id ?? null, kind: connection?.kind ?? kind,
+      capabilities, origin, username, authMode, provider, issuer, subject, lastConnectedAt,
       state: 'auth_expired', error: 'Session expired' });
-    await saved;
+    const id = connection?.id ?? connectionId;
+    if (!id) return;
+    await this.store(async () => {
+      try {
+        const saved = await this.connections.saveAuth(id, auth);
+        if (!saved) await this.connections.clearAuth(id).catch(() => {});
+      } catch {
+        await this.connections.clearAuth(id).catch(() => {});
+      }
+    });
   }
   private async attempt(g: number) {
     try { await this.establish(g); }
@@ -645,7 +863,9 @@ export class HermesClient {
     if (this.demo) return;
     if (typeof __DEV__ === 'undefined' || !__DEV__) throw Error('Dev attach unavailable');
     const g = this.reset();
-    this.update({ ...initial(), state: 'connecting', devAttach: true });
+    this.connection = undefined;
+    this.signals = undefined;
+    this.update({ ...initial(), state: 'connecting', devAttach: true }, null);
     this.createRpc();
     try { await this.establish(g, { ...ticket, nativeAttach: true }); }
     catch {
@@ -677,14 +897,17 @@ export class HermesClient {
   }
   async signOut(): Promise<void> {
     if (this.demo) return this.stopDemo();
+    const target = this.connection;
     // Serialize the outgoing credentials before reset. Only cookie logout needs to finish clearing its jar.
     const logout = this.session?.logout().catch(() => {});
     const cookieLogout = this.snap.authMode === 'cookie' ? logout : undefined;
     this.reset();
-    this.update(initial());
-    // Invalidate local work immediately, even when logout is offline or a new sign-in follows.
-    const cleanup = this.options.onSignOut?.().catch(() => {});
-    await Promise.all([cleanup, cookieLogout, this.store(() => this.options.storage.clear())]);
+    this.connection = undefined;
+    this.signals = undefined;
+    // Pin deletion to the outgoing identity and queue it before any listener can start a new sign-in.
+    const removal = target ? this.removeSaved(target.id) : undefined;
+    this.update(initial(), null);
+    await Promise.all([removal, cookieLogout, this.options.onSignOut?.(target?.scope ?? null)]);
   }
   async ping(): Promise<ServerStatus> {
     if (!this.snap.origin) throw Error('No gateway');
@@ -772,6 +995,8 @@ export class HermesClient {
   dispose(): void {
     this.stopDemo();
     this.reset();
+    this.connection = undefined;
+    this.signals = undefined;
     this.update(initial());
   }
 }

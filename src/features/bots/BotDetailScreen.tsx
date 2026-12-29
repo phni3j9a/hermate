@@ -24,6 +24,7 @@ import { pushEnabled } from '../../config/release';
 import { agentSurface, fontStyle, useTheme } from '../../theme';
 import type { MateState, Region } from '../agent-world';
 import { useAgentWorld, useAgentWorldFocus, WorldSceneLayer } from '../agent-world/react';
+import { supportsFeature } from '../backend-features';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { getProfileReasoning, setProfileReasoning } from '../chat/logic/api';
 import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
@@ -86,6 +87,8 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const top = useHeaderPad(64);
   const client = useHermesClient();
   const auth = useAuthState();
+  const kanbanSupported = supportsFeature(auth, 'kanban');
+  const displaySupported = supportsFeature(auth, 'display');
   const rows = useProfiles();
   const bot = useBot(profile);
   const local = useBotsLocal();
@@ -211,7 +214,8 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
       }).catch(() => {});
     const n = effortSeq.current;
     getProfileReasoning(client, profile, liveBotSession.get(profile)).then((v) => { if (live && n === effortSeq.current) setEffort(v); }, () => {});
-    displayStatus(client, profile).then((s) => { if (live) setRunning(s.running); }).catch(() => {});
+    if (displaySupported) displayStatus(client, profile).then((s) => { if (live) setRunning(s.running); }).catch(() => {});
+    else setRunning(false);
     fetchMemoryGraph(client, profile).then((graph) => {
       if (!live) return;
       memoryGraphRef.current = graph;
@@ -226,21 +230,23 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
       setKanbanCount(null);
     } else {
       fetchRoutines(client, profile).then((jobs) => { if (live) setRoutines(jobs.length); }, () => { if (live) setRoutines(null); });
-      // The board's `/assignees` counts give this Agent's open (non-archived, non-done) tasks cheaply;
-      // unsupported / failed reads just hide the count.
-      const kanban = createKanbanApi(client, { board: '' });
-      kanban.fetchAssignees().then((list) => {
-        if (!live) return;
-        const row = list.find((a) => a.name === profile);
-        setKanbanCount(row ? openTaskCount(row.counts) : 0);
-      }, () => { if (live) setKanbanCount(null); }).finally(() => kanban.dispose());
+      if (kanbanSupported) {
+        // The board's `/assignees` counts give this Agent's open (non-archived, non-done) tasks cheaply;
+        // unsupported / failed reads just hide the count.
+        const kanban = createKanbanApi(client, { board: '' });
+        kanban.fetchAssignees().then((list) => {
+          if (!live) return;
+          const row = list.find((a) => a.name === profile);
+          setKanbanCount(row ? openTaskCount(row.counts) : 0);
+        }, () => { if (live) setKanbanCount(null); }).finally(() => kanban.dispose());
+      } else setKanbanCount(null);
     }
     return () => {
       live = false;
       focusedRef.current = false;
       setShareTarget(null);
     };
-  }, [client, profile]));
+  }, [client, profile, displaySupported, kanbanSupported]));
 
   const flag = (key: Flag) => pending[key] ?? !!bot.meta[key];
   const flip = (key: Flag) => (on: boolean) => {
@@ -461,7 +467,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
               onPress={() => navigation.popTo('Main', homeLink({ screen: 'BotChat', params: { profile } }))} />
             <QuickAction icon="face" label="外見" onPress={() => navigation.navigate('Avatar', { profile })} />
             <QuickAction icon="star" label="記憶" onPress={() => navigation.navigate('Memory', { profile })} />
-            <QuickAction icon="monitor" label="画面" onPress={() => navigation.navigate('Computer', { profile })} />
+            {displaySupported ? <QuickAction icon="monitor" label="画面" onPress={() => navigation.navigate('Computer', { profile })} /> : null}
           </View>
 
           <PaperHeading>思考と記憶</PaperHeading>
@@ -486,8 +492,8 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <PaperHeading>タスク</PaperHeading>
           <CardRow paper first icon="calendar-clock" label="ルーティン" value={routines != null ? `${routines}件` : undefined}
             onPress={() => navigation.navigate('Routines', { profile })} />
-          <CardRow paper icon="board" label="担当タスク" value={kanbanCount != null ? `${kanbanCount}件` : undefined}
-            onPress={() => navigation.navigate('Kanban', { profile, assignee: profile })} />
+          {kanbanSupported ? <CardRow paper icon="board" label="担当タスク" value={kanbanCount != null ? `${kanbanCount}件` : undefined}
+            onPress={() => navigation.navigate('Kanban', { profile, assignee: profile })} /> : null}
 
           <PaperHeading>表示と通知</PaperHeading>
           <CardRow paper first icon="bell" label="返信や承認を通知" toggle={{ value: notifyValue, onChange: setNotification }} disabled={!canWrite} />

@@ -60,6 +60,7 @@ class HermateFirebaseMessagingService : ExpoFirebaseMessagingService() {
     val title = preview.text("title") ?: "Hermate"
     val body = preview.text("body") ?: if (kind == "test") "テスト通知が届きました" else "新しい動きがあります"
     val uri = Uri.Builder().scheme("hermate").authority("push-open").apply {
+      data["install_id"]?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }?.let { appendQueryParameter("install_id", it) }
       kind?.let { appendQueryParameter("kind", it) }
       profile?.let { appendQueryParameter("profile", it) }
       (hermes.text("session_id")?.takeIf(idPattern::matches) ?: data["session_id"]?.takeIf(idPattern::matches))

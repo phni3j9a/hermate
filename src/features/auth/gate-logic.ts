@@ -2,6 +2,8 @@
 // offline states with real connection data, and the lock-screen ground. No React Native imports.
 import { agentColor, mix } from '../../theme/tokens';
 import { normalizeOrigin, type ConnectionState, type LoginOptions } from '../../hermes/transport/client';
+import type { BackendKind } from '../../storage/auth-record';
+import { serverBackendName } from '../backend-features';
 import { clock, dayDiff } from '../../hermes/routines/routine-format';
 import { hostOf } from '../connection';
 import type { Region } from '../agent-world/types';
@@ -40,9 +42,9 @@ export function signInSlabTop(height: number, keyboard: number, insetTop: number
 export interface GateNoticeCopy { tone: 'warn'; text: string }
 
 /** A successful probe can recommend an update without becoming a URL error. */
-export function urlNotice(stage: UrlStage, version?: string): GateNoticeCopy | null {
+export function urlNotice(stage: UrlStage, version?: string, kind?: BackendKind): GateNoticeCopy | null {
   if (stage === 'up') {
-    const text = serverUpdateNotice(version);
+    const text = serverUpdateNotice(version, kind);
     return text ? { tone: 'warn', text } : null;
   }
   if (stage === 'http') {
@@ -70,10 +72,10 @@ export function isUrlErrorStage(stage: UrlStage): boolean {
   return stage === 'http' || stage === 'path' || stage === 'down';
 }
 
-/** `Hermes Agent <real version>・接続できます` from the live /api/status result. */
-export function serverOptionsLine(options: Pick<LoginOptions, 'server'>): string {
+/** `<Hermes Agent / nanoHermes> <real version>・接続できます` from the live /api/status result. */
+export function serverOptionsLine(options: Pick<LoginOptions, 'server'>, fallbackKind?: BackendKind): string {
   const version = options.server.version?.trim();
-  return version ? `Hermes Agent ${version}・接続できます` : '接続できます';
+  return version ? `${serverBackendName(options.server.backend ?? fallbackKind)} ${version}・接続できます` : '接続できます';
 }
 
 /** Smile on the transition into a reachable server (not on every down-retry frame). */

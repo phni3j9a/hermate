@@ -1,23 +1,27 @@
 import { normalizeOrigin, type ConnectionState } from '../../hermes/transport/client';
 import { MIN_SERVER_VERSION } from '../settings/app-info';
 
-export function shouldShowOnboarding({ state, origin, onboardingSeen, prefsLoaded }: {
+export interface OnboardingInput {
   state: ConnectionState;
   origin: string | null;
   onboardingSeen: boolean;
   prefsLoaded: boolean;
-}): boolean {
-  return prefsLoaded && state === 'signed_out' && !origin && !onboardingSeen;
+  /** 別のサーバーを追加: always open the sign-in form, never onboarding or welcome. */
+  addingServer?: boolean;
+}
+
+export function shouldShowOnboarding({ state, origin, onboardingSeen, prefsLoaded, addingServer }: OnboardingInput): boolean {
+  return !addingServer && prefsLoaded && state === 'signed_out' && !origin && !onboardingSeen;
 }
 
 /** Revisit (onboarding already seen): Welcome leads, while an expired session keeps its direct sign-in. */
-export function shouldShowWelcomeRevisit({ state, origin, onboardingSeen, prefsLoaded }: {
-  state: ConnectionState;
-  origin: string | null;
-  onboardingSeen: boolean;
-  prefsLoaded: boolean;
-}): boolean {
-  return prefsLoaded && state === 'signed_out' && !origin && onboardingSeen;
+export function shouldShowWelcomeRevisit({ state, origin, onboardingSeen, prefsLoaded, addingServer }: OnboardingInput): boolean {
+  return !addingServer && prefsLoaded && state === 'signed_out' && !origin && onboardingSeen;
+}
+
+/** Which first auth screen to mount whenever the auth gate is (re)entered. */
+export function authEntry(input: OnboardingInput): 'intro' | 'welcome' | 'signin' {
+  return shouldShowOnboarding(input) ? 'intro' : shouldShowWelcomeRevisit(input) ? 'welcome' : 'signin';
 }
 
 export type Entry = 'intro' | 'welcome' | 'signin' | 'pending' | 'ready' | 'main';
