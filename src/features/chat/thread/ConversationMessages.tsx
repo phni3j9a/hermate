@@ -18,7 +18,7 @@ import { BotAvatar } from '../../bots/BotAvatar';
 import { BotIcon } from '../../bots/bot-icons';
 import { steadyStatus } from '../../bots/live-status';
 import { timeLabel } from '../../../hermes/bots/roster';
-import { turnText } from '../../bots/turn-text';
+import { turnText, botWarningText } from '../../bots/turn-text';
 import { ChatIcon } from '../parts';
 import { MessageAttachments } from './Attachments';
 import { Fill } from './Fill';
@@ -237,6 +237,7 @@ export function ConversationBotTurn({ item, who, profile, sessionId, previewSess
   const { theme } = useTheme();
   const { width: winW } = useWindowDimensions();
   const { answer, answerHit, progress } = turnText(item, highlightQuery);
+  const warning = botWarningText(item);
   const title = item.routine?.title;
   const hasContent = !!(item.text || title);
   const liveStatus = item.live && item.status ? item.status : undefined;
@@ -305,6 +306,14 @@ export function ConversationBotTurn({ item, who, profile, sessionId, previewSess
           onLayout={onStreamGaze ? updateGaze : undefined}>
           {answerHit ? <Fill radius={8} color={theme.blue_t} /> : null}
           <AssistantText text={answer} complete={!item.live} profile={profile} sessionId={sessionId} />
+        </View>
+      ) : null}
+      {warning ? (
+        <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 2 }}>
+          <View style={{ paddingTop: 2 }}>
+            <ChatIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.yellow} />
+          </View>
+          <Text selectable style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>{warning}</Text>
         </View>
       ) : null}
       {liveStatus ? (

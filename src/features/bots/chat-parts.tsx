@@ -14,7 +14,7 @@ import type { BotMeta } from '../../hermes/bots/bot-meta';
 import type { ChatItem } from '../../hermes/bots/canonical-chat';
 import { timeLabel } from '../../hermes/bots/roster';
 import type { ProfileRow } from '../../hermes/transport/client';
-import type { CanonicalPendingPrompt } from '../../hermes/vendor/gateway-contract.generated';
+import type { ApprovalPrompt } from '../approvals/approval-card';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { openPreviewCard } from '../browser/bridge';
 import { browserStore } from '../browser/store';
@@ -28,7 +28,7 @@ import { turnText } from './turn-text';
 const previewTap = { open: openPreviewCard, show: (sessionId: string) => browserStore.show(sessionId) };
 
 export type BotItem = Extract<ChatItem, { kind: 'bot' }>;
-export type Prompt = CanonicalPendingPrompt;
+export type Prompt = ApprovalPrompt;
 export interface Who { row?: ProfileRow; meta: BotMeta; name: string }
 
 export function DayMark({ label }: { label: string }) {
@@ -70,13 +70,15 @@ export const UserBubble = memo(function UserBubble({ text, attachments, highligh
   );
 });
 
-/** An internal notification (a background process finished…): a quiet line, never a bubble. */
-export function Notice({ text }: { text: string }) {
+/** An internal notification (a background process finished…): a quiet line, never a bubble.
+ *  `warn`: a kept message.complete warning, announced as an alert. */
+export function Notice({ text, warn }: { text: string; warn?: boolean }) {
   const { theme } = useTheme();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-      <BotIcon name="info" size={14} strokeWidth={2.2} color={theme.fg2} />
-      <Text numberOfLines={3} style={{ ...fontStyle(), flexShrink: 1, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{text}</Text>
+    <View accessibilityRole={warn ? 'alert' : undefined} accessibilityLiveRegion={warn ? 'polite' : undefined}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <BotIcon name={warn ? 'circle-alert' : 'info'} size={14} strokeWidth={2.2} color={warn ? theme.warn : theme.fg2} />
+      <Text numberOfLines={warn ? undefined : 3} style={{ ...fontStyle(), flexShrink: 1, fontSize: 13, lineHeight: 20, color: warn ? theme.fg : theme.fg2 }}>{text}</Text>
     </View>
   );
 }

@@ -122,7 +122,8 @@ export const AUDIO_TRANSCRIBE_PATH = '/api/audio/transcribe';
 export const CONFIG_PATH = '/api/config';
 /** A profile's SOUL.md (`GET` reads, `PUT` saves); no query string. */
 const SOUL_WRITE_PATH = `/api/profiles/${TEST_PROFILE}/soul`;
-/** A skill's SKILL.md (`GET` reads, `PUT` saves); the profile travels in `?profile=` (or `body.profile`). */
+/** A skill's SKILL.md (`GET` reads, `PUT` saves); the profile travels in `?profile=` (or `body.profile`), and a
+ *  same-named skill's directory path from `GET /api/skills` travels in GET's `?path=` / PUT's body `path`. */
 const SKILL_CONTENT_WRITE_PATH = '/api/skills/content';
 /** A memory entry (`GET` reads, `PUT` saves); the profile travels in `?profile=` and the body. */
 const LEARNING_NODE_PATH = '/api/learning/node';
@@ -133,17 +134,29 @@ const bodyNamesNoProfile = (body: unknown) => {
     return !!v && typeof v === 'object' && !Array.isArray(v) && !('profile' in v);
   } catch { return false; }
 };
-// A SKILL.md save: `{name, content}` strings, optionally `profile: <TEST_PROFILE>`; no other keys.
-// Returns the profile named in the body (only when it is TEST_PROFILE), else null.
-const skillContentBody = (body: unknown): { profile?: string } | null => {
+// The selected profiles.list row, not a client-supplied path suffix, anchors a catalog directory.
+const isTestProfileSkillDirectory = (path: unknown, root?: string): boolean => {
+  if (typeof path !== 'string' || !root || path.includes('\0')) return false;
+  const win = /^[A-Za-z]:[\\/]/.test(root);
+  if (!win && (!root.startsWith('/') || path.includes('\\'))) return false;
+  const normalize = (p: string) => win ? p.replace(/\\/g, '/').toLowerCase() : p;
+  const dir = normalize(path);
+  if (!dir.startsWith(`${normalize(root)}/skills/`)) return false;
+  const parts = dir.slice(win ? 3 : 1).split('/');
+  return parts.every(part => !!part && part !== '.' && part !== '..' && !(win && /[:]|[. ]$/.test(part)));
+};
+// A SKILL.md save: `{name, content}` strings, optionally `profile: <TEST_PROFILE>` and `path` naming a directory
+// under TEST_PROFILE's skills tree; no other keys. Returns the body profile (only when TEST_PROFILE) or null on invalid input.
+const skillContentBody = (body: unknown, profileRoot?: string): { profile?: string } | null => {
   try {
     const v: unknown = typeof body === 'string' ? JSON.parse(body) : null;
     if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
     const rec = v as Record<string, unknown>;
     if (typeof rec.name !== 'string' || typeof rec.content !== 'string') return null;
-    if (!Object.keys(rec).every((k) => k === 'name' || k === 'content' || k === 'profile')) return null;
+    if (!Object.keys(rec).every((k) => k === 'name' || k === 'content' || k === 'profile' || k === 'path')) return null;
     if ('profile' in rec && rec.profile !== TEST_PROFILE) return null;
-    return { profile: rec.profile === TEST_PROFILE ? TEST_PROFILE : undefined };
+    if ('path' in rec && !isTestProfileSkillDirectory(rec.path, profileRoot)) return null;
+    return { profile: rec.profile as string | undefined };
   } catch { return null; }
 };
 // A memory entry save: `{id, content}` strings, optionally `profile: <TEST_PROFILE>`; no other keys.
@@ -199,8 +212,10 @@ export function cronJobOfWrite(path: string): string | null {
  * - PUT of `CONFIG_PATH?profile=<TEST_PROFILE>` with a JSON object body that names no `profile`
  * - PUT of `/api/profiles/<TEST_PROFILE>/soul` with no query and a `{"content": "<string>"}` JSON object body only
  * - PUT of `/api/skills/content` with a `{"name": "<string>", "content": "<string>"}` JSON body (optionally
- *   `profile: <TEST_PROFILE>`) and either `?profile=<TEST_PROFILE>` or that body profile naming `<TEST_PROFILE>`;
- *   any other query key, body key or profile is refused (Hermes prefers `body.profile` over `?profile=`).
+ *   `profile: <TEST_PROFILE>` and/or `path` naming a directory under `profiles/<TEST_PROFILE>/skills`) and either
+ *   `?profile=<TEST_PROFILE>` or that body profile naming `<TEST_PROFILE>`; any other query key, body key, profile,
+ *   or path outside the selected profile (arbitrary, other profile, traversal, relative) is refused
+ *   (Hermes prefers `body.profile` over `?profile=`).
  *   shortcut: the gateway resolves the name (incl. `skills.external_dirs` and symlinks) and the client cannot see the
  *   real file; keep the test profile free of external dirs/linked skills (create-test-profile uses `no_skills`).
  * - PUT of `/api/learning/node` with a `{"id": "<string>", "content": "<string>"}` JSON body (optionally
@@ -213,7 +228,7 @@ export function cronJobOfWrite(path: string): string | null {
  *   `/trigger` and `/cancel` (requestHttp also proves the test store holds `<id>`: Hermes takes `?profile=` as a hint)
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.
  */
-export function isTestHttpWrite(path: string, method: string, body?: unknown): boolean {
+export function isTestHttpWrite(path: string, method: string, body?: unknown, profileRoot?: string): boolean {
   const m = method.toUpperCase();
   if (path.includes('#')) return false;
   const [route, query, ...rest] = path.split('?');
@@ -222,7 +237,7 @@ export function isTestHttpWrite(path: string, method: string, body?: unknown): b
     if (m !== 'PUT' || rest.length) return false;
     const q = query === undefined ? undefined : query === 'profile=' + TEST_PROFILE ? TEST_PROFILE : null;
     if (q === null) return false;
-    const bodyProfile = skillContentBody(body);
+    const bodyProfile = skillContentBody(body, profileRoot);
     if (!bodyProfile) return false;
     return bodyProfile.profile === TEST_PROFILE || q === TEST_PROFILE;
   }
@@ -685,7 +700,8 @@ export class HermesClient {
     // (e.g. /api/profiles/<name>), so only routes whose whole target is checked here are sent (isTestHttpWrite).
     const method = init?.method ?? 'GET';
     if (this.guard && !['GET', 'HEAD'].includes(method.toUpperCase())) {
-      if (!isTestHttpWrite(path, method, init?.body)) throw Error('Test authority required');
+      if (!isTestHttpWrite(path, method, init?.body, this.snap.profiles.find(row => row.name === TEST_PROFILE)?.path))
+        throw Error('Test authority required');
       // Hermes acts on whichever store holds the id when the named one does not, so the test store must hold it
       const job = cronJobOfWrite(path);
       const held = job && await this.requestJson<unknown>(`/api/cron/jobs?profile=${TEST_PROFILE}`);

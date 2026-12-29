@@ -5,6 +5,7 @@ import type { ProfilesConfigureResult, ProfilesSetAssetResult } from '../../herm
 import {
   BOT_META_KEY, BotMetaError, type BotMeta, botProfileIdentity, displayName, PROFILE_NAME_PROBLEMS, profileNameProblem, readBotMeta, saveBotMeta,
 } from '../../hermes/bots/bot-meta';
+import { deleteProfileViaHttp, type ProfileDeleteOutcome } from '../../hermes/bots/profile-delete';
 import { GuardError } from './guard-message';
 import { invalidateAvatar } from './use-bot';
 
@@ -60,11 +61,13 @@ export function useBotActions() {
         }
         throw Error('No free profile name');
       },
-      async deleteBot(profile: string) {
+      async deleteBot(profile: string): Promise<ProfileDeleteOutcome> {
         if (TEST_PROFILE_ONLY) throw new GuardError('delete');
-        const response = await client.requestHttp('/api/profiles/'+encodeURIComponent(profile), { method: 'DELETE' });
-        if (!response.ok) throw Error('Delete failed');
-        invalidateAvatar(profile); await listProfiles();
+        const outcome = await deleteProfileViaHttp(client, profile);
+        invalidateAvatar(profile);
+        // A failed roster refresh must not turn a completed DELETE into a retry (or hide its recovery command).
+        await listProfiles().catch(() => undefined);
+        return outcome;
       },
       async setAvatar(profile: string, dataUrl: string | null) {
         const res = await client.writeRpc<ProfilesSetAssetResult>('profiles.set_asset', { name: profile, asset: 'avatar', ...(dataUrl === null ? { clear: true } : { data: dataUrl }) });

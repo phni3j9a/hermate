@@ -157,6 +157,12 @@ await setMcpApiKey(client, 'local', 'tok', undefined, ' SERVICE_TOKEN ');
 assert.deepEqual(last().params, { name: 'local', value: 'tok', env_var: 'SERVICE_TOKEN', profile: DEFAULT_PROFILE });
 await testMcpServer(client, 'keyed');
 assert.deepEqual(last(), { method: 'mcp.servers.test', params: { name: 'keyed', profile: DEFAULT_PROFILE } });
+await testMcpServer(client, 'keyed', undefined, false);
+assert.deepEqual(last(), { method: 'mcp.servers.test', params: { name: 'keyed', profile: DEFAULT_PROFILE } });
+await testMcpServer(client, 'keyed', undefined, true);
+assert.deepEqual(last(), { method: 'mcp.servers.test', params: { name: 'keyed', refresh: true, profile: DEFAULT_PROFILE } });
+await testMcpServer(client, 'keyed', 'research', true);
+assert.deepEqual(last(), { method: 'mcp.servers.test', params: { name: 'keyed', refresh: true, profile: 'research' } });
 await removeMcpServer(client, 'keyed');
 assert.deepEqual(last(), { method: 'mcp.servers.remove', params: { name: 'keyed', profile: DEFAULT_PROFILE } });
 

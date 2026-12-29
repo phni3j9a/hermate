@@ -2,6 +2,8 @@
 // client's `requestJson` and snapshot, so `bun poc/test-skill-content-api.ts` drives it with a fake. The gateway
 // reads/writes the raw file (YAML frontmatter + Markdown) verbatim; this module only maps old gateways, missing
 // HTTP sessions and the server's validation details into the answers the shared document screen understands.
+// Same-named skills are selected by the directory `path` from `GET /api/skills` (forwarded to GET's `?path=` and
+// PUT's body), never by the SKILL.md file path returned by a content response. Old gateways omitting it keep working.
 import { DocumentSaveError, type DocumentLoadResult, type DocumentValue } from '../../features/documents/document-logic';
 import { UnsafeProfileTargetError } from '../transport/profile-guard';
 
@@ -41,13 +43,16 @@ export type SkillCatalogEntry = {
   name: string;
   description: string;
   category: string | null;
+  /** Directory path from `GET /api/skills` (Hermes v1.1.2+): selects one exact same-named skill. */
+  path?: string;
 };
 
-export function skillReadPath(name: string, profile: string): string {
-  return `${SKILL_CONTENT_PATH}?name=${encodeURIComponent(name)}&profile=${encodeURIComponent(profile)}`;
+export function skillReadPath(name: string, profile: string, path?: string): string {
+  const base = `${SKILL_CONTENT_PATH}?name=${encodeURIComponent(name)}&profile=${encodeURIComponent(profile)}`;
+  return typeof path === 'string' && path ? `${base}&path=${encodeURIComponent(path)}` : base;
 }
 
-/** PUT names the target profile in `?profile=` only; the body is exactly `{name, content}` (isTestHttpWrite). */
+/** PUT names the target profile in `?profile=` only; the body is `{name, content}` plus optional `path` (isTestHttpWrite). */
 export function skillWritePath(profile: string): string {
   return `${SKILL_CONTENT_PATH}?profile=${encodeURIComponent(profile)}`;
 }
@@ -69,12 +74,27 @@ export async function fetchSkillCatalog(client: SkillClient, profile: string): P
       throw Error('Invalid skills response');
     }
     const category = typeof entry.category === 'string' && entry.category.trim() ? entry.category.trim() : null;
+    const path = typeof entry.path === 'string' && entry.path.trim() ? entry.path : undefined;
     return {
       name: entry.name,
       description: typeof entry.description === 'string' ? entry.description : '',
       category,
+      ...(path ? { path } : {}),
     };
   });
+}
+
+/** True when a `path` from `/api/skills/content` is the SKILL.md directly inside the chosen catalog directory.
+ *  Project-tier symlinks can report their managed folder instead, so duplicate rows with a relative path keep the
+ *  legacy `skillPathMatches` check below. */
+export function skillFilePathMatches(resolvedPath: unknown, directoryPath: unknown): boolean {
+  if (typeof resolvedPath !== 'string' || typeof directoryPath !== 'string') return false;
+  if (!resolvedPath || !directoryPath || resolvedPath.includes('\0') || directoryPath.includes('\0')) return false;
+  const dir = directoryPath.split(/[\\/]+/).filter(Boolean);
+  const file = resolvedPath.split(/[\\/]+/).filter(Boolean);
+  if (!dir.length || file.length !== dir.length + 1 || file.at(-1) !== 'SKILL.md') return false;
+  if (dir.some((part) => part === '.' || part === '..')) return false;
+  return dir.every((part, index) => file[index] === part);
 }
 
 /** True when a resolved `path` from `/api/skills/content` names `<skills root>/<relativePath>/SKILL.md`.
@@ -137,25 +157,32 @@ async function call<T>(client: SkillClient, path: string, init?: RequestInit): P
 }
 
 export type SkillReadOptions = {
-  /** Relative directory path chosen from the duplicate catalog; GET's resolved `path` must name it. */
+  /** Directory path chosen from `GET /api/skills`; forwarded to GET and verified against the SKILL.md path. */
+  path?: string;
+  /** Legacy relative path (old catalog without a directory path); GET's resolved `path` must name it. */
   expectedPath?: string;
 };
 
 type RawSkillDocument = { content: string; path: unknown };
 
-async function fetchRawSkill(client: SkillClient, profile: string, name: string): Promise<RawSkillDocument> {
-  const raw = await call<unknown>(client, skillReadPath(name, profile));
+async function fetchRawSkill(client: SkillClient, profile: string, name: string, path?: string): Promise<RawSkillDocument> {
+  const raw = await call<unknown>(client, skillReadPath(name, profile, path));
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Invalid SKILL.md response');
-  const { content, path } = raw as { content?: unknown; path?: unknown };
+  const { content, path: resolvedPath } = raw as { content?: unknown; path?: unknown };
   if (typeof content !== 'string') throw Error('Invalid SKILL.md response');
-  return { content, path };
+  return { content, path: resolvedPath };
 }
+
+const chosenPath = (path: unknown): string | undefined => (typeof path === 'string' && path ? path : undefined);
 
 export async function fetchSkill(
   client: SkillClient, profile: string, name: string, options: SkillReadOptions = {},
 ): Promise<SkillDocument> {
-  const raw = await fetchRawSkill(client, profile, name);
-  if (options.expectedPath !== undefined && !skillPathMatches(raw.path, options.expectedPath, profile)) {
+  const path = chosenPath(options.path);
+  const raw = await fetchRawSkill(client, profile, name, path);
+  if (options.expectedPath !== undefined) {
+    if (!skillPathMatches(raw.path, options.expectedPath, profile)) throw new SkillTargetError(SKILL_PATH_MISMATCH_TEXT);
+  } else if (path !== undefined && !skillFilePathMatches(raw.path, path)) {
     throw new SkillTargetError(SKILL_PATH_MISMATCH_TEXT);
   }
   return { content: raw.content };
@@ -163,17 +190,22 @@ export async function fetchSkill(
 
 /** SKILL.md plus the gateway's resolved path (`null` when omitted by an older response). */
 export async function fetchSkillWithPath(
-  client: SkillClient, profile: string, name: string,
+  client: SkillClient, profile: string, name: string, path?: string,
 ): Promise<{ content: string; path: string | null }> {
-  const raw = await fetchRawSkill(client, profile, name);
+  const raw = await fetchRawSkill(client, profile, name, chosenPath(path));
   return { content: raw.content, path: typeof raw.path === 'string' ? raw.path : null };
 }
 
-export async function saveSkill(client: SkillClient, profile: string, name: string, content: string): Promise<void> {
+export async function saveSkill(
+  client: SkillClient, profile: string, name: string, content: string, path?: string,
+): Promise<void> {
+  const body: Record<string, unknown> = { name, content };
+  const selected = chosenPath(path);
+  if (selected) body.path = selected;
   const raw = await call<unknown>(client, skillWritePath(profile), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, content }),
+    body: JSON.stringify(body),
   });
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (raw as { success?: unknown }).success !== true) {
     throw Error('SKILL.md was not saved');
@@ -259,9 +291,11 @@ export async function loadSkillDocument(
 }
 
 /** The save contract: server validation errors become a user-facing DocumentSaveError; transport failures pass through. */
-export async function saveSkillDocument(client: SkillClient, profile: string, name: string, text: string): Promise<DocumentValue> {
+export async function saveSkillDocument(
+  client: SkillClient, profile: string, name: string, text: string, path?: string,
+): Promise<DocumentValue> {
   try {
-    await saveSkill(client, profile, name, text);
+    await saveSkill(client, profile, name, text, path);
     return { exists: true, text };
   } catch (e) {
     if (e instanceof SkillUnavailable) {

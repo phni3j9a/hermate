@@ -31,9 +31,10 @@ import { ChatScene } from '../agent-world/chat-scene';
 import { agentLook } from './team-model';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { branchSession, compressSession, createChat, detachChat, effortLabels, getProfileReasoning, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, detachChat, effortLabels, getProfileReasoning, mutateSession, readChatSnapshot, retainChatLease, resumeChat, resumeQueue, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
 import { answerBranchTarget, branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { buildConversationItems, approvalChoiceAllowed, type StepsRow } from '../chat/logic/conversation-content';
+import { approvalRespondParams, normalizeCanonicalPrompt, normalizeCanonicalPrompts } from '../approvals/approval-card';
 import type { Point } from '../chat/logic/chat-motion';
 import type { ToolPart } from '../chat/logic/thread';
 import { ConversationBotTurn, ConversationStepsRow, InkUserBubble } from '../chat/thread/ConversationMessages';
@@ -72,9 +73,9 @@ import { SlashCompletions } from '../chat/thread/SlashCompletions';
 import { friendlyError } from '../chat/thread/format';
 import { useCopy } from '../chat/thread/hooks';
 import { clearSessionModelSwitch, setSessionModelSwitch, setSessionReasoningSwitch } from '../chat/session-model-handoff';
-import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
+import { claimPending, pendingBatch, queueCompletion, type CommandItem } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
-import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
+import { advancesQueueHold, completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, switchSessionTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend, type QuickSend } from './quick-send';
 import { applyStreamFrames, DeltaBatcher, isStreamDelta, type StreamFrame } from './stream-batch';
 import { BotAvatar } from './BotAvatar';
@@ -595,6 +596,10 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
   const [contextEpoch, setContextEpoch] = useState(0);
   const [{ busy, generation }, setBusyState] = useState<{ busy: boolean; generation: number | null }>({ busy: false, generation: null });
   const [pending, setPending] = useState<CanonicalPendingAdmission[]>([]);
+  // The owner's queue hold after a person's Stop (`session.interrupt hold_queue`); released with `prompt.resume_queue`.
+  const [queueHeld, setQueueHeld] = useState(false);
+  const [resumingQueue, setResumingQueue] = useState(false);
+  const queueHoldRev = useRef(0);
   const [sending, setSending] = useState(false);
   const sendLock = useRef(false);
   const [compacting, setCompacting] = useState(false);
@@ -853,6 +858,8 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     setPending(list);
     const stored = rowsRef.current;
     setTail((t) => pendingTail(t, list, stored));
+    // A compiled batch has one running head; the local send may be one of its followers.
+    const batch = pendingBatch(list);
     for (const p of list) {
       const key = p?.input_id;
       if (typeof key !== 'string' || p.automation) continue;
@@ -861,18 +868,26 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       const admission = p.admission_id;
       if (admission) entry.admission = admission;
       const cur = ownRef.current;
+      const headAdmission = admission ? batch.headByAdmission.get(admission) : undefined;
       if (admission && p.status === 'unknown') {
         stuck.current.add(admission);
+        if (headAdmission) stuck.current.add(headAdmission);
         if (cur?.submission === key) {
           setOwn(null);
-          setTail((t) => t.map((x) => x.t === 'live' && x.id === admission ? { ...x, done: true } : x));
+          setTail((t) => t.map((x) => x.t === 'live' && (x.id === admission || x.id === headAdmission)
+            ? { ...x, done: true } : x));
         }
         markMine(key, 'uncertain');
       } else if (p.status === 'queued' || p.steering) {
         if (cur?.submission === key) setOwn(null);
-      } else if (running && p.status === 'started' && admission && !ended.current.has(admission) && !stuck.current.has(admission)) {
-        setOwn({ ...(cur?.submission === key && cur), submission: key, text: entry.payload.text, admission,
-          gen: p.execution_generation ?? gens.current.get(admission) });
+      } else if (running && p.status === 'started' && admission) {
+        const tracked = headAdmission ?? admission;
+        if (ended.current.has(admission) || ended.current.has(tracked) || stuck.current.has(admission) || stuck.current.has(tracked)) continue;
+        const curHead = cur?.admission ? (batch.headByAdmission.get(cur.admission) ?? cur.admission) : undefined;
+        // Another local member of this batch already owns the completion/stop state.
+        if (cur && cur.submission !== key && curHead && curHead === tracked) continue;
+        setOwn({ ...(cur?.submission === key && cur), submission: key, text: entry.payload.text, admission: tracked,
+          gen: p.execution_generation ?? gens.current.get(tracked) });
       }
     }
   }, [markMine, setOwn]);
@@ -934,12 +949,14 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         }
         // The gateway streams the session before it answers the resume: frames newer than the snapshot
         // (last_sequence) already told what ran or ended since, so its running / pending do not undo them.
-        const { idle, list, started, revision, generation } = resumeState(snap, marks.current.get(snap.session_id));
+        const { idle, list, started, revision, generation, queueHeld: heldQueue } = resumeState(snap, marks.current.get(snap.session_id));
         const over = (admission?: string) => !!admission && (ended.current.has(admission) || stuck.current.has(admission));
         const runtimeId = snap.session_id || targetStored;
         if (!runtimeId) throw Error('セッション情報が不正です');
+        const nextStoredId = snap.stored_session_id || targetStored;
+        const sameSession = sid.current === runtimeId && storedSid.current === nextStoredId;
         id = runtimeId;
-        storedId = snap.stored_session_id || targetStored;
+        storedId = nextStoredId;
         sessionWatermark.current = {
           sid: runtimeId,
           epoch: typeof snap.replay_epoch === 'string' ? snap.replay_epoch : null,
@@ -947,7 +964,9 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         };
         if (initialKind !== 'main') setSessionTitle(snapshotTitle(snap) ?? null);
         snapped.current = true;
-        setCards(snap.prompts ?? []);
+        setCards(normalizeCanonicalPrompts(snap.prompts));
+        setQueueHeld(heldQueue);
+        if (!heldQueue) setResumingQueue(false);
         fence.current = { revision: revision ?? null, generation: generation ?? null };
         setBusy(!idle);
         setProvider(snap.info?.provider ?? null);
@@ -957,13 +976,18 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
         // A reconnect snapshot must settle pending text too, not resurrect it 40ms later.
         streamQueue.current?.flush();
-        setTail((t) => resumeTail(t, seen, idle, started, list, checked));
+        // A reconnect snapshot keeps this session's unsaved reply and warnings; another session's never carries over.
+        setTail((t) => resumeTail(sameSession ? t : switchSessionTail(t), seen, idle, started, list, checked));
+        const pendingHeads = pendingBatch(snap.pending ?? []);
         const cur = ownRef.current;
         if (cur && cur.submission !== o?.submission) { /* sent during this open: its own answer settles it */ }
         else if (idle) setOwn(null);
         else if (cur) {
-          const c = checked.get(cur.submission), admission = cur.admission ?? c?.admission;
-          const gen = cur.gen ?? c?.generation ?? list?.find((a) => a.admission_id === admission)?.execution_generation;
+          const c = checked.get(cur.submission), rawAdmission = cur.admission ?? c?.admission;
+          const admission = rawAdmission ? (pendingHeads.headByAdmission.get(rawAdmission) ?? rawAdmission) : rawAdmission;
+          const gen = cur.gen ?? c?.generation
+            ?? list?.find((a) => a.admission_id === rawAdmission || a.admission_id === admission)?.execution_generation
+            ?? snap.pending?.find((a) => a.admission_id === rawAdmission)?.execution_generation;
           if (c?.outcome === 'failed') setOwn(null);
           else if (over(admission) || c?.result?.status === 'terminal' || (started && admission && started !== admission))
             finish({ ...cur, admission });
@@ -972,7 +996,11 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
           // a prompt of ours confirmed pending is our turn again (stop, and its message.complete settles it)
           const mine = [...checked].find(([, c]) => c.result?.status === 'started' && !c.result.steering && !over(c.admission));
           const x = mine && tailRef.current.find((v) => v.t === 'mine' && v.key === mine[0]);
-          if (mine && x?.t === 'mine') setOwn({ submission: x.key, text: x.text, admission: mine[1].admission, gen: mine[1].generation ?? undefined });
+          if (mine && x?.t === 'mine') {
+            const raw = mine[1].admission, admission = raw ? (pendingHeads.headByAdmission.get(raw) ?? raw) : raw;
+            const gen = mine[1].generation ?? snap.pending?.find((a) => a.admission_id === raw)?.execution_generation;
+            setOwn({ submission: x.key, text: x.text, admission, gen: gen ?? undefined });
+          }
         }
         publishPending(id, list, !idle);
       } else if (initialKind === 'session' && initialStored) {
@@ -996,7 +1024,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         storedSid.current = owner;
         setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
         setLiveStoredId(owner);
-        setTail((t) => t.filter((x) => x.t !== 'live' && x.t !== 'sent'));
+        setTail((t) => switchSessionTail(t));
       }
       if (id) await load(id, true);
       if (g === openSeq.current) setPhase('ready');
@@ -1068,8 +1096,9 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     // The newest seq observed before this frame (for the live-panel auto-open freshness check).
     const beforeMark = e.session_id ? marks.current.get(e.session_id) : undefined;
     // Mark before the session check: the first open's frames may beat the answer naming its session.
+    let mark: ResumeMark | undefined;
     if (e.session_id) {
-      const mark = markFrame(marks.current.get(e.session_id), e);
+      mark = markFrame(beforeMark, e);
       if (mark) marks.current.set(e.session_id, mark);
     }
     if (!sid.current || e.session_id !== sid.current) return;
@@ -1113,6 +1142,13 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       if (typeof p.running === 'boolean' && !(p.running && e.seq === undefined)) setBusy(p.running);
       else if (busyRef.current && typeof p.execution_generation === 'number') setBusy(true);
       if (Array.isArray(p.pending)) publishPending(sid.current, p.pending, e.seq !== undefined && p.running !== false);
+      // A stale/replayed info behind a newer sequence or the resume snapshot must not paint an older queue hold.
+      if (typeof p.queue_held === 'boolean' && advancesQueueHold(e, beforeMark, mark,
+        sessionWatermark.current?.sid === sid.current ? sessionWatermark.current : null)) {
+        queueHoldRev.current += 1;
+        setQueueHeld(p.queue_held);
+        if (!p.queue_held) setResumingQueue(false);
+      }
     }
     if (streaming) {
       if (id && ended.current.has(id)) return;
@@ -1130,7 +1166,9 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
           setBusy(true);
         }
         const ts = Date.now() / 1000;
-        setTail((t) => frameTail(t, id, type, p, ts));
+        const after = e.type === 'message.start' ? rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1) : -1;
+        setTail((t) => frameTail(t, id, type, p, ts, after,
+          typeof e.execution_generation === 'number' ? e.execution_generation : undefined));
         break;
       }
       case 'message.complete':
@@ -1140,23 +1178,23 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         }
         setBusy(false);
         if (id) { ended.current.add(id); setTail((t) => completeTail(t, id, p)); }
-        if (o && (!id || o.admission === id)) {
+        if (o && (!id || o.admission === id || (typeof e.execution_generation === 'number' && o.gen === e.execution_generation))) {
           finish(o);
           if (p.status === 'error') toast('応答を作れませんでした');
         }
         clearTimeout(reloadTimer.current);
         reloadTimer.current = setTimeout(() => { if (sid.current) load(sid.current, false).catch(() => {}); }, 150);
         break;
-      case 'approval.request': case 'clarify.request':
-        if (p.prompt_id) {
-          const card: Prompt = { kind: e.type === 'approval.request' ? 'approval' : 'clarify', prompt_id: p.prompt_id,
-            execution_generation: p.execution_generation ?? e.execution_generation ?? 0,
-            // Legacy approval events omit choices; as in Inbox, never infer broader scopes.
-            choices: Array.isArray(p.choices) ? p.choices : e.type === 'approval.request' && p.choices == null ? ['once', 'deny'] : [],
-            command: p.command, description: p.description, question: p.question, multi_select: p.multi_select };
-          setCards((cs) => [...cs.filter((c) => c.prompt_id !== card.prompt_id), card]);
-        }
+      case 'approval.request': case 'clarify.request': {
+        const generation = typeof p.execution_generation === 'number' ? p.execution_generation
+          : typeof e.execution_generation === 'number' ? e.execution_generation : 0;
+        // Keep every field of the snapshot/live prompt on the same normalized card (#282).
+        const card = normalizeCanonicalPrompt(p, {
+          kind: e.type === 'approval.request' ? 'approval' : 'clarify', generation, legacyApprovalChoices: true,
+        });
+        if (card) setCards((cs) => [...cs.filter((c) => c.prompt_id !== card.prompt_id), card]);
         break;
+      }
       case 'approval.settled': case 'clarify.settled':
         setCards((cs) => cs.filter((c) => c.prompt_id !== p.prompt_id));
         break;
@@ -1336,12 +1374,47 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     }
   }, [client, profile, setOwn, toast, writable, vaultViewer]);
 
+  /** Release the owner's queue hold after a Stop (`session.interrupt hold_queue`), through prompt.resume_queue. */
+  const resumeHeldQueue = useCallback(async () => {
+    const id = sid.current;
+    if (!writable || !online || phase !== 'ready' || !id || resumingQueue || !queueHeld) return;
+    const rev = queueHoldRev.current;
+    setResumingQueue(true);
+    try {
+      await resumeQueue(client, id, profile);
+      if (!alive.current || sid.current !== id) return;
+      // The owner's pending fanout normally clears the hold; clear only when no newer hold report arrived.
+      if (queueHoldRev.current === rev) setQueueHeld(false);
+    } catch (e) {
+      if (!alive.current || sid.current !== id) return;
+      toast(e instanceof Error && e.message === 'Test authority required' ? guardMessage(e) : '予約を再開できませんでした');
+    } finally {
+      if (alive.current && sid.current === id) setResumingQueue(false);
+    }
+  }, [writable, online, phase, resumingQueue, queueHeld, client, profile, toast]);
+
   const authorize = useStepUp(profile, client);
-  const respond = useCallback(async (card: Prompt, value: string, visual?: ApprovalCardVisual): Promise<boolean> => {
+  const respond = useCallback(async (card: Prompt, value: string, visual?: ApprovalCardVisual, include?: readonly number[]): Promise<boolean> => {
     const id = sid.current;
     if (!id || !writable) return false;
     const approval = card.kind === 'approval';
     if (approval && !approvalChoiceAllowed(card.choices, value)) return false;
+    // A batched card's allow must carry its checked jobs; never send an empty/absent include as an allow.
+    let responseParams: Record<string, unknown>;
+    if (approval) {
+      const plan = approvalRespondParams({
+        sessionId: id, profile, promptId: card.prompt_id, generation: card.execution_generation,
+        choice: value, jobs: card.jobs, jobsInvalid: card.jobs_invalid, selection: include,
+      });
+      if (!plan.ok) {
+        toast(plan.reason === 'selection_required' ? '許可するジョブを 1 つ以上選択してください' : '選択したジョブを確認できませんでした');
+        return false;
+      }
+      responseParams = plan.params;
+    } else {
+      responseParams = { session_id: id, profile, execution_generation: card.execution_generation,
+        prompt_id: card.prompt_id, answer: value };
+    }
     // A replacement prompt must never inherit a previous hold or device authorization.
     const stillCurrent = () => alive.current && navigation.isFocused() && id === sid.current && cardsRef.current.includes(card);
     if (!stillCurrent() || answering.current.has(card)) return false;
@@ -1353,8 +1426,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       if (approval && value === 'always') {
         if (!await authorize('ツールの実行を常に許可する', stillCurrent) || !stillCurrent()) return false;
       }
-      await client.writeRpc(approval ? 'approval.respond' : 'clarify.respond', { session_id: id, profile,
-        execution_generation: card.execution_generation, prompt_id: card.prompt_id, [approval ? 'choice' : 'answer']: value });
+      await client.writeRpc(approval ? 'approval.respond' : 'clarify.respond', responseParams);
       sent = true;
     } catch (e) {
       toast(sendError(e));
@@ -1696,6 +1768,10 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     let olderCommands = 0;
     for (const x of tail) {
       if (x.t === 'mine' && x.reserved) continue;
+      if (x.t === 'notice') {
+        list.push({ kind: 'notice', key: 'notice:' + x.key, text: x.text, ...(x.tone === 'warn' && { warn: true }) });
+        continue;
+      }
       if (x.t === 'sent') {
         const i = list.findIndex((v) => v.kind === 'user' && v.key === x.key);
         const row = list[i];
@@ -1811,11 +1887,11 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
           onOpenActions={openActions}
           canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' || !here ? () => dropMine(sub) : undefined} />;
       }
-      case 'notice': return <Notice text={item.text} />;
+      case 'notice': return <Notice text={item.text} warn={item.warn} />;
       case 'command': return <CommandRow item={item.item} onDismiss={dismissCommand} />;
       case 'ghost': return <CardCollapseGhost height={item.height} />;
       case 'card': return item.card.kind === 'approval'
-        ? <ApprovalPromptCard card={item.card} accentColor={accent} onAnswer={(v, visual) => respond(item.card, v, visual)}
+        ? <ApprovalPromptCard card={item.card} accentColor={accent} onAnswer={(v, visual, include) => respond(item.card, v, visual, include)}
             active={worldActive} reduced={reducedMotion} onHoldProgress={onApprovalHold} onApprovalGaze={onApprovalGaze} />
         : <ClarifyPromptCard card={item.card} whoName={who.name} accentColor={accent} onAnswer={(v) => respond(item.card, v)} />;
       default: {
@@ -1930,6 +2006,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     ?? (selection?.target?.editText == null ? '本文をテキストで復元できません' : draft.dictating ? '音声入力中' : null);
   const branchRowReason = selectionBaseReason ?? (branching ? '分岐しています…' : null);
   const stoppable = writable && online && own?.gen != null && !own.stopping;
+  const canResumeQueue = writable && online && phase === 'ready' && !!runtimeSessionId && !resumingQueue;
   const restoreArchived = useCallback(async () => {
     if (restoring || conversation.kind !== 'session') return;
     setRestoring(true);
@@ -2146,6 +2223,20 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${withAlpha(pageBg, 0)} 0px, ${pageBg} 34px)` }}>
+        {!search && queueHeld && phase === 'ready' ? (
+          <View accessibilityLiveRegion="polite"
+            style={{ marginTop: 6, marginHorizontal: 12, paddingLeft: 14, paddingRight: 4, minHeight: 44, borderRadius: 22,
+              backgroundColor: theme.surface, boxShadow: theme.elevSoft, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <AppIcon name="pause" size={16} strokeWidth={2.2} color={theme.fg2} />
+            <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>予約したメッセージは保留中です</Text>
+            <Tap accessibilityRole="button" accessibilityLabel={resumingQueue ? '予約を再開しています' : '予約を再開'}
+              accessibilityState={{ disabled: !canResumeQueue, busy: resumingQueue }} disabled={!canResumeQueue}
+              onPress={() => void resumeHeldQueue()}
+              style={{ minHeight: 44, minWidth: 56, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', opacity: canResumeQueue ? 1 : 0.5 }}>
+              {resumingQueue ? <Spinner size={16} /> : <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg, textDecorationLine: 'underline' }}>再開</Text>}
+            </Tap>
+          </View>
+        ) : null}
         {!search && writable && !edit && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={normalCanSend}
           onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
         {!search && writable && edit ? (

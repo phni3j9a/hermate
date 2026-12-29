@@ -644,10 +644,45 @@ const wake = async () => { await Bun.sleep(0); await Bun.sleep(0); };
     runtime: { telescope: runtimeRow('telescope', 'connected') },
   } });
   store.testResult = { ok: true, tools: [], oauth_needed: false };
+  store.apiCalls.length = 0;
   render = renderer();
   tree = render(() => renderDetail('telescope'));
   page = byType(tree, 'MockPage')[0];
   assert.equal(page.props.act.label, '接続をテスト');
+  // The automatic fetch on open reuses the gateway's live-tools cache (refresh false).
+  const autoTest = store.apiCalls.filter((c) => c.name === 'testMcpServer').at(-1);
+  assert.ok(autoTest, 'connected detail auto-tests once on open');
+  assert.deepEqual(autoTest!.args.slice(1), ['telescope', 'default', false]);
+  // The explicit bottom action bypasses the cache (refresh true).
+  page.props.act.onPress();
+  await wake();
+  const manualTest = store.apiCalls.filter((c) => c.name === 'testMcpServer').at(-1);
+  assert.deepEqual(manualTest!.args.slice(1), ['telescope', 'default', true]);
+  tree = render(() => renderDetail('telescope'));
+  page = byType(tree, 'MockPage')[0];
+  assert.equal(page.props.act.label, '接続をテスト');
+  // A probe failure's 再試行 is also an explicit test.
+  store.apiCalls.length = 0;
+  store.mcp = remote({ connected: true, data: {
+    servers: [mcpServer('telescope', { transport: 'stdio', command: 'npx', args: ['-y', '@moon/telescope-mcp'], auth: 'none', url: null, env: [] })],
+    runtime: { telescope: runtimeRow('telescope', 'failed') },
+  } });
+  let rejectTest!: (reason: Error) => void;
+  store.testResult = new Promise((_res, reject) => { rejectTest = reject; });
+  render = renderer();
+  tree = render(() => renderDetail('telescope'));
+  page = byType(tree, 'MockPage')[0];
+  page.props.act.onPress();
+  await wake();
+  rejectTest(Error('probe failed'));
+  await wake();
+  tree = render(() => renderDetail('telescope'));
+  const retryNotice = byType(tree, 'Notice').find((e) => e.props.action === '再試行');
+  assert.ok(retryNotice, 'probe failure exposes 再試行');
+  retryNotice!.props.onAction();
+  const retryCall = store.apiCalls.filter((c) => c.name === 'testMcpServer').at(-1);
+  assert.equal(retryCall!.args[3], true, '再試行 also refreshes');
+  store.testResult = { ok: true, tools: [], oauth_needed: false };
   store.mcp = remote({ connected: false, data: {
     servers: [mcpServer('telescope', { transport: 'stdio', command: 'npx', args: ['-y', '@moon/telescope-mcp'], auth: 'none', url: null, env: [] })],
     runtime: { telescope: runtimeRow('telescope', 'connected') },
@@ -685,7 +720,9 @@ const wake = async () => { await Bun.sleep(0); await Bun.sleep(0); };
   assert.doesNotMatch(mcpAdd, /HeaderAction/, 'MCP add no longer puts 追加 in the header');
   assert.match(mcpDetail, /label: 'サインイン'/, 'MCP detail has サインイン');
   assert.match(mcpDetail, /label: 'API キーを設定'/, 'MCP detail has API キーを設定');
-  assert.match(mcpDetail, /onPress: runTest,\s+disabled: !mcp.connected \|\| busy/);
+  assert.match(mcpDetail, /onPress: \(\) => runTest\(true\),\s+disabled: !mcp.connected \|\| busy/);
+  assert.match(mcpDetail, /runTest\(false\);/, 'initial tool fetch passes refresh false');
+  assert.match(mcpDetail, /testMcpServer\(client, name, p, refresh\)/);
   assert.match(mcpDetail, /label: '接続をテスト'/, 'MCP detail has 接続をテスト');
   assert.ok(appDetail.indexOf('再サインイン') < appDetail.indexOf('このアカウントを外す'), 'account sheet keeps its order');
   for (const [path, source] of [[files[0][0], connectors], [files[1][0], catalog], [files[3][0], mcpAdd], [files[4][0], mcpDetail]] as const) {

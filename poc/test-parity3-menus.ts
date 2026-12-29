@@ -46,7 +46,7 @@ mock.module('../src/components', () => ({
   AppIcon: noop, BottomSheet: noop, Card: noop, FieldNote: noop, SegmentedControl: noop, Separator: noop,
   EmptyState: noop, BotFace: noop, FloatingPopover: noop, HeaderCircleButton: noop, HeaderBack: noop, SectionLabel: noop,
   PillButton: noop, PrimaryButton: noop, PressableRow: noop, ScreenHeader: noop, Spinner: noop, Tap: noop,
-  SecondaryButton: noop, TAB_ROW: 0, setTabAttention: noop, useDockFoot: zero, useDockPad: zero, useHeaderPad: zero,
+  CopyButton: 'CopyButton', SecondaryButton: noop, TAB_ROW: 0, setTabAttention: noop, useDockFoot: zero, useDockPad: zero, useHeaderPad: zero,
   useKeyboardHeight: zero, useReducedMotion: noop,
   usePresence: (visible: boolean) => ({ mounted: visible, progress: { interpolate: () => 0 } }),
 }));
@@ -63,12 +63,13 @@ const snap: { state: string; profiles: any[]; origin?: string; username?: string
   state: 'offline', profiles: [], origin: 'https://gateway.example', username: 'u',
 };
 const botActionCalls = { saveMeta: [] as [string, any][], duplicateBot: [] as string[], deleteBot: [] as string[] };
+let deleteOutcome: any;
 mock.module('../src/features/bots/bot-actions', () => ({
   guardMessage: (e: unknown) => e instanceof Error ? e.message : String(e),
   useBotActions: () => ({
     saveMeta: async (profile: string, patch: any) => { botActionCalls.saveMeta.push([profile, patch]); return patch; },
     duplicateBot: async (profile: string) => { botActionCalls.duplicateBot.push(profile); return profile + '-2'; },
-    deleteBot: async (profile: string) => { botActionCalls.deleteBot.push(profile); },
+    deleteBot: async (profile: string) => { botActionCalls.deleteBot.push(profile); return deleteOutcome; },
   }),
 }));
 mock.module('../src/features/bots/Toast', () => ({
@@ -122,7 +123,7 @@ const client = {
 };
 const {
   ActionMenuSheet, BotDetailMenu, BotMenuSheet, ConfirmActionSheet, DeleteBotDialog, FolderPicker,
-  MenuRow, RenameSheet, Sheet,
+  MenuRow, ProfileDeletePendingDialog, RenameSheet, Sheet,
 } = await import('../src/features/bots/BotMenuSheet');
 const { BotsScreen, GroupMenuSheet } = await import('../src/features/bots/BotsScreen');
 const { EMPTY_LOCAL, parseLocal, setGroupPref } = await import('../src/hermes/bots/local-state') as any;
@@ -247,6 +248,44 @@ calls.length = 0; botActionCalls.deleteBot.length = 0;
 confirm.onConfirm(); await Bun.sleep(0);
 assert.deepEqual(botActionCalls.deleteBot, ['a']);
 assert.ok(calls.includes('notify:削除しました'));
+// A delete that completed while identity settlement is pending never offers another delete retry:
+// it shows the post-processing state and the server's retry command (copyable, not executed).
+deleteOutcome = {
+  settlementPending: true, retryCommand: 'hermes profile purge-identity a',
+};
+reset(); tree = BotMenuSheet(menuProps as any);
+press('削除');
+reset(false); tree = BotMenuSheet(menuProps as any);
+calls.length = 0; feedback.length = 0; botActionCalls.deleteBot.length = 0;
+byType(tree, DeleteBotDialog)[0].onConfirm(); await Bun.sleep(0);
+reset(false); tree = BotMenuSheet(menuProps as any);
+assert.deepEqual(botActionCalls.deleteBot, ['a']);
+assert.ok(calls.includes('close'), 'the sheet closes after the pending delete');
+assert.ok(!feedback.includes('削除しました'), 'pending state is not reduced to a transient toast');
+let pendingDialog = byType(tree, ProfileDeletePendingDialog)[0];
+assert.ok(pendingDialog, 'pending delete dialog is mounted');
+assert.equal(pendingDialog.visible, true);
+assert.equal(pendingDialog.name, 'アルファ');
+assert.equal(pendingDialog.retryCommand, 'hermes profile purge-identity a');
+// The dialog content shows 後処理待ち without a delete retry, and exposes a copy control for the command.
+reset();
+const pendingTree = ProfileDeletePendingDialog({
+  visible: true, name: 'アルファ', retryCommand: 'hermes profile purge-identity a', onClose: noop,
+} as any);
+const pendingProps = props(pendingTree);
+assert.ok(pendingProps.some((p) => typeof p.children === 'string' && p.children.includes('削除は完了しましたが、後処理待ち')));
+assert.ok(pendingProps.some((p) => typeof p.children === 'string' && p.children.includes('削除をもう一度やり直す必要はありません')));
+assert.ok(pendingProps.some((p) => p.value === 'hermes profile purge-identity a' || p.children === 'hermes profile purge-identity a'));
+const copy = byType(pendingTree, 'CopyButton')[0];
+assert.ok(copy, 'retry command has a copy control');
+assert.equal(copy.value, 'hermes profile purge-identity a');
+assert.ok(!pendingProps.some((p) => p.label === '削除する'), 'no delete-retry action is offered');
+// Closing the dialog clears the pending state.
+reset(false); tree = BotMenuSheet(menuProps as any);
+byType(tree, ProfileDeletePendingDialog)[0].onClose();
+reset(false); tree = BotMenuSheet(menuProps as any);
+assert.equal(byType(tree, ProfileDeletePendingDialog)[0].visible, false);
+deleteOutcome = undefined;
 // edit is not a mock mateMenu row, and onEdit stays wired for the existing offline-screens caller
 assert.equal(rows.some((p) => p.label === '編集'), false);
 

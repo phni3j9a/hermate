@@ -9,9 +9,13 @@ import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { holdsBotSession, liveBotSession } from '../bots/use-bot';
-import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held, type InboxChoice } from './inbox-api';
 import {
-  needsAttention, overlayWrites, setReadLocal, unreadIds, type ApprovalCard, type InboxEntry,
+  answerApproval, answerClarify, fetchApprovalDetails, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead,
+  type ApprovalDetailsStatus, type Held, type InboxChoice,
+} from './inbox-api';
+import {
+  mergeApprovalDetails, needsAttention, overlayWrites, preserveApprovalDetails, sameApproval, setReadLocal, unreadIds,
+  type ApprovalCard, type InboxEntry,
 } from './inbox-model';
 
 export interface InboxSnapshot extends Awaited<ReturnType<typeof fetchWaiting>> {
@@ -133,7 +137,12 @@ class InboxStore {
       // if all live lists fail, keep the cards shown; `seen` keeps every first sighting (a few ids per session)
       const fetched = await fetchWaiting(this.client, this.profiles, list).catch(() => null);
       for (const a of fetched?.approvals ?? []) if (!this.seen.has(a.requestId)) this.seen.set(a.requestId, a.since);
-      const approvals = fetched?.approvals.map((a) => ({ ...a, since: this.seen.get(a.requestId)! })) ?? this.snap.approvals;
+      const approvals = fetched?.approvals.map((a) => {
+        const card = { ...a, since: this.seen.get(a.requestId)! };
+        const previous = this.snap.approvals.find(p =>
+          p.profile === card.profile && p.sessionId === card.sessionId && p.requestId === card.requestId);
+        return previous ? preserveApprovalDetails(card, previous) : card;
+      }) ?? this.snap.approvals;
       if (writes !== this.writes) this.again = true; // a read write settled meanwhile: this list may predate it
       else this.set({
         ...(fetched && { ...fetched, refreshedAt }), items: overlayWrites(list, this.pending), approvals, loaded: true, error: false,
@@ -172,8 +181,10 @@ class InboxStore {
     return done.filter((d) => d.status === 'fulfilled').length;
   };
 
-  answer = async (card: ApprovalCard, choice: InboxChoice) => {
-    const status = await answerApproval(this.client, card, choice, heldByBotChat);
+  answer = async (card: ApprovalCard, choice: InboxChoice, selection?: readonly number[]) => {
+    const status = await answerApproval(this.client, card, choice, heldByBotChat, selection);
+    // A refused selection sent nothing: keep the card so the person can tick a job instead of losing it.
+    if (status === 'selection_required' || status === 'invalid_selection') return status;
     this.set({ approvals: this.snap.approvals.filter(a =>
       a.profile !== card.profile || a.sessionId !== card.sessionId || a.requestId !== card.requestId) });
     this.soon();
@@ -184,6 +195,21 @@ class InboxStore {
     const status = await answerClarify(this.client, card, answer, heldByBotChat);
     this.soon();
     return status;
+  };
+
+  /** Explicit detail lookup for one identified card; never called by polling. */
+  loadDetails = async (card: ApprovalCard): Promise<ApprovalDetailsStatus> => {
+    if (!this.current()) return 'unknown';
+    const result = await fetchApprovalDetails(this.client, card, heldByBotChat);
+    if (result.status !== 'found') return result.status;
+    if (!this.current()) return 'unknown';
+    const live = this.snap.approvals.find(a =>
+      sameApproval(a, card) && a.command === card.command && a.description === card.description);
+    if (!live) return 'gone';
+    const merged = mergeApprovalDetails(live, result.generation, result.details);
+    if (!merged) return 'changed';
+    this.set({ approvals: this.snap.approvals.map(a => a === live ? merged : a) });
+    return 'found';
   };
 }
 
@@ -209,7 +235,10 @@ export function useInbox(profile?: string) {
     [client, account, profile, names],
   );
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  return { ...snap, refresh: store.refresh, markRead: store.markRead, markAllRead: store.markAllRead, answer: store.answer, answerClarify: store.answerClarify };
+  return {
+    ...snap, refresh: store.refresh, markRead: store.markRead, markAllRead: store.markAllRead,
+    answer: store.answer, answerClarify: store.answerClarify, loadDetails: store.loadDetails,
+  };
 }
 
 /**

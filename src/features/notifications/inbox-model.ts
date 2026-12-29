@@ -2,6 +2,7 @@
 // running result waits on, the filters and the tab's attention dot. Pure TS so the bun test can drive it.
 import { parseRoutineName } from '../../hermes/routines/routine-format';
 import type { InboxItem } from '../../hermes/vendor/gateway-contract.generated';
+import { sameApprovalJobs, type ApprovalDetails } from '../approvals/approval-card';
 
 export interface InboxEntry extends InboxItem {
   /** The profile whose Inbox listed it (the write target of `inbox.read`). */
@@ -11,8 +12,10 @@ export interface InboxEntry extends InboxItem {
 }
 
 /** One pending approval or a question located on demand. */
-export interface ApprovalCard {
+export interface ApprovalCard extends ApprovalDetails {
   kind: 'approval' | 'clarify';
+  /** The full prompt details were loaded on demand from `session.resume` (`approval.pending` omits them). */
+  detailsLoaded?: boolean;
   generation?: number;
   question?: string;
   multiSelect?: boolean;
@@ -121,6 +124,42 @@ export function sameApproval(
 
 export const approvalKey = (card: Pick<ApprovalCard, 'profile' | 'sessionId' | 'requestId'>) =>
   `${card.profile}\u0000${card.sessionId}\u0000${card.requestId}`;
+
+/** Fill the card with the matching prompt's details, refusing a changed generation or job list. */
+export function mergeApprovalDetails(
+  card: ApprovalCard,
+  generation: number,
+  details: ApprovalDetails,
+): ApprovalCard | null {
+  if (card.generation !== undefined && card.generation !== generation) return null;
+  if (card.jobs_invalid || details.jobs_invalid) return null;
+  if ((card.jobs?.length ?? 0) > 0 && !sameApprovalJobs(card.jobs, details.jobs)) return null;
+  return {
+    ...card,
+    ...details,
+    ...(details.jobs ?? card.jobs ? { jobs: details.jobs ?? card.jobs } : {}),
+    generation,
+    detailsLoaded: true,
+  };
+}
+
+/** Keep details loaded on demand when a poll returns the same card (same prompt, rows and choices). */
+export function preserveApprovalDetails(fresh: ApprovalCard, previous: ApprovalCard): ApprovalCard {
+  if (!previous.detailsLoaded) return fresh;
+  if (fresh.kind !== previous.kind || !sameApproval(fresh, previous)) return fresh;
+  if (fresh.jobs_invalid) return fresh;
+  if ((fresh.command ?? '') !== (previous.command ?? '') || (fresh.description ?? '') !== (previous.description ?? '')) return fresh;
+  if (fresh.choices.length !== previous.choices.length || fresh.choices.some((choice, i) => choice !== previous.choices[i])) {
+    return fresh;
+  }
+  const freshJobs = fresh.jobs ?? [];
+  const previousJobs = previous.jobs ?? [];
+  if (freshJobs.length && (!previousJobs.length || !sameApprovalJobs(freshJobs, previousJobs))) return fresh;
+  const merged: ApprovalCard = { ...previous, ...fresh, detailsLoaded: true };
+  if (!freshJobs.length && previousJobs.length) merged.jobs = previous.jobs;
+  if (merged.generation === undefined && previous.generation !== undefined) merged.generation = previous.generation;
+  return merged;
+}
 
 export const findApproval = (approvals: readonly ApprovalCard[], card: ApprovalCard) =>
   approvals.find((a) => sameApproval(a, card) && a.command === card.command && a.description === card.description);
