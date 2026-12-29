@@ -2,16 +2,24 @@
 
 /* ---------- 管理の一覧 ---------- */
 // 設定もここに入れて1枚にする。どの項目も、置き場所は1つだけ。よく見るものほど上に置く
-const tank = (l, i) => `<div class="tank" style="--v:${l.v}%;--c:${l.v < 20 ? 'var(--low)' : skin(PALETTE[i % 8])}">${twice(`<span>${esc(l.n)}<b><small>残り</small>${l.v}%</b></span>`)}</div><p class="tr">${esc(l.r)}</p>`;
+const tank = (l, i) => `<div class="tank" style="--v:${l.v}%;--c:${l.v < 20 ? 'var(--low)' : skin(PALETTE[i % 8])}">${twice(`<span><em>${esc(l.n)}</em><b><small>残り</small>${l.v}%</b></span>`)}</div><p class="tr">${esc(l.r)}</p>`;
 const plug = (go, arg, lead, name, warn) => `<button data-go="${go}" data-arg="${esc(arg)}" aria-label="${esc(name)}${warn ? `、${esc(warn)}` : ''}"${warn ? ' class="warn"' : ''}><i>${lead}</i><span>${esc(name)}</span></button>`;
 /**
- * 管理に出す利用枠。まず、既定のモデルが使っているプロバイダーの枠を、残りの少ないものから2つまで。
- * ほかのプロバイダーは、いちばん少ない枠だけを1行ずつ出す。残りがわずかなものを、見落とさないようにする。
+ * 管理に出すゲージ。「すべて」の画面でピンを付けたものを、2本まで出す。
+ * まだ選んでいないとき（V.gauges が null）は、既定のモデルが使っているプロバイダーから、残りの少ない2本を出す。
+ * その2本は枠線だけのピンで示し、どれか1つを押したところから、自分の選択が始まる。
+ * 出していない枠でも、残りがわずかになったら1行で知らせる。
  */
+const GMAX = 2, GLOW = 20, gkey = (l) => `${l.p}/${l.n}`;
+V.gauges = (() => { try { const L = JSON.parse(KEEP.get('gauges')); return Array.isArray(L) ? L : null; } catch { return null; } })();
 const inUse = () => modelOf(V.appModel)?.p.n, limOf = (p) => LIMITS.map((l, i) => ({ ...l, i })).filter((l) => l.p === p).sort((a, b) => a.v - b.v), limBy = () => [...new Set(LIMITS.map((l) => l.p))].sort((a, b) => (b === inUse()) - (a === inUse()));
+const limAll = () => limBy().flatMap((p) => limOf(p).sort((a, b) => a.i - b.i));
+const gauges = () => { const own = limOf(inUse()), pick = V.gauges || (own.length ? own : limAll().sort((a, b) => a.v - b.v)).slice(0, GMAX).map(gkey); return limAll().filter((l) => pick.includes(gkey(l))); };
+const setGauges = (L) => { V.gauges = L; KEEP.set('gauges', JSON.stringify(L)); };
 const limHub = () => {
-  const p = inUse(), own = limOf(p).slice(0, 2).sort((a, b) => a.i - b.i), rest = limBy().filter((q) => q !== p).map((q) => limOf(q)[0]).sort((a, b) => a.v - b.v);
-  return `<p class="lp"><b>${esc(p)}</b><span>既定のモデルで使用中</span></p>${own.length ? own.map((l) => tank(l, l.i)).join('') : '<p class="tr">このプロバイダーには、利用枠がありません</p>'}${rest.length ? `<div class="rows" style="margin-top:6px">${rest.map((l) => row(l.p, { s: l.n, rh: l.v < 20 ? `<b class="hot">残り${l.v}%</b>` : `残り${l.v}%`, go: 'limits', arg: l.p })).join('')}</div>` : ''}`;
+  const G = gauges(), low = limAll().filter((l) => l.v < GLOW && !G.some((g) => g.i === l.i)).sort((a, b) => a.v - b.v);
+  const L = [...low.map((l) => row(l.p, { s: l.n, rh: `<b class="hot">残り${l.v}%</b>`, go: 'limits', arg: l.p })), !G.length && row('表示するゲージを選ぶ', { i: 'pin', go: 'limits' })].filter(Boolean);
+  return [...new Set(G.map((l) => l.p))].map((p) => `<p class="lp"><b>${esc(p)}</b>${p === inUse() ? '<span>既定のモデルで使用中</span>' : ''}</p>${G.filter((l) => l.p === p).map((l) => tank(l, l.i)).join('')}`).join('') + (L.length ? `<div class="rows" style="margin-top:6px">${L.join('')}</div>` : '');
 };
 const HUB = {
   limits: ['利用枠', limHub, () => mini('すべて', { go: 'limits', aria: '利用枠をすべて見る' })],
@@ -19,7 +27,7 @@ const HUB = {
   vault: ['保管庫', () => rows(row('パスワード・カード・住所', { i: 'lock', r: `${VAULT.length}件`, go: 'vault' }), row('外部パスワード管理', { i: 'key', r: MANAGERS.filter((m) => m.st === 'open').length ? '1つ解除中' : 'ロック中', go: 'managers' }), row('API キー', { i: 'term', r: `${KEYS.length}件`, go: 'keys' }))],
   brains: ['モデル', () => rows(row('既定のモデル', { i: 'brain', rh: `<code>${V.appModel}</code>`, go: 'model', arg: 'app:' }), row('表示するモデル', { i: 'eye', r: modelsN(), go: 'models' }), row('AI プロバイダー', { i: 'server', r: `${PROVIDERS.filter((p) => p.on).length}件接続中`, go: 'providers' }))],
   safe: ['通知と安全', () => rows(row('プッシュ通知', { i: 'bell', r: V.push === 'on' ? 'オン' : 'オフ', go: 'push' }), row('ロックと本人確認', { i: 'shield', r: S.demo ? 'デモ中は変更不可' : V.applock ? `オン・${V.lockAfter}` : 'オフ', go: 'locks', off: S.demo }))],
-  look: ['表示', () => `<p class="sl">テーマ</p>${seg('theme', [['auto', '自動'], ['light', 'ライト'], ['dark', 'ダーク']], V.theme, 'テーマ')}<p class="sl">チームの表示</p>${seg('team', [['body', '全体（動きあり）'], ['list', '一覧（軽量）']], V.team, 'チームの表示')}<p class="tr">一覧では顔を動かさず、描画を止めます。重いときや、人数が多いときに向いています。</p><div class="rows" style="margin-top:8px">${tog('autoLive', '作業の画面を自動で開く', { i: 'screen', s: 'パソコンやブラウザの操作が始まると、会話の上に小さく表示します' })}</div>`],
+  look: ['表示', () => `<p class="sl">テーマ</p>${seg('theme', [['auto', '自動'], ['light', 'ライト'], ['dark', 'ダーク']], V.theme, 'テーマ')}<p class="sl">チームの表示</p>${seg('team', [['body', '全体（動きあり）'], ['list', '一覧（軽量）']], V.team, 'チームの表示')}<p class="tr">一覧で動くのは、作業中のエージェントだけです。重いときや、人数が多いときに向いています。</p><div class="rows" style="margin-top:8px">${tog('autoLive', '作業の画面を自動で開く', { i: 'screen', s: 'パソコンやブラウザの操作が始まると、会話の上に小さく表示します' })}</div>`],
   app: ['接続とアプリ', () => rows(S.demo ? [row('デモモード', { i: 'info', s: 'オフライン・架空データ' }), row('デモを終了', { i: 'ext', do: 'out' })] : row('接続先', { i: 'server', s: '自宅の Hermes・moonbase', rh: S.view === 'off' ? '<b class="hot">オフライン</b>' : '接続中', go: 'server' }), row('使い方を見る', { i: 'play', do: 'how' }), row('このアプリについて', { i: 'info', r: '0.1.0', go: 'about' }))],
 };
 function drawTools() {
@@ -33,8 +41,13 @@ JUMP.tools = JUMP.setup = (sec) => { toRoot('tools'); const n = sec && $(`[data-
 /* ---------- 利用枠 ---------- */
 PAGES.limits = {
   t: '利用枠', who: 'all', init: (c) => { c.v.p = c.arg || 'all'; }, right: () => `<button class="round" data-do="up" aria-label="使用状況を更新">${ico(I.redo, 25)}</button>`, empty: ['使用状況はまだありません', 'AI プロバイダーを接続すると、利用枠の残りがここに表示されます。', btn('プロバイダーを追加', { go: 'providers' })],
-  body(c) { const P = limBy(); return `${pills('p', [['all', 'すべて'], ...P.map((p) => [p, p])], c.v.p, 'プロバイダー')}${P.filter((p) => c.v.p === 'all' || c.v.p === p).map((p) => sect(esc(p), p === inUse() ? '<small>既定のモデルで使用中</small>' : '') + LIMITS.filter((l) => l.p === p).map((l) => `<button class="tk" data-do="one" data-x="${LIMITS.indexOf(l)}">${tank(l, LIMITS.indexOf(l))}</button>`).join('')).join('')}${note(`${c.v.w || 'たった今'}更新しました。`)}`; },
-  on: { up: async (x, c) => { setView('load'); await wait(600); setView('ok'); c.v.w = 'たった今'; }, one: (i) => { const l = LIMITS[i]; sheet(() => `<h2>${esc(l.n)}</h2><p class="sub">${esc(l.p)}</p><div style="height:12px"></div>${tank(l, +i)}${kv([['残り', `${l.v}%`], ['使用済み', l.money ? '$16.40' : `${100 - l.v}%`], ['次にリセット', l.r.replace(' にリセット', '').replace('でリセット', '')], ['現在のペース', l.v < 20 ? 'このペースでは2日で上限に達します' : '余裕があります', l.v < 20]])}<h3>使用量の内訳</h3>${rows([['research', '48%'], ['mech', '27%'], ['luna', '14%']].map(([m, v]) => row(nameOf(m), { lead: faceOf(m, 36, 'idle'), r: v })))}`); } },
+  body(c) {
+    const P = limBy(), G = gauges().map(gkey), one = (l) => { const on = G.includes(gkey(l)); return `<div class="gp"><button class="tk" data-do="one" data-x="${l.i}">${tank(l, l.i)}</button><button class="pinb" id="pin${l.i}" data-do="pin" data-x="${l.i}" aria-pressed="${!!V.gauges && on}"${on && !V.gauges ? ' data-auto' : ''} aria-label="${esc(l.p)}の${esc(l.n)}を管理に表示${on && !V.gauges ? '（自動で表示中）' : ''}">${ico(I.pin, 23)}</button></div>`; };
+    return `${pills('p', [['all', 'すべて'], ...P.map((p) => [p, p])], c.v.p, 'プロバイダー')}
+      <div class="gz"><p><b>管理に表示するゲージ</b><span>${V.gauges ? `${GMAX}本中 ${G.length}本を選択中` : `ピンで${GMAX}本まで選べます`}</span></p>${V.gauges ? mini('自動に戻す', { do: 'auto' }) : '<span class="gn">自動</span>'}</div>
+      <div class="${V.gauges && G.length >= GMAX ? 'full' : ''}">${P.filter((p) => c.v.p === 'all' || c.v.p === p).map((p) => sect(esc(p), p === inUse() ? '<small>既定のモデルで使用中</small>' : '') + limAll().filter((l) => l.p === p).map(one).join('')).join('')}</div>${note(`${c.v.w || 'たった今'}更新しました。`)}`;
+  },
+  on: { pin: (i) => { const k = gkey(LIMITS[i]), L = V.gauges ? gauges().map(gkey) : [], on = L.includes(k); if (!on && L.length >= GMAX) { say(`表示できるのは${GMAX}本までです。先に1本外してください`); return; } setGauges(on ? L.filter((x) => x !== k) : [...L, k]); buzz(8); drawPage(); }, auto: () => { setGauges(null); drawPage(); say('自動で選ぶ設定に戻しました'); }, up: async (x, c) => { setView('load'); await wait(600); setView('ok'); c.v.w = 'たった今'; }, one: (i) => { const l = LIMITS[i]; sheet(() => `<h2>${esc(l.n)}</h2><p class="sub">${esc(l.p)}</p><div style="height:12px"></div>${tank(l, +i)}${kv([['残り', `${l.v}%`], ['使用済み', l.money ? '$16.40' : `${100 - l.v}%`], ['次にリセット', l.r.replace(' にリセット', '').replace('でリセット', '')], ['現在のペース', l.v < 20 ? 'このペースでは2日で上限に達します' : '余裕があります', l.v < 20]])}<h3>使用量の内訳</h3>${rows([['research', '48%'], ['mech', '27%'], ['luna', '14%']].map(([m, v]) => row(nameOf(m), { lead: faceOf(m, 36, 'idle'), r: v })))}`); } },
 };
 
 /* ---------- 連携 ---------- */

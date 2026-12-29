@@ -1,4 +1,4 @@
-// エージェント：押し合う全体表示と、動かない顔が行に並ぶ軽い一覧。依頼・探すもここにある。
+// エージェント：押し合う全体表示と、作業中の顔だけが動く軽い一覧。依頼・探すもここにある。
 const rank = (m) => ({ wait: 5, news: 4, work: 3, idle: 2, sleep: 1 })[m.state];
 const asking = () => dock.dataset.mode === 'ask';
 const weight = (m) => {
@@ -68,7 +68,7 @@ const home = {
       m.wide.t = asking() && m === S.pick ? 1 : homeDrag?.m === m ? .8 : 0;
     }
   },
-  /** 一覧。体は行の左端へ歩いて並び、着いたら動かない絵に替わる。そのあとは何も描かない。 */
+  /** 一覧。体は行の左端へ歩いて並び、着いたら小さな絵（rowFace）に替わる。そのあと canvas には何も描かない。 */
   rows(dt) {
     if (!cast.length) return; castT += dt; let moving = false;
     for (const m of mates) {
@@ -131,6 +131,10 @@ const headline = () => {
 };
 /** ホームに出す一行。対応待ちはその内容、作業中は「作業中」だけ、ほかは最後の返信。 */
 const lineOf = (m) => ['off', 'load'].includes(S.view) ? '' : m.state !== 'wait' && owes(m) ? '対応待ち' : m.state === 'work' && !m.doing ? '作業中' : m.line;
+/** いま手を動かしているか。メインでもサイドでも、どれか1つの会話が進んでいれば作業中。 */
+const atWork = (m) => S.view === 'ok' && (m.state === 'work' || m.threads.some((t) => !t.archived && t.state === 'work'));
+/** 一覧の顔。作業中の相手だけ、目と体を CSS で動かす。行を描き直しても続きから動くように、始まりの位置は時刻で決める。 */
+const rowFace = (m, mood) => atWork(m) ? `<span class="busy" style="--at:${(-performance.now() / 1000 - m.ph).toFixed(2)}s">${faceSVG(m, 62, mood === 'happy' ? mood : 'work')}</span>` : faceSVG(m, 62, mood);
 const sideNews = (m) => m.threads.some((t, i) => i && !t.archived && (t.unread || t.state === 'work'));
 const statusOf = (m) => owes(m) ? `<b class="st wait">対応待ち</b>` : m.state === 'work' ? '<b class="st">作業中</b>' : m.state === 'news' ? '<b class="st">新着</b>' : '';
 function drawHome() {
@@ -147,9 +151,9 @@ function drawHome() {
   H.replaceChildren(); for (const m of mates) m.rowEl = null;
   for (const [k, t, L] of sec) {
     // 依頼中は、見出しをはぶいて全員を並べ、行に触れて相手を選ぶ
-    if (ask) { for (const m of L) { const on = S.pick === m, r = el(`<div class="mrow${on ? ' on' : ''}"><button class="mb" data-do="open" data-x="${m.id}" aria-pressed="${on}"><span class="av">${faceSVG(m, 62, on ? 'happy' : 'idle')}</span><span class="tx"><b>${esc(m.name)}</b><small>${esc(m.role)}</small></span>${on ? ico(I.ok, 22, 2.8) : ''}</button></div>`); m.rowEl = r; H.append(r); } continue; }
+    if (ask) { for (const m of L) { const on = S.pick === m, r = el(`<div class="mrow${on ? ' on' : ''}"><button class="mb" data-do="open" data-x="${m.id}" aria-pressed="${on}"><span class="av">${rowFace(m, on ? 'happy' : 'idle')}</span><span class="tx"><b>${esc(m.name)}</b><small>${esc(m.role)}</small></span>${on ? ico(I.ok, 22, 2.8) : ''}</button></div>`); m.rowEl = r; H.append(r); } continue; }
     const shut = V[`fold.${k}`]; H.append(el(`<button class="fold" data-do="fold" data-x="${esc(k)}" aria-expanded="${!shut}"><span>${esc(t)}</span><small>${L.length}</small>${ico(shut ? I.go : I.dn, 17, 2.8)}</button>`)); if (shut) continue;
-    for (const m of [...L].sort((a, b) => rank(b) - rank(a))) { const r = el(`<div class="mrow${cast.includes(m) ? ' out' : ''}"><button class="mb" data-do="open" data-x="${m.id}"><span class="av">${faceSVG(m, 62, m.dozing ? 'sleep' : m.state)}</span><span class="tx"><b>${esc(m.name)}${m.mute ? ico(I.belloff, 15) : ''}</b><small>${statusOf(m)}${esc((m.state === 'work' && !m.doing ? sideTitle(m) || lastWords(m) : m.line) || '')}</small></span><time>${esc(m.threads[0].when)}</time></button><button class="mm" data-do="menu" data-x="${m.id}" aria-label="${esc(m.name)}のメニュー">${ico(I.more, 22)}</button></div>`); m.rowEl = r; H.append(r); if (sideNews(m)) $('time', r).classList.add('dot'); }
+    for (const m of [...L].sort((a, b) => rank(b) - rank(a))) { const r = el(`<div class="mrow${cast.includes(m) ? ' out' : ''}"><button class="mb" data-do="open" data-x="${m.id}"><span class="av">${rowFace(m, m.dozing ? 'sleep' : m.state)}</span><span class="tx"><b>${esc(m.name)}${m.mute ? ico(I.belloff, 15) : ''}</b><small>${statusOf(m)}${esc((m.state === 'work' && !m.doing ? sideTitle(m) || lastWords(m) : m.line) || '')}</small></span><time>${esc(m.threads[0].when)}</time></button><button class="mm" data-do="menu" data-x="${m.id}" aria-label="${esc(m.name)}のメニュー">${ico(I.more, 22)}</button></div>`); m.rowEl = r; H.append(r); if (sideNews(m)) $('time', r).classList.add('dot'); }
   }
   const hid = [...mates.filter((m) => m.hidden), ...MATES.filter((d) => d.hidden && !by(d.id))]; if (hid.length && F === 'all' && !ask) { const shut = V['fold.hid'] !== false; H.append(el(`<button class="fold" data-do="fold" data-x="hid" aria-expanded="${!shut}"><span>非表示</span><small>${hid.length}</small>${ico(shut ? I.go : I.dn, 17, 2.8)}</button>`)); if (!shut) for (const m of hid) H.append(el(`<div class="mrow"><button class="mb" data-do="unhide" data-x="${m.id}"><span class="av">${faceOf(m.id, 48, 'sleep')}</span><span class="tx"><b>${esc(m.name)}</b><small>タップで一覧に戻す</small></span></button></div>`)); }
   H.scrollTop = y; const on = ask && $('.mrow.on', H); if (on) { const top = on.offsetTop, end = top + on.offsetHeight - H.clientHeight + parseFloat(getComputedStyle(H).paddingBottom); if (H.scrollTop < end) H.scrollTop = end; if (H.scrollTop > top - 6) H.scrollTop = top - 6; }
@@ -218,7 +222,7 @@ function endAsk() { S.pick = null; askT.value = ''; askT.blur(); size(); setDock
 function askFace() { const m = S.pick || by('luna') || mates[0]; $('#askS').innerHTML = faceSVG(m, 50, 'idle'); $('#askS').setAttribute('aria-label', `${m.name}に送る`); }
 const size = () => { askT.style.height = 'auto'; askT.style.height = Math.min(104, askT.scrollHeight) + 'px'; };
 // 設定や機能も、名前で探せる
-const PLACES = [['受信トレイ', 'inbox', '通知 承認 届いた'], ['すべてのルーティン', 'routines', '定期実行 予定 毎朝'], ['連携', 'connect', 'コネクタ アプリ MCP'], ['保管庫', 'vault', 'パスワード ログイン カード 住所 保管庫'], ['外部パスワード管理', 'managers', '1Password Bitwarden'], ['API キー', 'keys', '環境変数'], ['利用枠', 'limits', 'レート制限 使用状況 残り'], ['AI プロバイダー', 'providers', 'モデル サインイン'], ['既定のモデル', 'model', 'モデル', 'app:'], ['表示するモデル', 'models', 'モデル管理 非表示 隠す'], ['チームの表示', 'tools', '設定 一覧 リスト 全体 軽い 重い 動き', 'look'], ['テーマ', 'tools', '設定 外観 ダーク ライト 夜 表示', 'look'], ['作業の画面を自動で開く', 'tools', '設定 表示', 'look'], ['プッシュ通知', 'push', '設定 通知 お知らせ'], ['ロックと本人確認', 'locks', '設定 アプリロック 生体認証 PIN'], ['接続先', 'server', '設定 サーバー サインアウト ログアウト'], ['このアプリについて', 'about', 'バージョン ライセンス']];
+const PLACES = [['受信トレイ', 'inbox', '通知 承認 届いた'], ['すべてのルーティン', 'routines', '定期実行 予定 毎朝'], ['連携', 'connect', 'コネクタ アプリ MCP'], ['保管庫', 'vault', 'パスワード ログイン カード 住所 保管庫'], ['外部パスワード管理', 'managers', '1Password Bitwarden'], ['API キー', 'keys', '環境変数'], ['利用枠', 'limits', 'レート制限 使用状況 使用量 残り ゲージ ピン'], ['AI プロバイダー', 'providers', 'モデル サインイン'], ['既定のモデル', 'model', 'モデル', 'app:'], ['表示するモデル', 'models', 'モデル管理 非表示 隠す'], ['チームの表示', 'tools', '設定 一覧 リスト 全体 軽い 重い 動き', 'look'], ['テーマ', 'tools', '設定 外観 ダーク ライト 夜 表示', 'look'], ['作業の画面を自動で開く', 'tools', '設定 表示', 'look'], ['プッシュ通知', 'push', '設定 通知 お知らせ'], ['ロックと本人確認', 'locks', '設定 アプリロック 生体認証 PIN'], ['接続先', 'server', '設定 サーバー サインアウト ログアウト'], ['このアプリについて', 'about', 'バージョン ライセンス']];
 const plain = (q) => (q.me || q.a || '').replace(/\*\*/g, '');
 function searchAll(v, cat = 'all') {
   const key = v.replace(/[をにはのがでと、。？?！!]/g, ' ').split(/\s+/).filter((k) => k.length > 1 || v.trim().length === 1), out = { people: [], talk: [], arc: [], link: [], place: [] }; if (!key.length) return out; const has = (t) => key.find((k) => t.toLowerCase().includes(k.toLowerCase()));
