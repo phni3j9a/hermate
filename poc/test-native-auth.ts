@@ -201,6 +201,7 @@ const gateway = Bun.serve({
 const origin = `http://127.0.0.1:${gateway.port}`;
 let saved: StoredAuth | null = null;
 let savedKey: string | null = null;
+let onCommit: (() => void) | undefined;
 const secure = new Map<string, string>();
 const seedLegacy = (auth: StoredAuth) => {
   for (const key of [...secure.keys()]) if (key === 'hermate.connections.v1' || key.startsWith('hermate.auth.')) secure.delete(key);
@@ -211,6 +212,7 @@ const seedLegacy = (auth: StoredAuth) => {
 mock.module('expo-secure-store', () => ({
   async setItemAsync(key: string, json: string) {
     if (key.startsWith('hermate.auth.')) {
+      onCommit?.();
       assert.match(key, /^hermate\.auth\.v2\.[A-Za-z0-9._-]+$/);
       assert.deepEqual(parseStoredAuth(json), JSON.parse(json));
       saved = JSON.parse(json);
@@ -404,6 +406,11 @@ try {
   unsubscribe(); delay = undefined;
   assert(!states.includes('connected')); assert.equal(snap().state, 'signed_out'); assert.equal(saved, null);
   assert.equal(nativeLogouts.length, 0, 'cancelled login is not an explicit sign-out');
+  onCommit = () => client.cancelProviderSignIn();
+  await client.signInWithProvider(origin, 'nous');
+  onCommit = undefined;
+  assert.equal(snap().state, 'connected', 'once the non-cancellable secure write starts, finish activating that account');
+  assert.equal((await storage.load())?.username, snap().username);
   loginId = undefined;
   for (badRefresh of [Response.json({ access_token: 'foreign', user_id: 'u2' }),
     Response.json({ access_token: 'foreign', provider: 'other' }), new Response('{'), Response.json({})]) {

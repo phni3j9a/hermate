@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { HermesClient, isTestHttpWrite, TEST_PROFILE } from '../src/hermes/transport/client';
 import { GatewaySession } from '../src/hermes/transport/session';
-import { enterDemoAccount } from '../src/storage/account-data';
+import { enterDemoAccount, switchAccount } from '../src/storage/account-data';
 import {
   decryptSealedPreview, encryptSealedPreview, fromBase64, toBase64, utf8Decode, utf8Encode,
 } from '../src/hermes/push/crypto';
@@ -443,6 +443,8 @@ const late = syncRelayDevice({ ...deps(), fetchImpl: (async (input: RequestInfo 
   started(); await gate; return relayFetch(input, init);
 }) as typeof fetch });
 await fetching;
+const previousDevice = saved;
+saved = null; // sign-out removed local credentials before the relay request completed
 const leaveDemo = enterDemoAccount();
 land();
 await new Promise((r) => setTimeout(r, 10));
@@ -451,7 +453,19 @@ leaveDemo();
 assert.equal(await late, null);
 assert.equal(calls.at(-1)?.method, 'DELETE');
 assert(!devices.has(relayKey(on.creds!.relayUrl, on.creds!.installKey, on.creds!.deviceId)));
+saved = previousDevice;
 assert.equal(await syncRelayDevice(deps()), 'fcm-token-1'); // registered again for the checks below
+
+// A repair reuses the existing installation. A switch before its relay response is not a stop.
+const repairBefore = calls.length;
+const repairDuringSwitch = await repairPush({ ...deps(), fetchImpl: (async (input, init) => {
+  const response = await relayFetch(input, init);
+  if (init?.method === 'POST') await switchAccount(null);
+  return response;
+}) as typeof fetch });
+assert.equal(repairDuringSwitch.phase, 'off');
+assert.equal(calls.slice(repairBefore).some(c => c.method === 'DELETE'), false);
+assert(devices.has(relayKey(saved!.relayUrl, saved!.installKey, saved!.deviceId)));
 
 // The Gateway was re-paired elsewhere with another key: the stored key conflicts, so the Gateway's key is adopted.
 profileOf(TEST_PROFILE).key = 'rotated-install-key-0123456789abcdefABCDEF';

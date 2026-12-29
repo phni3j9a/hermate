@@ -514,18 +514,23 @@ try {
     await refreshHold.started;
     assert.equal(await bearerClient.switchConnection(cookieConn.connection.id), true);
     assert.equal(bearerClient.getSnapshot().connectionId, cookieConn.connection.id);
+    // A→B→A must not reload A until its original rotation and SecureStore write have settled.
+    const switchingBack = bearerClient.switchConnection(bearerConn.connection.id);
+    await Bun.sleep(10);
+    assert.equal(indexOf().activeConnectionId, cookieConn.connection.id);
     refreshHold.release();
+    assert(await switchingBack);
     const refreshResult = await refreshRequest;
     assert(refreshResult instanceof Error, 'a request from the superseded session is cancelled');
     await until(() => storedAuth(bearerConn.connection.id)?.mode === 'native-bearer' &&
       (storedAuth(bearerConn.connection.id) as Extract<StoredAuth, { mode: 'native-bearer' }>).refreshToken === 'refresh-nbe-1');
     assert.deepEqual(storedAuth(cookieConn.connection.id), cookieAuth, 'bearer rotation must not touch the active cookie server');
-    assert.equal(indexOf().activeConnectionId, cookieConn.connection.id);
+    assert.equal(indexOf().activeConnectionId, bearerConn.connection.id);
+    assert.equal(gwBearer.state.refreshCalls, 1);
     assert.equal(gwBearer.state.logouts, 0);
     assert.equal(gwCookie.state.logouts, 0);
 
     // Storage error during a bearer rotation clears only the target auth; another saved server stays intact.
-    assert.equal(await bearerClient.switchConnection(bearerConn.connection.id), true);
     assert.equal(bearerClient.getSnapshot().state, 'connected');
     gwBearer.state.bearer!.requireRefresh = true;
     failSecureSet = key => key === authKeyOf(bearerConn.connection.id);

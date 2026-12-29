@@ -37,13 +37,14 @@ mock.module('expo-local-authentication', () => ({
     return success ? { success } : { success, error: 'user_cancel' };
   },
 }));
+let tapped: (event: { url: string }) => void;
 mock.module('react-native', () => ({
   NativeModules: { HermateRecents: { protectRecents: async (enabled: boolean) => {
     if (!activityReady) throw Error('No Activity');
     secure = enabled;
   } } },
   Alert: { alert: () => notices++ }, Platform: { OS: 'android' }, AppState: appState,
-  Linking: { getInitialURL: async () => 'hermate://push-open?kind=test', addEventListener: noop },
+  Linking: { getInitialURL: async () => 'hermate://push-open?kind=test', addEventListener: (_: string, fn: typeof tapped) => { tapped = fn; } },
 }));
 const { getLock, loadLock, mountLock, changeLock, onLockAppState, useLockCovered, finishUnlockSmile } = await import('../src/features/lock/lock-store');
 const sheetVisible = () => !useLockCovered();
@@ -81,7 +82,7 @@ mock.module('expo-crypto', () => ({}));
 mock.module('expo-device', () => ({}));
 mock.module('expo-notifications', () => ({ addNotificationResponseReceivedListener: noop }));
 mock.module('../src/hermes/client-context', () => ({ useAuthState: () => ({ profiles: [], state: 'connected' }), useHermesClient: noop }));
-mock.module('../src/hermes/push/store', () => ({ pushNative: {}, pushStore: {} }));
+mock.module('../src/hermes/push/store', () => ({ pushNative: {}, pushStore: { load: async () => ({ installId: 'b'.repeat(64) }) } }));
 mock.module('../src/storage/prefs-store', () => ({ getPrefs: noop, updatePrefs: noop, usePrefs: noop }));
 mock.module('../src/features/bots/bots-store', () => ({ loadBotsLocal: noop }));
 const { usePushLinks } = await import('../src/features/notifications/use-push');
@@ -107,6 +108,15 @@ finishUnlockSmile();
 render();
 render();
 assert.deepEqual(routes, ['Push']);
+const { switchAccount } = await import('../src/storage/account-data');
+await switchAccount('B');
+const incoming = (id: string) => tapped({ url: `hermate://push-open?install_id=${id.repeat(64)}&kind=reply&session_id=example` });
+incoming('a');
+await Bun.sleep(0);
+assert.deepEqual(routes, ['Push'], 'never open another server’s session');
+incoming('b');
+await Bun.sleep(0);
+assert.deepEqual(routes, ['Push', 'Main']);
 
 assert.ok(sheetVisible());
 onLockAppState('background');

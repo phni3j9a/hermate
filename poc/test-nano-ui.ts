@@ -70,6 +70,9 @@ for (const file of ['../src/features/groups/GroupScreen.tsx', '../src/features/g
   assert.match(source, /supportsFeature\(snap, 'groups'\)/);
   assert.match(source, /FeatureUnavailable feature="groups"/);
 }
+const waiting = read('../src/features/notifications/use-waiting.ts');
+assert.match(waiting, /supportsFeature\(client\.getSnapshot\(\), 'groups'\)/);
+assert.match(waiting, /supportsFeature\(client\.getSnapshot\(\), 'kanban'\)/);
 const bots = read('../src/features/bots/BotsScreen.tsx');
 assert.match(bots, /groupsSupported = supportsFeature\(auth, 'groups'\)/);
 assert.match(bots, /displaySupported = supportsFeature\(auth, 'display'\)/);

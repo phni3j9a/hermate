@@ -321,6 +321,7 @@ export class HermesClient {
   // Retained after exhaustion for foreground recovery, cleared on success or explicit cancellation.
   private retry?: { next: number; timer?: ReturnType<typeof setTimeout> };
   private storageTail?: Promise<unknown>;
+  private rotations = new Map<string, Promise<void>>();
   private readonly fetchImpl: typeof fetch;
   private readonly connections: ConnectionStorage;
   /** Trusted saved connection represented by the current snapshot/session. */
@@ -386,6 +387,12 @@ export class HermesClient {
   private reset() {
     this.cancelProviderSignIn();
     this.providerLogin = undefined;
+    const id = this.connection?.id, pending = this.session?.pendingRefresh;
+    if (id && pending) {
+      // A→B need not wait for A, but A→B→A must not replay A's spent refresh token.
+      const settled = pending.catch(() => {}).finally(() => this.rotations.delete(id));
+      this.rotations.set(id, settled);
+    }
     this.identity++;
     const rpc = this.rpc;
     this.rpc = undefined;
@@ -540,6 +547,7 @@ export class HermesClient {
     if (beforeConnect) {
       await beforeConnect(lastConnectedAt);
       this.check(g);
+      if (rpc.connectionState !== 'open') throw Error('Disconnected');
     }
     this.retry = undefined;
     this.update({ state: 'connected', lastConnectedAt, runtime, profiles, error: null,
@@ -635,6 +643,9 @@ export class HermesClient {
     let auth: StoredAuth | undefined;
     let saving = false;
     const persist = async (time?: number) => {
+      check();
+      // SecureStore writes cannot be cancelled. Commit is the end of the cancellable browser flow.
+      this.providerLogin = undefined;
       saving = true;
       const record = input.mode === 'cookie' ? this.cookieRecord(session!.jar.snapshot()) : auth!;
       const result = await this.persistLogin(g, record, time);
@@ -747,15 +758,25 @@ export class HermesClient {
     this.update(initial());
     await this.storageTail;
     this.check(g);
-    const loaded = await this.connections.loadActiveConnection();
+    let loaded = await this.connections.loadActiveConnection();
     this.check(g);
     if (!loaded) return false;
+    const rotation = this.rotations.get(loaded.connection.id);
+    if (rotation) {
+      await rotation;
+      loaded = await this.connections.loadActiveConnection();
+      this.check(g);
+      if (!loaded) return false;
+    }
     return this.applyRestore(g, loaded, previous);
   }
   /** Switch to a saved connection via the normal restore lifecycle (no logout/purge of any server). */
   async switchConnection(id: string): Promise<boolean> {
     if (this.demo) return false;
     const identity = this.identity;
+    const rotation = this.rotations.get(id) ?? (id === this.connection?.id ? this.session?.pendingRefresh : undefined);
+    // Rotation persists on the storage queue, so wait outside that queue.
+    if (rotation) await rotation.catch(() => {});
     // Keep the current session usable if the requested record is missing or SecureStore fails.
     const loaded = await this.store(async () => {
       if (identity !== this.identity) return null;

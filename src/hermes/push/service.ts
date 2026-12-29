@@ -233,6 +233,15 @@ async function alignProfile(deps: PushDeps, profile: string, relayUrl: string, b
   return result.notificationsReady && result.installId === base.installId && normalizeRelayUrl(result.relayUrl) === relayUrl;
 }
 
+// Only undo an in-flight relay upsert when the registration is no longer stored. A switch (even via
+// the add-server form) is not a stop, and a repair can reuse the original device id and install key.
+async function discardUnsaved(deps: PushDeps, creds: PushCredentials) {
+  await outsideDemo();
+  const stored = await deps.store.load(scopeOf(creds));
+  if (stored?.deviceId === creds.deviceId && stored.installKey === creds.installKey && stored.relayUrl === creds.relayUrl) return;
+  await unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl });
+}
+
 /**
  * 受け取りを始める: permission → FCM token → Gateway /pair (primary, then the other profiles) → relay registration →
  * secure + native storage. Also repairs a partial or old-relay setup.
@@ -315,7 +324,7 @@ export async function enablePush(deps: PushDeps): Promise<PushStatus> {
       if (!stale()) await deps.native.setConfig(creds.previewKey, creds.installId, deps.prefs().pushPreviewEnabled, scope);
     });
     if (stale()) {
-      if (!persisted) void unregisterRelayDevice(relayUrl, pair.installKey, deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
+      if (!persisted) await discardUnsaved(deps, creds).catch(() => {});
       return { phase: 'off', creds: null, error: 'gateway' };
     }
     if (stored && (stored.relayUrl !== relayUrl || stored.installKey !== pair.installKey)) {
@@ -431,19 +440,7 @@ export async function syncRelayDevice(deps: PushDeps, token?: string): Promise<s
     prefs: relayPrefsOf(deps.prefs().notifications),
   }, { fetchImpl: deps.fetchImpl });
   if (stale()) {
-    // The relay is never contacted from a demo: decide once the real account (or nobody) is back.
-    await outsideDemo();
-    const now = currentAccount();
-    if (now.demo) return null;
-    const credScope = scopeOf(creds);
-    if (generation === stopGeneration && now.scope && now.scope === credScope) return null;
-    if (account.scope || now.scope) {
-      // Switching accounts keeps the other account's saved registration; only a removed/signed-out target or a
-      // registration whose local credentials are gone is unregistered.
-      const still = await deps.store.load(credScope);
-      if (still?.deviceId === creds.deviceId && still.installKey === creds.installKey) return null;
-    }
-    await unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
+    await discardUnsaved(deps, creds).catch(() => {});
     return null;
   }
   return fcmToken;
