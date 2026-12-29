@@ -255,6 +255,24 @@ function demoLimits() {
   ];
 }
 
+// ---------------------------------------------------------------- Server System demo (#291)
+
+export type DemoSystemScenario = 'available' | 'managed' | 'refused' | 'failed' | 'rollback';
+
+const DEMO_VERSION = 'v1.1.2', DEMO_TARGET = 'v1.1.3', DEMO_ROLLBACK = 'v1.1.1';
+const DEMO_UPDATE_WAIT_MS = 1_500, DEMO_UPDATE_RUN_MS = 4_500;
+const DEMO_GATEWAY_ACTION_MS = 900, DEMO_GATEWAY_RECOVER_MS = 2_500;
+const DEMO_COMMITS = [
+  { sha: 'a1b2c3d', summary: '月面基地の観測メモを改善', author: 'Luna', at: 1_760_000_000 },
+  { sha: '9f8e7d6', summary: 'Gateway の再起動待ちを安定化', author: 'Luna', at: 1_759_996_400 },
+];
+interface DemoUpdateRun {
+  actionId: string; pid: number; startedAt: number; finishedAt: number | null;
+  outcome: 'success' | 'failed' | 'interrupted' | null; fail: boolean; preVersion: string; target: string;
+}
+interface DemoGatewayRun { pid: number; startedAt: number; completedAt: number | null }
+const httpError = (status: number, detail: string) => Object.assign(Error(`HTTP ${status}`), { status, detail });
+
 export class DemoBackend {
   readonly runtime = runtime;
   private chats = fixtures();
@@ -273,6 +291,14 @@ export class DemoBackend {
   private memoryState = new Map<string, DemoMemoryState>();
   private disabledSkills = new Map<string, Set<string>>();
   private readonly kanban = new DemoKanban({ profiles: () => this.profiles });
+  private systemScenario: DemoSystemScenario = 'available';
+  private systemClockOffsetMs = 0;
+  private installedVersion = DEMO_VERSION;
+  private updateRun: DemoUpdateRun | null = null;
+  private updateSerial = 0;
+  private gatewayRun: DemoGatewayRun | null = null;
+  private gatewaySerial = 0;
+  private gatewayUpdatedAt = new Date().toISOString();
   dispatch: (event: GatewayEvent) => void = () => {};
 
   constructor() {
@@ -323,6 +349,186 @@ export class DemoBackend {
     this.timers.clear();
     this.dispatch = () => {};
   }
+
+  /** Demo-only: choose the update outcome the System screen exercises (available by default). */
+  setDemoSystemScenario(scenario: DemoSystemScenario) { this.systemScenario = scenario; }
+  /** Demo-only clock advance so tests can step update/gateway progress without real timers. */
+  advanceDemoSystem(ms: number) { if (Number.isFinite(ms) && ms > 0) this.systemClockOffsetMs += ms; }
+
+  private demoNow() { return Date.now() + this.systemClockOffsetMs; }
+  private syncGateway() {
+    const run = this.gatewayRun;
+    if (!run || run.completedAt !== null || this.demoNow() - run.startedAt < DEMO_GATEWAY_RECOVER_MS) return;
+    run.completedAt = run.startedAt + DEMO_GATEWAY_RECOVER_MS;
+    const at = new Date(run.completedAt).toISOString();
+    this.gatewayUpdatedAt = at === this.gatewayUpdatedAt ? new Date(run.completedAt + 1).toISOString() : at;
+  }
+  private syncUpdate() {
+    const run = this.updateRun;
+    if (!run || run.finishedAt !== null || this.demoNow() - run.startedAt < DEMO_UPDATE_RUN_MS) return;
+    run.finishedAt = run.startedAt + DEMO_UPDATE_RUN_MS;
+    run.outcome = run.fail ? 'failed' : 'success';
+    if (run.outcome === 'success') this.installedVersion = run.target;
+  }
+  private demoReceipt(run: DemoUpdateRun) {
+    const iso = (ms: number | null) => ms === null ? null : new Date(ms).toISOString();
+    const success = run.outcome === 'success';
+    const summary = {
+      outcome: run.outcome ?? 'running', started_at: iso(run.startedAt), finished_at: iso(run.finishedAt),
+      action_id: run.actionId, pre_sha: null, post_sha: null, post_version: success ? run.target : null,
+      fleet_states: [], followups: [], user_action: null,
+    };
+    return {
+      summary,
+      receipt: { ...summary, schema: 1, kind: 'update', pid: run.pid, argv: ['hermes', 'update'],
+        pre_update: { version: run.preVersion }, post_update: success ? { version: run.target } : {},
+        steps: [], skips: [], fleet: [], update_id: `demo-${run.actionId}`, correlation_id: null },
+    };
+  }
+  private demoUpdateCheck() {
+    const current = this.installedVersion;
+    const base = {
+      install_method: 'git', current_version: current, behind: 2 as number | null, update_available: true, can_apply: true,
+      channel_selectable: true, update_command: 'hermes update', message: null as string | null,
+    };
+    if (this.systemScenario === 'managed') return {
+      install_method: 'docker', current_version: current, behind: null, update_available: false, can_apply: false,
+      update_command: 'docker compose pull', message: 'コンテナの管理元で更新してください。',
+    };
+    if (current === DEMO_TARGET) return { ...base, behind: 0, update_available: false, source_version: current, message: "You're on the latest version." };
+    if (this.systemScenario === 'rollback') {
+      if (current === DEMO_ROLLBACK) return { ...base, behind: 0, update_available: false, source_version: current, message: "You're on the latest version." };
+      return { ...base, behind: 1, rollback_to: DEMO_ROLLBACK, source_version: DEMO_ROLLBACK, ahead_of_release: true,
+        message: `This build is newer than the stable release. Updating moves it back to ${DEMO_ROLLBACK}.`, commits: DEMO_COMMITS.slice(0, 1) };
+    }
+    return { ...base, source_version: DEMO_TARGET, channel: 'stable', branch: 'main', ahead_of_release: false, commits: DEMO_COMMITS };
+  }
+  private demoActiveWork() {
+    return [{ kind: 'chat', session_key: 'agent:default:local:dm:demo-work', session_id: 'demo-work-session', profile: 'default',
+      title: '月面図書館の案内', model, current_tool: null, elapsed_s: 42, waiting_for_user: false, pid: 4242, job_id: null, work_id: 'demo-work-1' }];
+  }
+  private demoUpdateStatus() {
+    this.syncUpdate();
+    const run = this.updateRun;
+    if (!run) return { name: 'hermes-update', running: false, exit_code: null, pid: null, lines: [],
+      waiting_for_idle: false, can_cancel: false, cancelling: false, cancelled: false, wait_remaining_s: null };
+    const elapsed = this.demoNow() - run.startedAt, running = run.finishedAt === null;
+    const waiting = running && elapsed < DEMO_UPDATE_WAIT_MS;
+    const remaining = waiting ? Math.max(1, Math.ceil((DEMO_UPDATE_WAIT_MS - elapsed) / 1000)) : null;
+    const started = `=== hermes-update started ${run.actionId} ===`;
+    const lines = waiting ? [started, '⏳ Waiting for in-flight turns to finish…']
+      : running ? [started, '→ Applying update']
+      : run.outcome === 'success' ? [started, '✓ Code updated!', '✓ Gateway restarted']
+      : run.outcome === 'failed' ? [started, '✗ Update failed (demo).'] : [started, '✕ Update cancelled before modifying files.'];
+    return {
+      name: 'hermes-update', running, exit_code: running ? null : run.outcome === 'failed' ? 1 : 0, pid: run.pid, lines,
+      action_id: run.actionId, waiting_for_idle: waiting, can_cancel: waiting, cancelling: false,
+      cancelled: run.outcome === 'interrupted', wait_remaining_s: remaining,
+      active_work: waiting ? this.demoActiveWork() : [], receipt: this.demoReceipt(run).summary,
+    };
+  }
+  private demoStartUpdate() {
+    if (this.systemScenario === 'refused' || this.systemScenario === 'managed') return { ok: false, pid: null, name: 'hermes-update', error: 'update_not_in_place',
+      message: 'この環境ではアプリから更新できません。サーバー上で hermes update を実行してください。', update_command: 'hermes update' };
+    this.syncUpdate();
+    if (this.updateRun && this.updateRun.finishedAt === null) return {
+      ok: true, pid: this.updateRun.pid, name: 'hermes-update', already_running: true, action_id: this.updateRun.actionId };
+    const serial = ++this.updateSerial, actionId = serial.toString(16).padStart(32, '0');
+    const target = this.systemScenario === 'rollback' ? DEMO_ROLLBACK : DEMO_TARGET;
+    this.updateRun = { actionId, pid: 5200 + serial, startedAt: this.demoNow(), finishedAt: null, outcome: null,
+      fail: this.systemScenario === 'failed', preVersion: this.installedVersion, target };
+    return { ok: true, pid: this.updateRun.pid, name: 'hermes-update', action_id: actionId };
+  }
+  private demoCancelUpdate(init?: RequestInit) {
+    let actionId = '';
+    try {
+      const parsed = init?.body ? JSON.parse(String(init.body)) : null;
+      if (parsed && typeof parsed === 'object' && typeof (parsed as { action_id?: unknown }).action_id === 'string') actionId = (parsed as { action_id: string }).action_id;
+    } catch { /* ignore malformed body */ }
+    this.syncUpdate();
+    const run = this.updateRun;
+    if (!run || run.finishedAt !== null) throw httpError(409, 'No running update to cancel.');
+    if (actionId && actionId !== run.actionId) throw httpError(409, 'Update action is no longer current.');
+    if (this.demoNow() - run.startedAt >= DEMO_UPDATE_WAIT_MS) throw httpError(409, 'Update has already begun modifying files and can no longer be cancelled safely.');
+    run.finishedAt = this.demoNow(); run.outcome = 'interrupted';
+    return { ok: true, cancelled: true, pending_exit: false };
+  }
+  private demoSystemStats() {
+    return {
+      os: 'Linux', os_release: '6.8.0-demo', os_version: '#1 SMP DEMO', platform: 'Linux (moon-base)', arch: 'x86_64',
+      hostname: 'moon-base', python_version: '3.12.3', python_impl: 'CPython', hermes_version: this.installedVersion.replace(/^v/, ''),
+      cpu_count: 6, psutil: true, memory: { total: 34_359_738_368, available: 21_474_836_480, used: 12_884_901_888, percent: 37.5 },
+      disk: { total: 274_877_906_944, used: 96_636_764_160, free: 178_241_142_784, percent: 35.2 },
+      cpu_percent: 12.5, load_avg: [0.42, 0.31, 0.28], uptime_seconds: 3 * 86_400 + Math.floor(this.systemClockOffsetMs / 1000),
+      process: { pid: 4100, rss: 187_695_104, create_time: Math.floor(this.demoNow() / 1000) - 3 * 86_400, num_threads: 14 },
+    };
+  }
+  private demoServerStatus() {
+    this.syncUpdate();
+    this.syncGateway();
+    const run = this.gatewayRun, elapsed = run ? this.demoNow() - run.startedAt : Number.POSITIVE_INFINITY;
+    const restarting = !!run && elapsed < DEMO_GATEWAY_RECOVER_MS;
+    const gatewayRunning = !restarting || elapsed >= DEMO_GATEWAY_ACTION_MS;
+    const gatewayState = !restarting ? 'running' : gatewayRunning ? 'starting' : 'stopped';
+    const healthy = gatewayRunning && gatewayState === 'running';
+    return {
+      version: this.installedVersion, release_date: '2026-09-24', can_update_hermes: true,
+      gateway_running: gatewayRunning, gateway_state: gatewayState,
+      gateway_platforms: { local: { state: healthy ? 'connected' : 'disconnected', configured: true } },
+      gateway_updated_at: this.gatewayUpdatedAt, gateway_heartbeat_stale_s: null,
+      gateway_shared_with: healthy ? this.roster.map(([name]) => name) : null,
+      active_agents: healthy ? 1 : 0, active_sessions: healthy ? 1 : 0, gateway_busy: healthy, gateway_drainable: healthy,
+      restart_drain_timeout: 30, auth_required: true, auth_providers: ['password'], auth_flows: ['cookie', 'native_pkce'],
+      profiles: this.roster.map(([name]) => name), gateway_mode: 'multiplex', isolated_profile: null,
+      overall: healthy ? 'ok' : 'degraded',
+      components: {
+        gateway: { status: healthy ? 'ok' : 'degraded', state: gatewayState },
+        dashboard: { status: 'ok', recent_unhandled_errors: 0, last_error_at: null, selftest: 'ok' },
+        storage: { status: 'ok' }, platforms: { status: healthy ? 'ok' : 'degraded', configured: 1, connected: healthy ? 1 : 0 },
+      },
+      memory: { pressure: 'ok', gateway_rss_mb: 179 }, disk: { pressure: 'ok', total_mb: 262_144 },
+    };
+  }
+  private demoGatewayStatus() {
+    this.syncGateway();
+    const run = this.gatewayRun;
+    if (!run) return { name: 'gateway-restart', running: false, exit_code: null, pid: null, lines: [] };
+    const done = this.demoNow() - run.startedAt >= DEMO_GATEWAY_ACTION_MS;
+    return { name: 'gateway-restart', running: !done, exit_code: done ? 0 : null, pid: run.pid,
+      lines: done ? ['=== gateway-restart started ===', '✓ Gateway restart handed off'] : ['=== gateway-restart started ===', '→ Restarting gateway…'] };
+  }
+  private demoRestartGateway(params: URLSearchParams) {
+    const requested = params.get('profile');
+    if (requested && requested !== 'default' && !this.profileState.has(requested)) throw httpError(404, `Profile '${requested}' not found`);
+    this.syncGateway();
+    const active = this.gatewayRun;
+    if (active && active.completedAt === null && this.demoNow() - active.startedAt < DEMO_GATEWAY_RECOVER_MS) return { ok: true, pid: active.pid, name: 'gateway-restart' };
+    const pid = 6100 + (++this.gatewaySerial);
+    this.gatewayRun = { pid, startedAt: this.demoNow(), completedAt: null };
+    return { ok: true, pid, name: 'gateway-restart' };
+  }
+  private systemHttp(route: string, method: string, params: URLSearchParams, init?: RequestInit): unknown {
+    const only = (wanted: string) => { if (method !== wanted) throw httpError(405, 'Method Not Allowed'); };
+    switch (route) {
+      case '/api/status': only('GET'); return this.demoServerStatus();
+      case '/api/system/stats': only('GET'); return this.demoSystemStats();
+      case '/api/profiles/active': only('GET'); return { active: 'default', current: 'default' };
+      case '/api/hermes/update/check': only('GET'); return this.demoUpdateCheck();
+      case '/api/hermes/update/active-work': only('GET'); { const work = this.demoActiveWork(); return { active_work: work, count: work.length }; }
+      case '/api/hermes/update': only('POST'); return this.demoStartUpdate();
+      case '/api/hermes/update/cancel': only('POST'); return this.demoCancelUpdate(init);
+      case '/api/hermes/update/receipt': only('GET'); {
+        this.syncUpdate();
+        if (!this.updateRun) throw httpError(404, 'No update receipt found (no `hermes update` run recorded).');
+        return this.demoReceipt(this.updateRun);
+      }
+      case '/api/actions/hermes-update/status': only('GET'); return this.demoUpdateStatus();
+      case '/api/gateway/restart': only('POST'); return this.demoRestartGateway(params);
+      case '/api/actions/gateway-restart/status': only('GET'); return this.demoGatewayStatus();
+      default: return undefined;
+    }
+  }
+
   private chat(id: unknown) {
     return this.chats.get(String(id)) ?? unavailable();
   }
@@ -956,6 +1162,8 @@ export class DemoBackend {
     const profile = params.get('profile') ?? 'default';
     const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
     if (route.startsWith('/api/plugins/kanban/')) return this.kanban.http(route, method, params, init);
+    const system = this.systemHttp(route, method, params, init);
+    if (system !== undefined) return json(system);
     if (method === 'PUT' && route === '/api/config') {
       const body = init?.body ? JSON.parse(String(init.body)) as {
         config?: {
