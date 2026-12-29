@@ -311,12 +311,14 @@ export function maskSensitiveText(text: string): string {
 /** File tails may start or end in the middle of a PEM block. Preserve the line count. */
 export function maskLogLines(lines: readonly string[]): string[] {
   const boundary = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/g;
+  // A server-side search can omit both PEM boundaries. Cover bare base64 rows and prefixed chunks.
+  const pemBody = /(?:^|\s)(?:MII[A-Za-z0-9+/]+|[A-Za-z0-9+/]{32,})={0,2}(?:\s|$)|^\s*[A-Za-z0-9+/]{2,}={1,2}\s*$/;
   const first = lines.find(line => line.includes('PRIVATE KEY-----'));
   let inside = first?.match(/-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/)?.[1] === 'END';
   return lines.map(line => {
     const continued = inside;
     for (const marker of line.matchAll(boundary)) inside = marker[1] === 'BEGIN';
-    return continued || inside ? SECRET_MASK + (line.endsWith('\n') ? '\n' : '') : maskSensitiveText(line);
+    return continued || inside || pemBody.test(line) ? SECRET_MASK + (line.endsWith('\n') ? '\n' : '') : maskSensitiveText(line);
   });
 }
 

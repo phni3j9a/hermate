@@ -321,6 +321,17 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
   }
 }
 
+// Server search returns matching lines only, without BEGIN/END context.
+{
+  const body = ['MIIexamplePrivateKeyBody987654\n', '  ' + 'AbC+/123'.repeat(8) + '\n', 'AA==\n'];
+  const { client } = fakeClient(() => ({ file: 'agent', lines: body }));
+  const api = createConfigLogsApi(client);
+  for (const search of ['MII', 'AbC+', 'AA==']) {
+    const result = await api.fetchLogs('default', { search });
+    deep(result.lines, body.map(() => SECRET_MASK + '\n'));
+  }
+}
+
 // ---------------------------------------------------------------- PUT /api/config partial patch + read-back
 {
   let effective: ConfigValues = { model: 'Luna Mini', agent: { reasoning_effort: 'medium', service_tier: 'normal' } };
