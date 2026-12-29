@@ -109,7 +109,7 @@ export function TaskComments({
       setBody('');
       if (result.error) {
         setRequeueFailure({
-          message: `コメントは投稿しましたが、再キューできませんでした。${describeKanbanFailure(result.error, workflow)}`,
+          message: `コメントは投稿しましたが、開始待ちに戻せませんでした。${describeKanbanFailure(result.error, workflow)}`,
           retry: result.retry,
         });
         await onChanged();
@@ -148,7 +148,7 @@ export function TaskComments({
     } catch (e) {
       onWriteError(e);
       setRequeueFailure({
-        message: `再キューできませんでした。${describeKanbanFailure(e, workflow)}`,
+        message: `開始待ちに戻せませんでした。${describeKanbanFailure(e, workflow)}`,
         retry,
       });
       await onChanged();

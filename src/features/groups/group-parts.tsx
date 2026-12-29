@@ -313,7 +313,7 @@ export function RoomRow({ room, onPress, preview, now = new Date() }: { room: Ro
   );
   return (
     <PressableRow
-      accessibilityLabel={[`${room.name}、グループチャット、${count}`, line, attention && '要対応', time].filter(Boolean).join('。')}
+      accessibilityLabel={[`${room.name}、グループチャット、${count}`, line, attention && '対応待ち', time].filter(Boolean).join('。')}
       onPress={onPress}
       style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
     >

@@ -65,7 +65,7 @@ const SEARCH_HEIGHT = 50, SEARCH_MARGIN = 2;
 const FOLD_HEIGHT = 48, FOLD_MARGIN = 6;
 const AVATAR_SIZE = 48;
 const AVATAR_CENTER_X = 12 + AVATAR_SIZE / 2;
-const STATE_LABEL: Partial<Record<MateState, string>> = { wait: '返信待ち', work: '作業中', news: '新着' };
+const STATE_LABEL: Partial<Record<MateState, string>> = { wait: '対応待ち', work: '作業中', news: '新着' };
 
 type PreviewState = RoomPreview & { running?: boolean; attentionText?: string };
 type Box = NonNullable<FloatingPopoverProps['anchor']>;
@@ -1179,7 +1179,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                         preview={preview}
                         time={time}
                         sideActive={sideActive}
-                        accessibilityLabel={[bot.name, bot.tag, stateWord, preview, time, bot.attention ? '要対応' : '',
+                        accessibilityLabel={[bot.name, bot.tag, stateWord, preview, time,
                           sideActive ? 'サイドチャットに更新あり' : ''].filter(Boolean).join('、')}
                         menuLabel={`${bot.name}のメニュー`}
                         onPress={() => openListBot(mateId)}

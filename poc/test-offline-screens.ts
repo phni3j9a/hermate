@@ -236,11 +236,11 @@ assert.equal(item('c').line, '新しい返信');
 assert.equal(item('d').state, 'idle');
 assert.equal(item('d').line, '');
 assert.equal(item('group:r1').state, 'wait');
-assert.equal(item('group:r1').line, '返信待ち');
+assert.equal(item('group:r1').line, '対応待ち');
 assert.equal(item('group:r1').color, '#E2E4E9');
 assert.equal(item('group:r1').darkColor, '#9AA1AF');
 assert.deepEqual(item('group:r1').members, ['a', 'c']);
-assert.equal(headlineOf(rich), 'アルファが返信を待っています');
+assert.equal(headlineOf(rich), 'アルファが待っています');
 assert.ok(byProps(rich, (p) => p.label === '受信トレイ、3件').length === 1);
 
 // A job tag does not confer ownership of a different profile's session.
@@ -332,7 +332,7 @@ rosterStatus.d.running = false;
 assert.equal(await refreshRoom({ running: true }), '作業中');
 assert.equal(await refreshRoom({ blocked: true }), '進めますか？');
 const attempt = { member_id: 'c', task_id: 'task', execution_generation: 1 };
-assert.equal(await refreshRoom({ pending_actions: [{ ...attempt, kind: 'retry' }, { ...attempt, kind: 'discard' }] }), '返信待ち');
+assert.equal(await refreshRoom({ pending_actions: [{ ...attempt, kind: 'retry' }, { ...attempt, kind: 'discard' }] }), '対応待ち');
 assert.equal(await refreshRoom({ pending_actions: [{
   ...attempt, kind: 'approval', request_id: 'q',
   approval: { choices: ['once', 'deny'], description: '予定の登録を許可しますか？詳細' },

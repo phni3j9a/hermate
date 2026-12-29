@@ -491,8 +491,8 @@ function reset() {
 
   const stage = pillRow(tree, '作成先のステージ');
   assert.deepEqual(stage.props.options, [
-    { value: 'triage', label: 'トリアージ' }, { value: 'todo', label: 'Todo' }, { value: 'scheduled', label: 'スケジュール' },
-    { value: 'ready', label: 'Ready' }, { value: 'blocked', label: 'ブロック' }, { value: 'done', label: '完了' },
+    { value: 'triage', label: '下書き' }, { value: 'todo', label: '先行待ち' }, { value: 'scheduled', label: '予約' },
+    { value: 'ready', label: '開始待ち' }, { value: 'blocked', label: '対応待ち' }, { value: 'done', label: '完了' },
   ]);
   assert.equal(stage.props.value, 'todo', 'route initialStage selects the destination');
   assert.ok(hasText(tree, '先行タスクの完了か、担当の決定を待っています。'));
@@ -521,7 +521,7 @@ function reset() {
   assert.equal(switchRow(tree, '自動で割り当て').props.value, false);
   assert.equal(one(tree, 'CrewPicker').props.value, 'mech');
   let warning = one(tree, 'WarnCallout');
-  assert.equal(warning.props.title, 'Ready に割り当てて作成します');
+  assert.equal(warning.props.title, '開始待ちに割り当てて作成します');
   assert.match(warning.props.children, /メック/);
 
   // Unassigned keeps the existing unassigned path.
@@ -531,7 +531,7 @@ function reset() {
   assert.equal(one(tree, 'CrewPicker').props.value, '');
   assert.equal(typed(tree, 'OptionChip').find((el) => el.props.label === '未割当')!.props.on, true);
   warning = one(tree, 'WarnCallout');
-  assert.equal(warning.props.title, 'Ready に担当なしで作成します');
+  assert.equal(warning.props.title, '開始待ちに担当なしで作成します');
   assert.match(warning.props.children, /既定の担当「ルナ」/);
 
   // Auto assignment restores the default agent.
@@ -555,10 +555,10 @@ function reset() {
   pillRow(tree, '作成先のステージ').props.onChange('blocked');
   tree = draw();
   assert.equal(typed(tree, 'ScheduleInput').length, 0);
-  const why = field(tree, 'ブロックする理由（任意）');
+  const why = field(tree, '確認してほしい内容（任意）');
   why.props.onChangeText('会場の予約を確認');
   tree = draw();
-  assert.equal(field(tree, 'ブロックする理由（任意）').props.value, '会場の予約を確認');
+  assert.equal(field(tree, '確認してほしい内容（任意）').props.value, '会場の予約を確認');
 
   pillRow(tree, '作成先のステージ').props.onChange('done');
   tree = draw();
@@ -726,7 +726,7 @@ function reset() {
 
   const parentRows = typed(tree, 'PressableRow').filter((el) => el.props.accessibilityRole === 'checkbox');
   assert.equal(parentRows.length, 1, 'archived tasks are not offered as parents');
-  assert.equal(parentRows[0]!.props.accessibilityLabel, '既存の親タスク、Todo');
+  assert.equal(parentRows[0]!.props.accessibilityLabel, '既存の親タスク、先行待ち');
   parentRows[0]!.props.onPress();
   tree = draw();
   assert.equal(typed(tree, 'PressableRow').find((el) => el.props.accessibilityRole === 'checkbox')!.props.accessibilityState.checked, true);

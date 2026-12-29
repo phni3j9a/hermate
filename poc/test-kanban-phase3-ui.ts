@@ -177,11 +177,11 @@ const diagnostic = (severity: string, last_seen_at: number, title = 'diag'): Kan
 
 {
   assert.deepEqual(describeKanbanEvent({ kind: 'created', payload: { status: 'ready', assignee: 'luna' } }),
-    { label: '作成', summary: 'Ready・担当: luna' });
+    { label: '作成', summary: '開始待ち・担当: luna' });
   assert.deepEqual(describeKanbanEvent({ kind: 'status', payload: { status: 'blocked', reason: 'needs_input' } }),
-    { label: 'ブロックへ移動', summary: 'needs_input' });
+    { label: '対応待ちへ移動', summary: 'needs_input' });
   assert.deepEqual(describeKanbanEvent({ kind: 'status', payload: { status: 'ready', reason: 'parent_reopened', parent: 't_p' } }),
-    { label: 'Readyへ移動', summary: '親 t_p が再オープン' });
+    { label: '開始待ちへ移動', summary: '親 t_p が再オープン' });
   assert.deepEqual(describeKanbanEvent({ kind: 'assigned', payload: { assignee: 'luna' } }),
     { label: 'luna に割り当て', summary: '' });
   assert.deepEqual(describeKanbanEvent({ kind: 'claimed', payload: { profile: 'research-bot', source_status: 'ready' } }),
@@ -189,7 +189,7 @@ const diagnostic = (severity: string, last_seen_at: number, title = 'diag'): Kan
   assert.deepEqual(describeKanbanEvent({ kind: 'claimed', payload: { source_status: 'review' } }),
     { label: 'レビューエージェントが取得', summary: '' });
   assert.deepEqual(describeKanbanEvent({ kind: 'blocked', payload: { reason: '確認待ち' } }),
-    { label: 'ブロック — 人間の入力が必要', summary: '確認待ち' });
+    { label: '対応待ちになりました', summary: '確認待ち' });
   assert.deepEqual(describeKanbanEvent({ kind: 'reclaimed', payload: { reason: 'manual_reclaim', retry_status: 'ready' } }),
     { label: '再取得 — キューに戻しました', summary: 'manual_reclaim' });
   assert.deepEqual(describeKanbanEvent({ kind: 'completed', payload: { summary: '配信しました' } }),
@@ -197,7 +197,7 @@ const diagnostic = (severity: string, last_seen_at: number, title = 'diag'): Kan
   assert.deepEqual(describeKanbanEvent({ kind: 'decomposed', payload: { child_ids: ['a', 'b'] } }),
     { label: 'タスク分解', summary: '子タスク 2 件' });
   assert.deepEqual(describeKanbanEvent({ kind: 'specified', payload: { changed_fields: ['title', 'body'] } }),
-    { label: 'トリアージエージェントが仕様を作成', summary: '更新: title, body' });
+    { label: 'エージェントが仕様を作成', summary: '更新: title, body' });
   assert.deepEqual(describeKanbanEvent({ kind: 'custom_thing', payload: { foo: 'bar', n: 2, nested: { x: 1 } } }),
     { label: 'custom thing', summary: 'foo=bar n=2' });
   assert.deepEqual(describeKanbanEvent({ kind: 'status', payload: '{"status":"done"}' as unknown as KanbanEvent['payload'] }),
@@ -285,7 +285,7 @@ const diagnostic = (severity: string, last_seen_at: number, title = 'diag'): Kan
 
   assert.equal(diagnosticActionLabel({ kind: 'reclaim', label: 'Reclaim task' }), '実行権を回収');
   assert.equal(diagnosticActionLabel({ kind: 'reassign', label: 'Reassign' }), '再割当');
-  assert.equal(diagnosticActionLabel({ kind: 'unblock', label: 'Unblock' }), 'ブロックを解除');
+  assert.equal(diagnosticActionLabel({ kind: 'unblock', label: 'Unblock' }), '開始待ちに戻す');
   assert.equal(diagnosticActionLabel({ kind: 'comment', label: 'Comment' }), 'コメントを追加');
   assert.equal(diagnosticActionLabel({ kind: 'cli_hint', label: 'Check logs' }), 'Check logs');
 }

@@ -140,16 +140,16 @@ export function StatsScreen({ navigation, route }: RootScreenProps<'Stats'>) {
               {total}
             </Text>
           </View>
-          <View accessible accessibilityLabel={`最長の Ready 待ち、${readyAge || 'なし'}`}
+          <View accessible accessibilityLabel={`最長の開始待ち、${readyAge || 'なし'}`}
             style={{ flex: 1.5, borderRadius: 22, backgroundColor: theme.fill, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 9 }}>
-            <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>最長の Ready 待ち</Text>
+            <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>最長の開始待ち</Text>
             {readyAge ? (
               <Text style={{ ...TABULAR_NUMS, ...fontStyle('800'), fontSize: 30, lineHeight: 48, color: theme.fg }}>
                 {readyAge}
               </Text>
             ) : (
               <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 48, color: theme.fg2 }}>
-                Ready のタスクはありません
+                開始待ちのタスクはありません
               </Text>
             )}
           </View>

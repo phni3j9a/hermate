@@ -103,7 +103,7 @@ assert.equal(stageLabel('triage'), STAGE_COPY.triage.label);
 assert.equal(stageLabel('running'), '実行中');
 assert.equal(stageLabel('dashboard'), 'dashboard');
 assert.equal(stageLabel('custom', normalizeWorkflow({ columns: [{ key: 'custom', label: 'Custom', icon: 'x', drag_target: true }], manual: {} })), 'Custom');
-assert.match(stageHelp('blocked'), /人間の入力/);
+assert.match(stageHelp('blocked'), /返信を待っています/);
 assert.equal(stageHelp('unknown'), '');
 assert.equal(stageIcon('triage'), '◇');
 assert.equal(stageIcon('done', normalizeWorkflow({ columns: [{ key: 'done', label: 'D', icon: '★', drag_target: true }], manual: {} })), '★');

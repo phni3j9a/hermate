@@ -139,7 +139,7 @@ const TeamLabel = React.memo(function TeamLabel({ id, name, state, line, labelIn
   const nameLH = tier === 'big' ? 31 : tier === 'mid' ? 23 : 18;
   const lineLH = LABEL_LINE_HEIGHT[tier];
 
-  const stateWord = state === 'wait' ? '返信待ち'
+  const stateWord = state === 'wait' ? '対応待ち'
     : state === 'news' ? '新しい返信'
       : state === 'work' ? '作業中'
         : state === 'sleep' ? '休止中' : '待機中';

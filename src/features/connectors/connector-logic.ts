@@ -13,7 +13,7 @@ export type ConnectFilter = 'all' | 'linked' | 'warn';
 export const CONNECT_FILTERS: readonly { value: ConnectFilter; label: string }[] = [
   { value: 'all', label: 'すべて' },
   { value: 'linked', label: '接続済み' },
-  { value: 'warn', label: '要対応' },
+  { value: 'warn', label: '要確認' },
 ];
 
 export interface ConnectorAppRow {
@@ -62,7 +62,7 @@ export interface PasswordVisibility {
   keys: boolean;
 }
 
-/** The password / login rows: all three in すべて (or matching a search), only a locked manager under 要対応. */
+/** The password / login rows: all three in すべて (or matching a search), only a locked manager under 要確認. */
 export function passwordVisibility(
   mode: ConnectFilter, query: string, o: { managerTitle: string; locked: boolean },
 ): PasswordVisibility {
@@ -89,7 +89,7 @@ export const showAddSection = (mode: ConnectFilter, query: string) => mode === '
 export const showConnectAction = (routeName: string, testMode: boolean) =>
   routeName === 'HubConnect' && !testMode;
 
-/** Unlinked catalog apps matching a search in the すべて view (never under 接続済み / 要対応). */
+/** Unlinked catalog apps matching a search in the すべて view (never under 接続済み / 要確認). */
 export function catalogSearchResults(items: readonly AppItem[], query: string, mode: ConnectFilter): AppItem[] {
   if (mode !== 'all' || !query.trim()) return [];
   return filterCatalog(items, query).filter((i) => i.phase === 'available');

@@ -37,7 +37,7 @@ const mcpRow = (name: string, phase: ConnectorMcpRow['phase']): ConnectorMcpRow 
 assert.deepEqual(CONNECT_FILTERS, [
   { value: 'all', label: 'すべて' },
   { value: 'linked', label: '接続済み' },
-  { value: 'warn', label: '要対応' },
+  { value: 'warn', label: '要確認' },
 ]);
 
 const apps = [
@@ -60,7 +60,7 @@ assert.deepEqual(mcp.map(isLinkedMcpRow), [true, false, false, false, false]);
 assert.deepEqual(connectorCounts(apps, mcp, 2), { linked: 2, attention: 1 + 2 + 2 });
 assert.deepEqual(connectorCounts([], [], -1), { linked: 0, attention: 0 });
 
-// filterConnectorRows: every row in すべて, healthy in 接続済み, attention only in 要対応; query matches name / slug
+// filterConnectorRows: every row in すべて, healthy in 接続済み, attention only in 要確認; query matches name / slug
 const names = (rows: { item?: AppItem; server?: McpServerSummary }[]) => rows.map((r) => r.item?.slug ?? r.server?.name);
 assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'all').apps), ['gmail', 'notion', 'slack', 'off', 'new']);
 assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'all').mcp), ['calendar', 'linear', 'broken', 'lazy', 'disabled']);
@@ -73,7 +73,7 @@ assert.deepEqual(names(filterConnectorRows(apps, mcp, 'notion', 'linked').apps),
 assert.deepEqual(names(filterConnectorRows(apps, mcp, 'm', 'all').apps), ['gmail'], 'slug search');
 assert.deepEqual(names(filterConnectorRows(apps, mcp, 'lin', 'all').mcp), ['linear']);
 
-// password rows: all three in すべて, matching searches, only a locked manager under 要対応; none under 接続済み
+// password rows: all three in すべて, matching searches, only a locked manager under 要確認; none under 接続済み
 const pwd = { managerTitle: '1Password', locked: true };
 assert.deepEqual(passwordVisibility('all', '', pwd), { vault: true, manager: true, keys: true });
 assert.deepEqual(passwordVisibility('all', '保管庫', pwd), { vault: true, manager: false, keys: false });
@@ -96,7 +96,7 @@ assert.equal(showConnectAction('ConnectTab', false), false);
 assert.equal(showConnectAction('HubConnect', true), false);
 assert.equal(showConnectAction('ConnectTab', true), false);
 
-// catalog search only offers unlinked, available apps; 要対応 never searches the catalog
+// catalog search only offers unlinked, available apps; 要確認 never searches the catalog
 assert.deepEqual(catalogSearchResults(apps.map((r) => r.item), 'new', 'all').map((i) => i.slug), ['new']);
 assert.deepEqual(catalogSearchResults(apps.map((r) => r.item), 'gmail', 'linked').map((i) => i.slug), []);
 assert.deepEqual(catalogSearchResults(apps.map((r) => r.item), 'new', 'linked'), []);

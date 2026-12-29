@@ -443,10 +443,10 @@ export function requeueRetryBlockedReason(
   if (canCommentAndRequeue(status, workflow)) return null;
   const from = (status ?? '').trim();
   if (from === RUNNING) {
-    return 'タスクが実行中になったため再キューできません（ワーカーの再実行は未対応です）。コメントは投稿済みです。';
+    return 'タスクが実行中になったため、開始待ちに戻せません（ワーカーの再実行は未対応です）。コメントは投稿済みです。';
   }
   const label = from ? stageLabel(from, workflow) : '現在の状態';
-  return `タスクが${label}になったため再キューできません。コメントは投稿済みです。`;
+  return `タスクが${label}になったため、開始待ちに戻せません。コメントは投稿済みです。`;
 }
 
 /**
@@ -459,8 +459,8 @@ export function requeueOutcomeMessage(
   opts: { commented?: boolean } = {},
 ): string {
   const to = (status ?? '').trim();
-  if (to === 'todo') return '依存待ちのため todo に戻しました';
-  if (!to || to === 'ready') return opts.commented ? 'コメントを投稿して再キューしました' : '再キューしました';
+  if (to === 'todo') return '先行タスクが終わるまで、先行待ちに戻しました';
+  if (!to || to === 'ready') return opts.commented ? '返信しました。順番に再開します' : '開始待ちに戻しました';
   const label = stageLabel(to, workflow);
   return opts.commented ? `コメントを投稿して${label}に戻しました` : `${label}に戻しました`;
 }

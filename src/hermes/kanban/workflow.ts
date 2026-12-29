@@ -106,13 +106,13 @@ export function canMove(workflow: KanbanWorkflow, from: string, to: string): boo
 
 /** JA copy (the app is JA-only), from Hermes Desktop's kanban `ja` bundle. */
 export const STAGE_COPY: Record<string, { label: string; help: string }> = {
-  triage: { label: 'トリアージ', help: '仕様化を待っています。' },
-  todo: { label: 'Todo', help: '先行タスクの完了か、担当の決定を待っています。' },
-  scheduled: { label: 'スケジュール', help: '予定時刻を待っています。' },
-  ready: { label: 'Ready', help: '担当が決まると、順番に開始します。' },
+  triage: { label: '下書き', help: '内容を整理すると始められます。' },
+  todo: { label: '先行待ち', help: '先行タスクの完了か、担当の決定を待っています。' },
+  scheduled: { label: '予約', help: '開始時刻を待っています。' },
+  ready: { label: '開始待ち', help: '担当がいれば、順番に開始します。' },
   running: { label: '実行中', help: 'エージェントが作業中です。' },
-  blocked: { label: 'ブロック', help: 'ワーカーが人間の入力を求めています。' },
-  review: { label: 'レビュー', help: 'レビュー担当が確認中です。' },
+  blocked: { label: '対応待ち', help: 'あなたの返信を待っています。' },
+  review: { label: 'レビュー中', help: 'レビュー担当が確認しています。' },
   done: { label: '完了', help: '作業が終わりました。' },
   archived: { label: 'アーカイブ', help: '通常のボードには表示されません。' },
 };

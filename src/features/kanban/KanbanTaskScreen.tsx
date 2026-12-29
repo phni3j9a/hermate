@@ -894,7 +894,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
               label="担当"
               disabled={assigneeBusy}
             />
-            <Note icon="info">担当を外すと、Ready では既定の担当が割り当てられる場合があります。</Note>
+            <Note icon="info">担当を外すと、開始待ちでは既定の担当が割り当てられる場合があります。</Note>
           </View>
         </ScrollView>
       </BottomSheet>

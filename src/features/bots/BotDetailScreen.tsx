@@ -50,7 +50,7 @@ import { liveBotSession, useBot } from './use-bot';
 type Flag = 'pinned' | 'hidden';
 
 const STATE_TEXT: Record<MateState, string> = {
-  wait: '返信待ち', work: '作業中', news: '新着の返信あり', idle: '待機中', sleep: '休止中',
+  wait: '対応待ち', work: '作業中', news: '新着の返信あり', idle: '待機中', sleep: '休止中',
 };
 
 function StatusMark({ state, color }: { state: MateState; color: string }) {

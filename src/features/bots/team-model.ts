@@ -104,7 +104,7 @@ export function faceLine(state: MateState, waiting?: string): string {
     const chars = Array.from(sentence);
     return chars.length <= FACE_WAIT_MAX ? sentence : `${chars.slice(0, FACE_WAIT_MAX - 1).join('').trimEnd()}…`;
   }
-  return '返信待ち';
+  return '対応待ち';
 }
 
 /** Never revive a hidden profile as background decoration. An explicit card or detail can still name it. */

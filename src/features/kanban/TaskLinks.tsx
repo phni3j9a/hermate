@@ -146,7 +146,7 @@ export function TaskLinks({
         ? await api.addLink(candidate.id, task.id)
         : await api.addLink(task.id, candidate.id);
       onToast(result.gated
-        ? '依存関係を追加しました（後続タスクは Todo に戻りました）'
+        ? '依存関係を追加しました（後続タスクは先行待ちに戻りました）'
         : '依存関係を追加しました');
       setAddingId(null);
       setSheet(null);

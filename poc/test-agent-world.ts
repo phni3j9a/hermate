@@ -104,7 +104,7 @@ function circleMate(radius: number, extra: Record<string, unknown> = {}) {
   assert.equal(noLine.height, 82); assert.equal(noLine.showLine, false); assert.equal(noLine.lineCount, 0);
   const blankIdle = labelLayout(circleMate(120, { state: 'idle', line: '' }).mate);
   assert.equal(blankIdle.height, 31); assert.equal(blankIdle.showLine, false); assert.equal(blankIdle.ariaLabel, 'テスト');
-  assert.equal(labelLayout(circleMate(120, { state: 'wait', line: '返信待ち' }).mate).ariaLabel, 'テスト、返信待ち');
+  assert.equal(labelLayout(circleMate(120, { state: 'wait', line: '対応待ち' }).mate).ariaLabel, 'テスト、対応待ち');
   assert.equal(labelLayout(circleMate(120, { state: 'news', line: '新しい返信' }).mate).ariaLabel, 'テスト、新しい返信');
   assert.equal(labelLayout(circleMate(120, { state: 'work', line: '作業中' }).mate).ariaLabel, 'テスト、作業中');
   {
@@ -135,8 +135,8 @@ function circleMate(radius: number, extra: Record<string, unknown> = {}) {
   assert.equal(headline({ mates: [], view: 'loading' }), '読み込んでいます'); assert.equal(headline({ mates: [], view: 'offline' }), '接続していません');
   assert.equal(headline({ mates: [], view: 'empty' }), 'エージェントがいません'); assert.equal(headline({ mates: [], view: 'error' }), '読み込めませんでした');
   assert.equal(headline({ mates: [], asking: true }), '誰に依頼しますか？'); assert.equal(headline({ mates: [], asking: true, pick: { name: 'ルナ' }, view: 'error' }), 'ルナに依頼します');
-  assert.equal(headline({ mates: [L('ルナ', 'wait'), L('リサーチ', 'wait'), L('G', 'wait', { members: ['a'] }), L('休', 'wait', { away: true })] }), '2人が返信を待っています');
-  assert.equal(headline({ mates: [L('ルナ', 'wait'), L('広報', 'news')] }), 'ルナが返信を待っています');
+  assert.equal(headline({ mates: [L('ルナ', 'wait'), L('リサーチ', 'wait'), L('G', 'wait', { members: ['a'] }), L('休', 'wait', { away: true })] }), '2人が待っています');
+  assert.equal(headline({ mates: [L('ルナ', 'wait'), L('広報', 'news')] }), 'ルナが待っています');
   assert.equal(headline({ mates: [L('広報', 'news'), L('整備士', 'work')] }), '広報から新着があります');
   assert.equal(headline({ mates: [L('リサーチ', 'work'), L('整備士', 'work'), L('写真', 'work')] }), '対応待ちはありません。3人が作業中です');
   assert.equal(headline({ mates: [L('温室', 'idle'), L('経理', 'sleep'), L('G', 'work', { members: ['a'] })] }), '全員が待機中です');
@@ -190,7 +190,7 @@ function makeCrowd(reducedMotion = true): { world: AgentWorld; scene: TeamScene 
   const [cx, cy] = center(world.mates); assert.ok(Math.hypot(cx - 195, cy - 411) < 12, `6 COM ${cx},${cy}`);
   const lab = scene.labelFor(luna)!, [spl, spr] = spanAt(luna, lab.y + lab.height * 0.84);
   assert.equal(lab.tier, 'big'); assert.equal(lab.showReply, true); assert.equal(lab.height, 128.5); assert.equal(lab.lineCount, 2); near(lab.width, clamp(spr - spl - 20, 60, 250), 1e-9);
-  assert.equal(lab.ariaLabel, 'ルナ、返信待ち、観測会を予定表に登録してよいですか？'); assert.equal(scene.headline(world), 'ルナが返信を待っています');
+  assert.equal(lab.ariaLabel, 'ルナ、対応待ち、観測会を予定表に登録してよいですか？'); assert.equal(scene.headline(world), 'ルナが待っています');
   world.frame(1 / 60); const still = snap(world, scene);
   for (let f = 0; f < 8; f++) world.frame(1 / 60);
   assert.equal(snap(world, scene), still, '6 reduced static');
@@ -206,7 +206,7 @@ function makeCrowd(reducedMotion = true): { world: AgentWorld; scene: TeamScene 
   report(world.mates);
   const [cx, cy] = center(world.mates); assert.ok(Math.hypot(cx - 195, cy - 411) < 12, `19 COM ${cx},${cy}`);
   for (const m of world.mates) { const layout = scene.labelFor(m)!; assert.ok(layout.width >= 40 && layout.width <= 250); }
-  assert.equal(scene.headline(world), '2人が返信を待っています');
+  assert.equal(scene.headline(world), '2人が待っています');
   world.frame(1 / 60); const still = snap(world, scene);
   for (let f = 0; f < 10; f++) world.frame(1 / 60);
   assert.equal(snap(world, scene), still, '19 reduced static');

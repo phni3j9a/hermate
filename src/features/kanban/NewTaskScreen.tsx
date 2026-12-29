@@ -502,11 +502,11 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
   };
 
   const readyWarning = stage === 'ready' && effectiveAssignee
-    ? <WarnCallout title="Ready に割り当てて作成します">{`「${nameOf(effectiveAssignee)}」がすぐに実行を始めます。`}</WarnCallout>
+    ? <WarnCallout title="開始待ちに割り当てて作成します">{`「${nameOf(effectiveAssignee)}」がすぐに実行を始めます。`}</WarnCallout>
     : null;
   const readyUnassigned = stage === 'ready' && !effectiveAssignee
     ? (
-      <WarnCallout title="Ready に担当なしで作成します">
+      <WarnCallout title="開始待ちに担当なしで作成します">
         {orchestrationDefault
           ? `ディスパッチャが既定の担当「${nameOf(orchestrationDefault)}」を割り当てて実行します。`
           : '担当を割り当てるか、既定の担当を設定するまで実行されません。'}
@@ -514,7 +514,7 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
     )
     : null;
   const todoPromotion = stage === 'todo'
-    ? <Note icon="info">未完了の親タスクがなければ、ディスパッチャが Ready に移します。</Note>
+    ? <Note icon="info">未完了の親タスクがなければ、自動で開始待ちに移ります。</Note>
     : null;
   const workspaceNote = workspaceKind === 'scratch' ? 'scratch は一時的な作業ディレクトリで実行します。'
     : boardMeta?.default_workdir ? `空欄にすると ${boardMeta.default_workdir} を継承します。`
@@ -633,7 +633,7 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
         ) : null}
 
         {stage === 'blocked' ? (
-          <PageField label="ブロックする理由（任意）" value={blockReason} onChangeText={setBlockReason}
+          <PageField label="確認してほしい内容（任意）" value={blockReason} onChangeText={setBlockReason}
             multiline minHeight={78} placeholder="何を確認してほしいか" />
         ) : null}
 

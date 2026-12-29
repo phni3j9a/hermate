@@ -1,6 +1,6 @@
 // D-Connectors: the apps linked through the Nous portal, the gateway's MCP servers and the way to passwords & keys.
-// Following design/mock/js/hub.js PAGES.connect on the shared MockPage: search and the すべて / 接続済み / 要対応 N
-// pills at the top of the paper slab, 要対応 notices for anything needing the person, then アプリ / MCP サーバー rows,
+// Following design/mock/js/hub.js PAGES.connect on the shared MockPage: search and the すべて / 接続済み / 要確認 N
+// pills at the top of the paper slab, 要確認 notices for anything needing the person, then アプリ / MCP サーバー rows,
 // パスワードとログイン (external managers aggregated into one row that opens the existing Managers screen) and 追加.
 // No faces are drawn here: app ownership is not in the connectors RPC, so only real values (names, counts, states) show.
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -51,7 +51,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
   const [mode, setMode] = useState<ConnectFilter>('all');
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
   useEffect(() => { scroller.current?.scrollTo({ y: 0, animated: false }); }, [mode]);
-  // back from 接続済み / 要対応 returns to すべて (only while this tab is shown)
+  // back from 接続済み / 要確認 returns to すべて (only while this tab is shown)
   useFocusEffect(useCallback(() => {
     if (mode === 'all') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setMode('all'); return true; });
@@ -300,10 +300,10 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
 
           {!hasContent ? (
             <Blank
-              title={mode === 'warn' ? '要対応の連携はありません' : mode === 'linked' ? '接続済みの連携はありません' : '見つかりませんでした'}
+              title={mode === 'warn' ? '確認が必要な連携はありません' : mode === 'linked' ? '接続済みの連携はありません' : '見つかりませんでした'}
               style={{ paddingTop: 26 }}>
               {mode === 'warn'
-                ? (needle ? `「${needle}」に一致する要対応の連携はありません。` : undefined)
+                ? (needle ? `「${needle}」に一致する、確認が必要な連携はありません。` : undefined)
                 : mode === 'linked'
                   ? (needle ? `「${needle}」に一致する接続済みの連携はありません。` : 'アプリや MCP サーバーをつなぐと、ここに並びます。')
                   : `「${needle}」に一致する連携はありません。`}

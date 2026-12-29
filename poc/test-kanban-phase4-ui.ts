@@ -677,9 +677,9 @@ const snap: KanbanScopeSnapshot = {
 
   const stages = statsStageRows(stats, DEFAULT_WORKFLOW);
   assert.deepEqual(stages.map((r) => [r.key, r.label, r.count]), [
-    ['triage', 'トリアージ', 1], ['todo', 'Todo', 0], ['scheduled', 'スケジュール', 0],
-    ['ready', 'Ready', 2], ['running', '実行中', 1], ['blocked', 'ブロック', 0],
-    ['review', 'レビュー', 0], ['done', '完了', 3], ['custom', 'custom', 1],
+    ['triage', '下書き', 1], ['todo', '先行待ち', 0], ['scheduled', '予約', 0],
+    ['ready', '開始待ち', 2], ['running', '実行中', 1], ['blocked', '対応待ち', 0],
+    ['review', 'レビュー中', 0], ['done', '完了', 3], ['custom', 'custom', 1],
   ]);
   assert.equal(stages[0]!.icon, '◇');
   assert.equal(stages[3]!.icon, '▶');
@@ -691,13 +691,13 @@ const snap: KanbanScopeSnapshot = {
     ['research-bot', 3], ['daily-helper', 2], ['default', 1], [UNASSIGNED_STATS_LABEL, 2],
   ]);
   assert.deepEqual(rows[0]!.breakdown, [
-    { key: 'ready', label: 'Ready', count: 1 },
+    { key: 'ready', label: '開始待ち', count: 1 },
     { key: 'running', label: '実行中', count: 1 },
     { key: 'done', label: '完了', count: 1 },
   ]);
   const unassigned = rows[3]!;
   assert.deepEqual(unassigned.breakdown, [
-    { key: 'ready', label: 'Ready', count: 1 },
+    { key: 'ready', label: '開始待ち', count: 1 },
     { key: 'custom', label: 'custom', count: 1 },
   ]);
   assert.equal(UNASSIGNED_STATS_LABEL, '未割当');
@@ -718,7 +718,7 @@ const snap: KanbanScopeSnapshot = {
   assert.equal(onlyUnassigned.length, 1);
   assert.equal(onlyUnassigned[0]!.unassigned, true);
   assert.equal(onlyUnassigned[0]!.total, 2);
-  assert.deepEqual(onlyUnassigned[0]!.breakdown, [{ key: 'ready', label: 'Ready', count: 2 }]);
+  assert.deepEqual(onlyUnassigned[0]!.breakdown, [{ key: 'ready', label: '開始待ち', count: 2 }]);
   assert.deepEqual(statsAssigneeRows(null, null), []);
 
   assert.equal(formatKanbanAge(0), '0 秒');
@@ -733,8 +733,8 @@ const snap: KanbanScopeSnapshot = {
   assert.equal(formatKanbanAge(-5), '0 秒');
   assert.equal(formatKanbanAge(null), '');
   assert.equal(formatKanbanAge(Number.NaN), '');
-  assert.equal(oldestReadyAgeText(null), 'Ready のタスクはありません');
-  assert.equal(oldestReadyAgeText(undefined), 'Ready のタスクはありません');
+  assert.equal(oldestReadyAgeText(null), '開始待ちのタスクはありません');
+  assert.equal(oldestReadyAgeText(undefined), '開始待ちのタスクはありません');
   assert.equal(oldestReadyAgeText(90061), '1 日 1 時間');
   assert.equal(oldestReadyAgeText(0), '0 秒');
 }
