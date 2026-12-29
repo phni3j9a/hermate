@@ -312,6 +312,24 @@ try {
     assert.deepEqual(await prod.readRpc('profiles.list'), { profiles: [{ name: 'hermate-test' }] });
     await prod.signOut();
   }
+  // The socket may close after profiles.list but while the verified credentials are still being saved.
+  const closed = Promise.withResolvers<void>();
+  const slow = new HermesClient({ ...options, reconnectDelaysMs: [],
+    createSocket: (...args) => {
+      const socket = options.createSocket(...args);
+      socket.addEventListener('close', () => closed.resolve());
+      return socket;
+    },
+    storage: { ...authStore, async upsertConnection(input, opts) {
+      closePeer();
+      await closed.promise;
+      return authStore.upsertConnection(input, opts);
+    } },
+  });
+  await assert.rejects(slow.signIn(origin, auth.username, password), /unreachable/);
+  assert.equal(slow.getSnapshot().state, 'offline');
+  assert.equal((await slow.listConnections()).filter(c => c.active).length, 1);
+  await slow.signOut();
   console.log('test-client-lifecycle: all assertions passed');
 } finally {
   client.dispose(); restored.dispose(); prod.dispose(); gateway.stop(true);
