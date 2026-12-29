@@ -1,5 +1,5 @@
 import type { HermesClient, ServerStatus } from '../transport/client';
-import { TEST_PROFILE_ONLY } from '../transport/client';
+import { TEST_PROFILE_ONLY, isNanoHermes } from '../transport/client';
 import { isOwnProfileAlias, UnsafeProfileTargetError } from '../transport/profile-guard';
 import { currentAccount } from '../../storage/account-data';
 import { isNanoHermesStatus, type ServerSystemStatus } from '../system/system-api';
@@ -64,8 +64,8 @@ export function configLogsErrorMessage(error: unknown): string {
 export interface ConfigLogsSupport { nano: boolean; supported: boolean }
 
 /** nanoHermes has no dashboard config/logs routes; old Hermes is left to 404/405 detection. */
-export function configLogsSupport(status: { version?: unknown; capabilities?: unknown } | null | undefined): ConfigLogsSupport {
-  const nano = isNanoHermesStatus(status as unknown as ServerSystemStatus);
+export function configLogsSupport(status: ServerSystemStatus | ServerStatus | null | undefined): ConfigLogsSupport {
+  const nano = isNanoHermesStatus(status as ServerSystemStatus | null | undefined);
   return { nano, supported: !nano };
 }
 
@@ -446,7 +446,12 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
       throw new ConfigLogsApiError(STALE_TEXT, 'stale');
     }
   };
-  const supportNow = () => configLogsSupport(options.serverStatus ?? client.getSnapshot?.().server);
+  // runtime.describe can identify nanoHermes after an earlier status probe missed it.
+  const supportNow = () => {
+    const snap = client.getSnapshot?.();
+    if (snap && isNanoHermes(snap)) return { nano: true, supported: false };
+    return configLogsSupport(options.serverStatus ?? snap?.server);
+  };
   const call = async <T>(path: string, init?: RequestInit, mapError: (error: unknown) => ConfigLogsApiError = toConfigLogsError): Promise<T> => {
     checkAlive();
     if (cachedSupport?.nano || supportNow().nano) throw new ConfigLogsApiError('nanoHermes では設定とログを利用できません。', 'unsupported');
@@ -462,8 +467,9 @@ export function createConfigLogsApi(client: ConfigLogsClient, options: ConfigLog
 
   const fetchSupport = async (): Promise<ConfigLogsSupport> => {
     checkAlive();
+    const current = supportNow();
+    if (current.nano || options.serverStatus || client.getSnapshot?.().server) return current;
     if (cachedSupport) return cachedSupport;
-    if (options.serverStatus || client.getSnapshot?.().server) return supportNow();
     const raw = await call<unknown>('/api/status');
     cachedSupport = configLogsSupport(isPlainRecord(raw) ? (raw as ServerSystemStatus) : null);
     return cachedSupport;

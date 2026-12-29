@@ -270,6 +270,14 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
   await rejectsWithKind(nanoApi.fetchSchema('default'), 'unsupported');
   deep(await nanoApi.fetchSupport(), { nano: true, supported: false });
   eq(nanoClient.calls.length, 0);
+  const runtime = { kind: 'hermes', server: { version: 'v1.1.2' } };
+  const lateNano = fakeClient(() => { throw Error('should not request'); }, runtime);
+  const lateApi = createConfigLogsApi(lateNano.client);
+  eq((await lateApi.fetchSupport()).supported, true);
+  runtime.kind = 'nanohermes';
+  await rejectsWithKind(lateApi.fetchLogs('default'), 'unsupported');
+  await rejectsWithKind(lateApi.saveConfigPatch('default', [{ path: 'model', value: 'x' }], { baseline: {} }), 'unsupported');
+  eq(lateNano.calls.length, 0);
   const nanoByStatus = createConfigLogsApi(fakeClient(() => { throw Error('nope'); }).client,
     { serverStatus: { version: 'nanohermes-v1' } as never });
   await rejectsWithKind(nanoByStatus.fetchConfig('default'), 'unsupported');
