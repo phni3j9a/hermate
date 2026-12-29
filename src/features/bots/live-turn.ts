@@ -23,6 +23,8 @@ export interface Live {
   promptDeferred?: boolean;
   /** message.start's deferred prompt is a compiled queue batch joining several sends. */
   promptBatch?: boolean;
+  /** The execution generation of the turn/batch on the wire. */
+  gen?: number;
 }
 export interface Loose {
   text?: unknown; turn_id?: string | null; segment?: number | null; offset?: number | null; already_streamed?: boolean;
@@ -137,17 +139,26 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
     }
     case 'message.complete': {
       let { text } = l;
-      const progress = p.status === 'error' || p.status === 'interrupted' ? undefined : l.progress;
-      // A late join can miss all the final deltas. The complete may carry the answer alone or the full reply.
-      if (!text.trim() && typeof p.text === 'string' && p.text.trim()) text = p.text;
-      else if (progress && !text.slice(progress.answerStart).trim() && typeof p.text === 'string' && p.text.trim()) {
-        const prefix = paragraph(text);
-        if (p.text.startsWith(prefix)) text = p.text;
-        else if (p.text.trim() !== text.trim()) text = prefix + p.text;
-      }
       const warning = typeof p.warning === 'string' && p.warning.trim() ? p.warning : undefined;
       const unsaved = (typeof p.unsaved === 'string' && p.unsaved.trim() ? p.unsaved : undefined)
         ?? (p.failure_reason === 'disk_full' && warning ? 'disk_full' : undefined);
+      const progress = p.status === 'error' || p.status === 'interrupted' ? undefined : l.progress;
+      const complete = typeof p.text === 'string' && p.text.trim() ? p.text : undefined;
+      // An unsaved completion is the only copy of the reply left: a reconnect may have delivered only
+      // part of the answer first, so its body replaces the fragment while keeping the sealed interim once.
+      if (unsaved && complete) {
+        if (progress) {
+          const interim = text.slice(0, Math.min(progress.answerStart, text.length));
+          const prefix = paragraph(interim);
+          text = complete.startsWith(prefix) || complete.trim() === interim.trim() ? complete : prefix + complete;
+        } else text = complete;
+      } else if (!text.trim() && complete) text = complete;
+      else if (progress && !text.slice(progress.answerStart).trim() && complete) {
+        // A late join can miss all the final deltas. The complete may carry the answer alone or the full reply.
+        const prefix = paragraph(text);
+        if (complete.startsWith(prefix)) text = complete;
+        else if (complete.trim() !== text.trim()) text = prefix + complete;
+      }
       const finalRowId = finalRowIdOf(p.persisted_turn);
       return { ...l, text, progress, done: true, tools: [], generating: undefined, subagents: [],
         ...(warning && { warning }), ...(unsaved && { unsaved }), ...(finalRowId !== undefined && { finalRowId }) };

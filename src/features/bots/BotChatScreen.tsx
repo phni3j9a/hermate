@@ -73,7 +73,7 @@ import { SlashCompletions } from '../chat/thread/SlashCompletions';
 import { friendlyError } from '../chat/thread/format';
 import { useCopy } from '../chat/thread/hooks';
 import { clearSessionModelSwitch, setSessionModelSwitch, setSessionReasoningSwitch } from '../chat/session-model-handoff';
-import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
+import { claimPending, pendingBatch, queueCompletion, type CommandItem } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { advancesQueueHold, completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, switchSessionTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend, type QuickSend } from './quick-send';
@@ -858,6 +858,8 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     setPending(list);
     const stored = rowsRef.current;
     setTail((t) => pendingTail(t, list, stored));
+    // A compiled batch has one running head; the local send may be one of its followers.
+    const batch = pendingBatch(list);
     for (const p of list) {
       const key = p?.input_id;
       if (typeof key !== 'string' || p.automation) continue;
@@ -866,18 +868,26 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       const admission = p.admission_id;
       if (admission) entry.admission = admission;
       const cur = ownRef.current;
+      const headAdmission = admission ? batch.headByAdmission.get(admission) : undefined;
       if (admission && p.status === 'unknown') {
         stuck.current.add(admission);
+        if (headAdmission) stuck.current.add(headAdmission);
         if (cur?.submission === key) {
           setOwn(null);
-          setTail((t) => t.map((x) => x.t === 'live' && x.id === admission ? { ...x, done: true } : x));
+          setTail((t) => t.map((x) => x.t === 'live' && (x.id === admission || x.id === headAdmission)
+            ? { ...x, done: true } : x));
         }
         markMine(key, 'uncertain');
       } else if (p.status === 'queued' || p.steering) {
         if (cur?.submission === key) setOwn(null);
-      } else if (running && p.status === 'started' && admission && !ended.current.has(admission) && !stuck.current.has(admission)) {
-        setOwn({ ...(cur?.submission === key && cur), submission: key, text: entry.payload.text, admission,
-          gen: p.execution_generation ?? gens.current.get(admission) });
+      } else if (running && p.status === 'started' && admission) {
+        const tracked = headAdmission ?? admission;
+        if (ended.current.has(admission) || ended.current.has(tracked) || stuck.current.has(admission) || stuck.current.has(tracked)) continue;
+        const curHead = cur?.admission ? (batch.headByAdmission.get(cur.admission) ?? cur.admission) : undefined;
+        // Another local member of this batch already owns the completion/stop state.
+        if (cur && cur.submission !== key && curHead && curHead === tracked) continue;
+        setOwn({ ...(cur?.submission === key && cur), submission: key, text: entry.payload.text, admission: tracked,
+          gen: p.execution_generation ?? gens.current.get(tracked) });
       }
     }
   }, [markMine, setOwn]);
@@ -968,12 +978,16 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         streamQueue.current?.flush();
         // A reconnect snapshot keeps this session's unsaved reply and warnings; another session's never carries over.
         setTail((t) => resumeTail(sameSession ? t : switchSessionTail(t), seen, idle, started, list, checked));
+        const pendingHeads = pendingBatch(snap.pending ?? []);
         const cur = ownRef.current;
         if (cur && cur.submission !== o?.submission) { /* sent during this open: its own answer settles it */ }
         else if (idle) setOwn(null);
         else if (cur) {
-          const c = checked.get(cur.submission), admission = cur.admission ?? c?.admission;
-          const gen = cur.gen ?? c?.generation ?? list?.find((a) => a.admission_id === admission)?.execution_generation;
+          const c = checked.get(cur.submission), rawAdmission = cur.admission ?? c?.admission;
+          const admission = rawAdmission ? (pendingHeads.headByAdmission.get(rawAdmission) ?? rawAdmission) : rawAdmission;
+          const gen = cur.gen ?? c?.generation
+            ?? list?.find((a) => a.admission_id === rawAdmission || a.admission_id === admission)?.execution_generation
+            ?? snap.pending?.find((a) => a.admission_id === rawAdmission)?.execution_generation;
           if (c?.outcome === 'failed') setOwn(null);
           else if (over(admission) || c?.result?.status === 'terminal' || (started && admission && started !== admission))
             finish({ ...cur, admission });
@@ -982,7 +996,11 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
           // a prompt of ours confirmed pending is our turn again (stop, and its message.complete settles it)
           const mine = [...checked].find(([, c]) => c.result?.status === 'started' && !c.result.steering && !over(c.admission));
           const x = mine && tailRef.current.find((v) => v.t === 'mine' && v.key === mine[0]);
-          if (mine && x?.t === 'mine') setOwn({ submission: x.key, text: x.text, admission: mine[1].admission, gen: mine[1].generation ?? undefined });
+          if (mine && x?.t === 'mine') {
+            const raw = mine[1].admission, admission = raw ? (pendingHeads.headByAdmission.get(raw) ?? raw) : raw;
+            const gen = mine[1].generation ?? snap.pending?.find((a) => a.admission_id === raw)?.execution_generation;
+            setOwn({ submission: x.key, text: x.text, admission, gen: gen ?? undefined });
+          }
         }
         publishPending(id, list, !idle);
       } else if (initialKind === 'session' && initialStored) {
@@ -1148,8 +1166,9 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
           setBusy(true);
         }
         const ts = Date.now() / 1000;
-        const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
-        setTail((t) => frameTail(t, id, type, p, ts, after));
+        const after = e.type === 'message.start' ? rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1) : -1;
+        setTail((t) => frameTail(t, id, type, p, ts, after,
+          typeof e.execution_generation === 'number' ? e.execution_generation : undefined));
         break;
       }
       case 'message.complete':
@@ -1159,7 +1178,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         }
         setBusy(false);
         if (id) { ended.current.add(id); setTail((t) => completeTail(t, id, p)); }
-        if (o && (!id || o.admission === id)) {
+        if (o && (!id || o.admission === id || (typeof e.execution_generation === 'number' && o.gen === e.execution_generation))) {
           finish(o);
           if (p.status === 'error') toast('応答を作れませんでした');
         }
@@ -2209,7 +2228,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
             style={{ marginTop: 6, marginHorizontal: 12, paddingLeft: 14, paddingRight: 4, minHeight: 44, borderRadius: 22,
               backgroundColor: theme.surface, boxShadow: theme.elevSoft, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <AppIcon name="pause" size={16} strokeWidth={2.2} color={theme.fg2} />
-            <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>停止したため、予約したメッセージを一時停止しています</Text>
+            <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>予約したメッセージは保留中です</Text>
             <Tap accessibilityRole="button" accessibilityLabel={resumingQueue ? '予約を再開しています' : '予約を再開'}
               accessibilityState={{ disabled: !canResumeQueue, busy: resumingQueue }} disabled={!canResumeQueue}
               onPress={() => void resumeHeldQueue()}

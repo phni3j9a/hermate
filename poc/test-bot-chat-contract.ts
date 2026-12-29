@@ -7,8 +7,9 @@ import {
   switchSessionTail, tailKey, type Mine, type Tail,
 } from '../src/features/bots/chat-tail';
 import { liveFrame, newLive } from '../src/features/bots/live-turn';
-import { botWarningText } from '../src/features/bots/turn-text';
+import { botWarningText, turnText } from '../src/features/bots/turn-text';
 import { chatProfile, resumeQueue, type ChatTransport } from '../src/features/chat/logic/api';
+import { initialThread, storedSubmissions, threadReducer } from '../src/features/chat/logic/thread';
 import { buildChatItems } from '../src/hermes/bots/canonical-chat';
 import type { TranscriptMessage } from '../src/hermes/vendor/gateway-contract.generated';
 
@@ -207,6 +208,167 @@ const hiddenStart = frameTail([], 'adm-auto', 'message.start', {
 }, 107, 10);
 assert.ok(!hiddenStart.some((x) => x.t === 'mine'));
 
+// --- unsaved completion after a reconnect restored only part of the answer ---
+let partialLive = newLive('u-part', 50);
+partialLive = liveFrame(partialLive, 'message.start', { turn_id: 't-part' });
+partialLive = liveFrame(partialLive, 'message.interim', {
+  turn_id: 't-part', segment: 0, already_streamed: false, text: '調べます',
+});
+partialLive = liveFrame(partialLive, 'message.delta', {
+  turn_id: 't-part', segment: 1, offset: 0, text: '途中まで',
+});
+partialLive = liveFrame(partialLive, 'message.complete', {
+  text: '完全な回答です。', unsaved: 'disk', warning: '保存できませんでした。',
+  persisted_turn: { final_assistant_row_id: 55, row_ids: [54, 55], complete: true },
+});
+assert.equal(partialLive.text, '調べます\n\n完全な回答です。', 'the unsaved body replaces the partial answer');
+assert.equal(partialLive.warning, '保存できませんでした。');
+assert.equal(partialLive.unsaved, 'disk');
+assert.equal(partialLive.finalRowId, 55);
+const partialItem = liveItem(partialLive);
+assert.ok(partialItem);
+assert.equal(partialItem.text, '調べます\n\n完全な回答です。');
+assert.deepEqual(partialItem.progress, { count: 1, answerStart: '調べます\n\n'.length });
+assert.equal(turnText(partialItem).answer, '完全な回答です。');
+assert.equal(turnText(partialItem).progress?.text, '調べます');
+// The completion may already carry the full reply including the interim: keep it once.
+let fullReply = newLive('u-full', 51);
+fullReply = liveFrame(fullReply, 'message.start', { turn_id: 't-full' });
+fullReply = liveFrame(fullReply, 'message.interim', {
+  turn_id: 't-full', segment: 0, already_streamed: false, text: '調べます',
+});
+fullReply = liveFrame(fullReply, 'message.delta', {
+  turn_id: 't-full', segment: 1, offset: 0, text: '途中',
+});
+fullReply = liveFrame(fullReply, 'message.complete', {
+  text: '調べます\n\n完全な回答です。', unsaved: 'disk', warning: '保存できませんでした。',
+});
+assert.equal(fullReply.text, '調べます\n\n完全な回答です。', 'interim and answer are not duplicated');
+// Without a sealed interim the complete body replaces whatever fragment arrived.
+let fragmentOnly = newLive('u-frag', 52);
+fragmentOnly = liveFrame(fragmentOnly, 'message.start', { turn_id: 't-frag' });
+fragmentOnly = liveFrame(fragmentOnly, 'message.delta', {
+  turn_id: 't-frag', segment: 0, offset: 0, text: '途中',
+});
+fragmentOnly = liveFrame(fragmentOnly, 'message.complete', { text: '完全な回答です。', unsaved: 'disk' });
+assert.equal(fragmentOnly.text, '完全な回答です。');
+// A saved completion keeps the streamed display; history replaces it.
+let savedPartial = newLive('u-saved', 53);
+savedPartial = liveFrame(savedPartial, 'message.start', { turn_id: 't-saved' });
+savedPartial = liveFrame(savedPartial, 'message.delta', {
+  turn_id: 't-saved', segment: 0, offset: 0, text: '途中まで',
+});
+savedPartial = liveFrame(savedPartial, 'message.complete', { text: '完全な回答です。' });
+assert.equal(savedPartial.text, '途中まで', 'saved completion display is unchanged');
+
+// --- compiled queue batch: one generation, separate admissions, joined stored row ---
+const batchStart = {
+  turn_id: 't-q-batch', user_submission_id: 'batch-A', user_text: 'A\n\nB',
+  user_prompt_deferred: true, user_prompt_batch: true,
+};
+const batchPending = [
+  { input_id: 'batch-A', admission_id: 'adm-batch-A', status: 'started', execution_generation: 7, text: 'A\n\nB' },
+  { input_id: 'batch-B', admission_id: 'adm-batch-B', status: 'started', execution_generation: 7, text: 'B' },
+] as const;
+const batchStoredPage: TranscriptMessage[] = [
+  { row_id: 61, role: 'user', text: 'A\n\nB', display_metadata: { submission_id: 'batch-A', submission_ids: ['batch-A', 'batch-B'] } },
+  { row_id: 62, role: 'assistant', text: 'Answered both.' },
+];
+// start first, then pending
+let batchTail: Tail[] = frameTail([], 'adm-batch-A', 'message.start', batchStart, 200, 10, 7);
+batchTail = pendingTail(batchTail, batchPending as never, []);
+assert.equal(batchTail.filter((x) => x.t === 'mine').length, 1, 'the follower pending row adds no duplicate');
+const batchHead = batchTail.find((x) => x.t === 'mine') as Mine;
+assert.equal(batchHead.key, 'batch-A');
+assert.equal(batchHead.text, 'A\n\nB');
+assert.equal(batchHead.gen, 7);
+let batchDone = completeTail(batchTail, 'adm-batch-A', { text: 'Answered both.' });
+assert.equal(batchDone.filter((x) => x.t === 'mine' && x.admission !== 'adm-batch-A' && !x.done).length, 0,
+  'only the head admission delivers completion');
+let batchSettled = settleTail(batchDone, batchStoredPage, new Set(batchDone.map(tailKey)), true);
+assert.ok(!batchSettled.some((x) => x.t === 'mine' || x.t === 'live'));
+assert.ok(batchSettled.some((x) => x.t === 'sent' && x.key === '61' && x.submission === 'batch-A'));
+assert.deepEqual(settleTail(batchSettled, batchStoredPage, new Set(), true), batchSettled, 'a refetched page leaves no stale member');
+// pending first, then start
+let pendingFirst: Tail[] = pendingTail([], batchPending as never, []);
+assert.equal(pendingFirst.filter((x) => x.t === 'mine').length, 1, 'pending-first batch paints only its head');
+assert.equal((pendingFirst.find((x) => x.t === 'mine') as Mine).key, 'batch-A');
+assert.equal((pendingFirst.find((x) => x.t === 'mine') as Mine).text, 'A\n\nB');
+pendingFirst = frameTail(pendingFirst, 'adm-batch-A', 'message.start', batchStart, 201, 10, 7);
+assert.equal(pendingFirst.filter((x) => x.t === 'mine').length, 1);
+assert.equal(pendingFirst.filter((x) => x.t === 'live').length, 1);
+// A late pending snapshot after the stored row exists adds no member bubble.
+assert.ok(!pendingTail([], batchPending as never, batchStoredPage).some((x) => x.t === 'mine'));
+// local subset: this device holds a member bubble; the joined head absorbs it once pending names it.
+const localMember: Mine = {
+  t: 'mine', key: 'batch-B', text: 'B', done: false, after: 10,
+};
+let localBatch: Tail[] = frameTail([localMember], 'adm-batch-A', 'message.start', batchStart, 202, 10, 7);
+localBatch = pendingTail(localBatch, batchPending as never, []);
+assert.deepEqual(localBatch.filter((x) => x.t === 'mine').map((x) => x.key), ['batch-A']);
+// An ambiguous local send with the same text but another submission id is never swallowed by text.
+const ambiguous: Mine = { t: 'mine', key: 'local-other', text: 'B', done: false, after: 10, problem: 'uncertain' };
+let ambiguousTail: Tail[] = frameTail([ambiguous], 'adm-batch-A', 'message.start', batchStart, 203, 10, 7);
+ambiguousTail = pendingTail(ambiguousTail, batchPending as never, []);
+assert.ok(ambiguousTail.some((x) => x.t === 'mine' && x.key === 'local-other' && x.problem === 'uncertain'));
+// The ambiguous bubble is only confirmed by its exact submission id in the stored batch row.
+const oldRow: TranscriptMessage = { row_id: 60, role: 'user', text: 'B', display_metadata: { submission_id: 'batch-A' } };
+assert.ok(settleTail([ambiguous], [oldRow], new Set(), false).some((x) => x.t === 'mine' && x.key === 'local-other'));
+assert.ok(settleTail([ambiguous], batchStoredPage, new Set(), true)
+  .some((x) => x.t === 'mine' && x.key === 'local-other' && x.problem === 'uncertain'),
+  'a stored row for another submission id never settles the ambiguous bubble');
+const exactMember: Mine = { ...ambiguous, key: 'batch-B' };
+assert.ok(settleTail([exactMember], batchStoredPage, new Set(), true)
+  .some((x) => x.t === 'sent' && x.key === '61' && x.submission === 'batch-B'),
+  'membership in submission_ids confirms the exact send');
+// A partial snapshot with the local member's key in pending confirms it instead of leaving it uncertain.
+const ambiguousMember: Mine = { ...ambiguous, key: 'batch-B' };
+assert.deepEqual(pendingTail([ambiguousMember], batchPending as never, []).filter((x) => x.t === 'mine').map((x) => x.key), ['batch-A']);
+// Pending rows of another generation stay their own inputs and are not dropped by a batch completion.
+const otherGen = { input_id: 'batch-C', admission_id: 'adm-batch-C', status: 'started', execution_generation: 8, text: 'C' };
+let mixedTail: Tail[] = pendingTail([], [...batchPending, otherGen] as never, []);
+assert.deepEqual(mixedTail.filter((x) => x.t === 'mine').map((x) => x.key), ['batch-A', 'batch-C']);
+mixedTail = completeTail(mixedTail, 'adm-batch-A', { text: 'Answered.' });
+assert.ok(mixedTail.some((x) => x.t === 'mine' && x.key === 'batch-C'), 'a different generation is preserved');
+// A newer start keeps its same-generation batch members in resumeState, while an older started generation is stale.
+const resumeSnap = {
+  replay_epoch: 'r-batch', last_sequence: 30, running: true, execution_generation: 7, revision: 1,
+  pending: [
+    { input_id: 'batch-A', admission_id: 'adm-batch-A', status: 'started', execution_generation: 7, text: 'A\n\nB',
+      ref: { session_id: 's', profile_id: 'bot' }, sequence: 1, authority_epoch: 1, outcome: null },
+    { input_id: 'batch-B', admission_id: 'adm-batch-B', status: 'started', execution_generation: 7, text: 'B',
+      ref: { session_id: 's', profile_id: 'bot' }, sequence: 2, authority_epoch: 1, outcome: null },
+    { input_id: 'old-D', admission_id: 'adm-old-D', status: 'started', execution_generation: 6, text: 'D',
+      ref: { session_id: 's', profile_id: 'bot' }, sequence: 0, authority_epoch: 1, outcome: null },
+  ],
+};
+const batchMark = {
+  epoch: 'r-batch', seq: 31,
+  start: { seq: 31, value: 'adm-batch-A' }, run: { seq: 31, value: true }, generation: { seq: 31, value: 7 },
+};
+const batchResume = resumeState(resumeSnap as never, batchMark as never);
+assert.deepEqual(batchResume.list.map((p) => p.input_id), ['batch-A', 'batch-B']);
+assert.equal(batchResume.started, 'adm-batch-A');
+const resumedBatch = pendingTail(resumeTail(batchTail, new Set(batchTail.map(tailKey)), batchResume.idle,
+  batchResume.started, batchResume.list, new Map()), batchResume.list, []);
+assert.equal(resumedBatch.filter((x) => x.t === 'mine').length, 1);
+// thread.ts (normal Chat) dedupes batch members against both pending and the stored submission_ids.
+assert.deepEqual(storedSubmissions(batchStoredPage[0]), ['batch-A', 'batch-B']);
+assert.deepEqual(storedSubmissions({ ...batchStoredPage[0], display_metadata: JSON.stringify(batchStoredPage[0].display_metadata) }),
+  ['batch-A', 'batch-B']);
+let chatState = threadReducer(initialThread, { type: 'snapshot', snapshot: { session_id: 's-chat' } });
+chatState = threadReducer(chatState, {
+  type: 'event',
+  event: { type: 'session.info', session_id: 's-chat', seq: 1, execution_generation: 7,
+    payload: { running: true, pending: batchPending } } as never,
+});
+assert.deepEqual(chatState.items.filter((i) => i.type === 'user').map((i) => i.type === 'user' && i.text), ['A\n\nB']);
+chatState = threadReducer(initialThread, { type: 'snapshot', snapshot: { session_id: 's-chat' } });
+chatState = threadReducer(chatState, { type: 'submitLocal', id: 'batch-B', text: 'B', submissionId: 'batch-B' });
+chatState = threadReducer(chatState, { type: 'submitUnknown', id: 'batch-B' });
+chatState = threadReducer(chatState, { type: 'snapshot', snapshot: { session_id: 's-chat', messages: batchStoredPage } });
+assert.deepEqual(chatState.items.filter((i) => i.type === 'user').map((i) => i.type === 'user' && i.id), ['row:61']);
+
 // --- queue_held: snapshot / event ordering and prompt.resume_queue through chat/logic/api ---
 const snap = {
   replay_epoch: 'r1', last_sequence: 20, running: false, execution_generation: 4, revision: 2, pending: [], queue_held: true,
@@ -257,11 +419,13 @@ assert.match(screen, /await resumeQueue\(client, id, profile\)/);
 assert.match(screen, /typeof p\.queue_held === 'boolean'/);
 assert.match(screen, /advancesQueueHold\(e, beforeMark, mark,/);
 assert.match(screen, /setQueueHeld\(heldQueue\)/);
-assert.match(screen, /停止したため、予約したメッセージを一時停止しています/);
+assert.match(screen, /予約したメッセージは保留中です/);
 assert.match(screen, /accessibilityLabel=\{resumingQueue \? '予約を再開しています' : '予約を再開'\}/);
 assert.match(screen, /disabled=\{!canResumeQueue\}/);
 assert.match(screen, /const canResumeQueue = writable && online && phase === 'ready' && !!runtimeSessionId && !resumingQueue/);
 assert.match(screen, /switchSessionTail\(t\)/);
+assert.match(screen, /pendingBatch\(list\)/);
+assert.match(screen, /frameTail\(t, id, type, p, ts, after,/);
 assert.match(screen, /session\.interrupt', \{ session_id: id, profile, execution_generation: o\.gen \}/);
 assert.doesNotMatch(/session\.interrupt', \{([^}]*)\}/.exec(screen)?.[1] ?? '', /hold_queue/, 'Stop keeps its existing interrupt request');
 const messages = readFileSync(new URL('../src/features/chat/thread/ConversationMessages.tsx', import.meta.url), 'utf8');
@@ -272,4 +436,4 @@ const notice = readFileSync(new URL('../src/features/bots/chat-parts.tsx', impor
 assert.match(notice, /warn\?: boolean/);
 assert.match(notice, /warn \? 'circle-alert' : 'info'/);
 
-console.log('bot chat contract (#282): warning/unsaved, peer prompts, deferred hydration and queue hold passed');
+console.log('bot chat contract (#282): unsaved completion, batch prompts, peer prompts, deferred hydration and queue hold passed');

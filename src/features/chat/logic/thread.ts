@@ -60,7 +60,7 @@ export type Assistant = {
 };
 export type ThreadItem =
   // `skill`: a stored skill turn, shown as its invocation (`/work …`, display_kind skill_invocation), not what was sent
-  | { type: 'user'; id: string; text: string; submissionId?: string; reserved?: boolean; status: UserStatus; attachments?: Attachment[]; at?: number; skill?: boolean }
+  | { type: 'user'; id: string; text: string; submissionId?: string; /** Every send a compiled batch row holds. */ submissionIds?: string[]; reserved?: boolean; status: UserStatus; attachments?: Attachment[]; at?: number; skill?: boolean }
   | Assistant
   | { type: 'system'; id: string; text: string }
   | CommandItem;
@@ -210,12 +210,48 @@ export function claimPending<T extends { admission_id?: unknown; status?: unknow
 }
 /** Park local attachments and display text until the claim, not in the visible conversation. */
 export const visibleItems = (items: ThreadItem[]) => items.filter((i) => i.type !== 'user' || !i.reserved);
+/** A compiled queue batch claims its members as started under one execution generation, with a separate
+ *  admission per member; only the first row runs the turn. Group those rows so followers neither paint
+ *  separate prompts nor hide another generation's inputs. */
+export function pendingBatch<T extends {
+  admission_id?: unknown; input_id?: unknown; status?: unknown; execution_generation?: unknown;
+  steering?: unknown; automation?: unknown; display_kind?: unknown;
+}>(pending: readonly T[], knownHeadAdmissions: ReadonlySet<string> = new Set(), knownGenerations: ReadonlySet<number> = new Set()) {
+  const groups = new Map<number, T[]>();
+  for (const p of pending) {
+    if (!p || p.status !== 'started' || p.steering || p.automation || p.display_kind === 'hidden') continue;
+    if (typeof p.input_id !== 'string' || !p.input_id || typeof p.execution_generation !== 'number') continue;
+    const rows = groups.get(p.execution_generation);
+    if (rows) rows.push(p); else groups.set(p.execution_generation, [p]);
+  }
+  const heads = new Set<string>(), followers = new Set<string>();
+  const headByAdmission = new Map<string, string>();
+  for (const [generation, rows] of groups) {
+    const knownHead = rows.find((r) => typeof r.admission_id === 'string' && knownHeadAdmissions.has(r.admission_id));
+    if (!knownHead && rows.length < 2 && !knownGenerations.has(generation)) continue;
+    const head = knownHead ?? (rows.length > 1 ? rows[0] : undefined);
+    const headId = head && typeof head.input_id === 'string' ? head.input_id : undefined;
+    const headAdmission = head && typeof head.admission_id === 'string' ? head.admission_id : undefined;
+    if (headId) heads.add(headId);
+    for (const r of rows) {
+      if (r === head) continue;
+      if (typeof r.input_id === 'string') followers.add(r.input_id);
+      if (headAdmission && typeof r.admission_id === 'string') headByAdmission.set(r.admission_id, headAdmission);
+    }
+  }
+  return { heads, followers, headByAdmission };
+}
 function pendingUsers(items: ThreadItem[], pending: Wire[]) {
-  const next = items.filter((i) => i.type !== 'user' || !i.reserved || i.status !== 'sent' || pending.some((p) => p?.input_id === i.submissionId));
+  const batch = pendingBatch(pending);
+  const next = items
+    .filter((i) => !(i.type === 'user' && i.submissionId && batch.followers.has(i.submissionId)
+      && !i.id.startsWith('row:') && !i.id.startsWith('snapshot:')))
+    .filter((i) => i.type !== 'user' || !i.reserved || i.status !== 'sent'
+      || pending.some((p) => p?.input_id === i.submissionId || (i.submissionIds?.includes(str(p?.input_id)) ?? false)));
   for (const p of pending) {
     const id = str(p?.input_id);
-    if (!id || p.automation || p.display_kind === 'hidden') continue;
-    const index = next.findIndex((i) => i.type === 'user' && i.submissionId === id);
+    if (!id || p.automation || p.display_kind === 'hidden' || batch.followers.has(id)) continue;
+    const index = next.findIndex((i) => i.type === 'user' && (i.submissionId === id || i.submissionIds?.includes(id)));
     const local = next[index];
     if (local?.type === 'user' && !local.reserved && local.status === 'sent') continue;
     if (p.status === 'queued' || p.steering) {
@@ -234,17 +270,28 @@ function pendingUsers(items: ThreadItem[], pending: Wire[]) {
   }
   return next;
 }
-/** The owner stamps stored user rows with the submission id, including when the submit reply was lost. */
-export function storedSubmission(r: TranscriptMessage) {
+/** The owner stamps stored user rows with the submission id, including when the submit reply was lost.
+ *  A compiled batch row keeps the first send's `submission_id` and lists every send in `submission_ids`. */
+export function storedSubmissions(r: TranscriptMessage): string[] {
   let meta = r.display_metadata;
   if (typeof meta === 'string') {
-    try { meta = JSON.parse(meta); } catch { return undefined; }
+    try { meta = JSON.parse(meta); } catch { return []; }
   }
-  return str(obj(meta).submission_id) || undefined;
+  const m = obj(meta);
+  const ids = str(m.submission_id) ? [str(m.submission_id)] : [];
+  if (Array.isArray(m.submission_ids))
+    for (const v of m.submission_ids) if (typeof v === 'string' && v && !ids.includes(v)) ids.push(v);
+  return ids;
+}
+export function storedSubmission(r: TranscriptMessage) {
+  return storedSubmissions(r)[0] || undefined;
+}
+function itemSubmissions(i: ThreadItem): string[] {
+  return i.type === 'user' ? [i.submissionId, ...(i.submissionIds ?? [])].filter((v): v is string => !!v) : [];
 }
 function mergeUsers(stored: ThreadItem[], local: ThreadItem[]) {
-  const ids = new Set(stored.flatMap((i) => i.type === 'user' && i.submissionId ? [i.submissionId] : []));
-  return [...stored, ...local.filter((i) => i.type !== 'user' || !i.submissionId || !ids.has(i.submissionId))];
+  const ids = new Set(stored.flatMap(itemSubmissions));
+  return [...stored, ...local.filter((i) => i.type !== 'user' || !itemSubmissions(i).some((id) => ids.has(id)))];
 }
 export function transcriptText(r: TranscriptMessage): string {
   return str(r.text) || str(r.content) || (Array.isArray(r.content) ? r.content.map((c) => str(obj(c).text)).join('') : '');
@@ -256,7 +303,8 @@ export function transcript(rows: TranscriptMessage[], key: string): ThreadItem[]
       text = transcriptText(r);
     if (r.role === 'user') {
       const v = splitAttachments(text);
-      items.push({ id, type: 'user', text: v.text, submissionId: storedSubmission(r), status: 'sent', ...(v.attachments.length && { attachments: v.attachments }), ...(r.timestamp && { at: r.timestamp * 1000 }), ...(r.display_kind === 'skill_invocation' && { skill: true }) });
+      const submissions = storedSubmissions(r);
+      items.push({ id, type: 'user', text: v.text, submissionId: submissions[0], ...(submissions.length > 1 && { submissionIds: submissions }), status: 'sent', ...(v.attachments.length && { attachments: v.attachments }), ...(r.timestamp && { at: r.timestamp * 1000 }), ...(r.display_kind === 'skill_invocation' && { skill: true }) });
     }
     else if (r.role === 'tool' || r.role === 'assistant') {
       const a = assistant(id);

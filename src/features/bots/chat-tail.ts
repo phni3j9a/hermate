@@ -2,7 +2,7 @@ import type { GatewayEvent } from '../../hermes/vendor/gateway-events';
 import type { CanonicalPendingAdmission, CanonicalSnapshot, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import { splitAttachments, type Attachment } from '../chat/logic/attachments';
 import type { Confirmation } from '../chat/logic/submission';
-import { claimPending, queueCompletion, storedSubmission, type CommandItem } from '../chat/logic/thread';
+import { claimPending, pendingBatch, queueCompletion, storedSubmissions, type CommandItem } from '../chat/logic/thread';
 import { liveFrame, newLive, type Live, type Loose } from './live-turn';
 import { liveStatusText } from './live-status';
 
@@ -16,7 +16,8 @@ export type Mine = { t: 'mine'; key: string; admission?: string; text: string; w
   /** Another client's human prompt from `message.start`; keyed by its submission id when present. */ peer?: true;
   /** The start deferred its stored prompt (quote header / queue batch / oversized): reconcile at settle. */ promptDeferred?: boolean;
   /** The deferred prompt is a compiled queue batch joining several sends. */ promptBatch?: boolean;
-  /** The start's turn_id, for duplicate-delivery recognition. */ turnId?: string };
+  /** The start's turn_id, for duplicate-delivery recognition. */ turnId?: string;
+  /** The execution generation a batch member belongs to. */ gen?: number };
 export type Tail = ({ t: 'live' } & Live) | Mine
   | { t: 'command'; item: CommandItem; before?: string }
   /** a prompt of ours settled onto its stored row `key`: the row is taken, and a skill keeps its display and body */
@@ -30,7 +31,7 @@ export const switchSessionTail = (tail: Tail[]) =>
   tail.filter((x) => x.t !== 'live' && x.t !== 'sent' && x.t !== 'notice' && !(x.t === 'mine' && x.peer));
 
 /** The public human prompt a `message.start` carries for peer viewers (MessageStartPayload user_* fields). */
-function startPrompt(p: Loose, id: string, after: number): Mine | null {
+function startPrompt(p: Loose, id: string, after: number, generation?: number): Mine | null {
   if (p.display_kind) return null;
   const userText = typeof p.user_text === 'string' ? p.user_text : '';
   const refs = Array.isArray(p.user_attachment_refs)
@@ -51,12 +52,12 @@ function startPrompt(p: Loose, id: string, after: number): Mine | null {
     t: 'mine', key: submission || `peer:${turnId || id}`, admission: id, text, done: false, after, peer: true,
     ...(attachments.length && { attachments }),
     ...(deferred && { promptDeferred: true }), ...(batch && { promptBatch: true }),
-    ...(turnId && { turnId }),
+    ...(turnId && { turnId }), ...(typeof generation === 'number' && { gen: generation }),
   };
 }
 
 /** Background subagents outlive their turn. Don't attribute unscoped frames to another admission. */
-export function frameTail(tail: Tail[], id: string | undefined, type: string, p: Loose, ts: number, after = -1): Tail[] {
+export function frameTail(tail: Tail[], id: string | undefined, type: string, p: Loose, ts: number, after = -1, generation?: number): Tail[] {
   if (!id) return tail;
   if (type === 'message.start') {
     const live = tail.find((x) => x.t === 'live' && x.id === id);
@@ -64,12 +65,13 @@ export function frameTail(tail: Tail[], id: string | undefined, type: string, p:
   }
   let result = tail;
   if (type === 'message.start') {
-    const prompt = startPrompt(p, id, after);
+    const prompt = startPrompt(p, id, after, generation);
     if (prompt) {
       const at = tail.findIndex((x) => x.t === 'mine' && x.key === prompt.key);
       const existing = at < 0 ? undefined : tail[at];
       if (existing?.t === 'mine' && existing.peer && !existing.admission) {
-        result = tail.map((x, i) => i === at ? { ...existing, admission: prompt.admission } : x);
+        result = tail.map((x, i) => i === at ? { ...existing, admission: prompt.admission,
+          ...(prompt.gen !== undefined && { gen: prompt.gen }) } : x);
       } else if (!existing && !tail.some((x) => x.t === 'sent' && (x.submission === prompt.key || x.key === prompt.key))) {
         // Display another client's prompt before its live reply; this device's own optimistic bubble (same key)
         // and a re-delivered start already count as shown.
@@ -82,12 +84,19 @@ export function frameTail(tail: Tail[], id: string | undefined, type: string, p:
   const previous = result[i];
   if (previous?.t !== 'live') {
     if (type === 'status.update' && p.kind !== 'compacting') return result;
-    return [...result, { ...liveFrame(newLive(id, ts), type, p), t: 'live' }];
+    const live = liveFrame(newLive(id, ts), type, p);
+    return [...result, { ...live, t: 'live', ...(typeof generation === 'number' && { gen: generation }) }];
   }
   const next = liveFrame(previous, type, p);
-  if (next === previous) return result;
+  if (next === previous) {
+    if (typeof generation !== 'number' || previous.gen === generation) return result;
+    const copy = result.slice();
+    copy[i] = { ...previous, gen: generation };
+    return copy;
+  }
   const copy = result.slice();
-  copy[i] = { ...next, t: 'live' };
+  copy[i] = { ...next, t: 'live', ...(typeof generation === 'number' ? { gen: generation }
+    : typeof previous.gen === 'number' ? { gen: previous.gen } : {}) };
   return copy;
 }
 
@@ -102,12 +111,32 @@ export function liveItem(l: Live) {
 /** A complete pending list replaces reservations. message.start can precede the started row, so insert
  *  the prompt before its own live response, not at the end of the previous turn. */
 export function pendingTail(tail: Tail[], pending: Partial<CanonicalPendingAdmission>[], rows: TranscriptMessage[]): Tail[] {
-  const next = tail.filter((x) => x.t !== 'mine' || !x.reserved || x.held || pending.some((p) => p?.input_id === x.key));
+  const knownHeadAdmissions = new Set<string>(), knownGenerations = new Set<number>();
+  for (const x of tail) {
+    if (x.t === 'live' && x.promptBatch && x.id) {
+      knownHeadAdmissions.add(x.id);
+      if (typeof x.gen === 'number') knownGenerations.add(x.gen);
+    } else if (x.t === 'mine' && x.promptBatch && x.admission) {
+      knownHeadAdmissions.add(x.admission);
+      if (typeof x.gen === 'number') knownGenerations.add(x.gen);
+    }
+  }
+  const batch = pendingBatch(pending, knownHeadAdmissions, knownGenerations);
+  const next = tail.filter((x) => {
+    if (x.t === 'mine' && batch.followers.has(x.key)) return false;
+    return x.t !== 'mine' || !x.reserved || x.held || pending.some((p) => p?.input_id === x.key);
+  });
   for (const p of pending) {
     const key = p?.input_id;
     if (typeof key !== 'string' || !key || p.automation || p.display_kind === 'hidden') continue;
+    if (batch.followers.has(key)) continue;
     const i = next.findIndex((x) => x.t === 'mine' && x.key === key);
     const local = next[i];
+    const batchHead = batch.heads.has(key);
+    const gen = typeof p.execution_generation === 'number' ? p.execution_generation : undefined;
+    const headFields = batchHead ? {
+      ...(gen !== undefined && { gen }), promptBatch: true, promptDeferred: true,
+    } : {};
     if (p.status === 'queued' || p.steering) {
       if (local?.t === 'mine' && !local.peer) next[i] = { ...local, problem: undefined, held: false, reserved: true };
       continue;
@@ -115,18 +144,20 @@ export function pendingTail(tail: Tail[], pending: Partial<CanonicalPendingAdmis
     if (p.status !== 'started') continue;
     const admission = p.admission_id;
     if (local?.t === 'mine' && !local.held && !local.problem && !local.reserved) {
-      if (admission && !local.admission) next[i] = { ...local, admission };
+      const changed = (admission && !local.admission) || (batchHead && ((gen !== undefined && local.gen !== gen)
+        || !local.promptBatch || !local.promptDeferred));
+      if (changed) next[i] = { ...local, ...(admission && !local.admission && { admission }), ...headFields };
       continue;
     }
     if (local?.t !== 'mine' && admission && next.some((x) => x.t === 'mine' && x.peer && x.admission === admission)) continue;
     const { text, attachments } = splitAttachments(typeof p.text === 'string' ? p.text : '');
     if (local?.t === 'mine') next.splice(i, 1);
     else if ((!text && !attachments.length) || next.some((x) => x.t === 'sent' && x.submission === key)
-      || rows.some((r) => r.role === 'user' && storedSubmission(r) === key)) continue;
+      || rows.some((r) => r.role === 'user' && storedSubmissions(r).includes(key))) continue;
     const turn = next.findIndex((x) => x.t === 'live' && x.id === p.admission_id);
     next.splice(turn < 0 ? next.length : turn, 0, local?.t === 'mine'
-      ? { ...local, admission, problem: undefined, held: false, reserved: false, done: false }
-      : { t: 'mine', key, admission, text, done: false, after: rows.at(-1)?.row_id ?? -1, ...(attachments.length && { attachments }) });
+      ? { ...local, admission, problem: undefined, held: false, reserved: false, done: false, ...headFields }
+      : { t: 'mine', key, admission, text, done: false, after: rows.at(-1)?.row_id ?? -1, ...(attachments.length && { attachments }), ...headFields });
   }
   return next;
 }
@@ -165,12 +196,18 @@ export function advancesQueueHold(e: Pick<GatewayEvent, 'seq' | 'replay_epoch'>,
 
 export function resumeState(snap: Pick<CanonicalSnapshot, 'replay_epoch' | 'last_sequence' | 'running' | 'pending' | 'execution_generation' | 'revision' | 'queue_held'>, mark?: ResumeMark) {
   const newer = <T extends Reading<unknown>>(r?: T) => mark?.epoch === snap.replay_epoch && r && r.seq > snap.last_sequence ? r : undefined;
-  const claim = newer(mark?.start), pending = newer(mark?.pending);
+  const claim = newer(mark?.start), pending = newer(mark?.pending), newerGeneration = newer(mark?.generation);
   const idle = !(newer(mark?.run)?.value ?? snap.running);
   const start = claim && claim.seq > (pending?.seq ?? snap.last_sequence) ? claim.value : undefined;
-  const generation = newer(mark?.generation)?.value ?? snap.execution_generation;
-  const list = claimPending(pending?.value ?? snap.pending ?? [], start, generation)
-    .filter((p) => p.status !== 'started' || (!idle && (!start || p.admission_id === start)));
+  const generation = newerGeneration?.value ?? snap.execution_generation;
+  const claimed = claimPending(pending?.value ?? snap.pending ?? [], start, generation);
+  // A newer start keeps every started member of its own execution generation (a compiled batch has a
+  // separate admission per send), while started rows from an older generation are stale.
+  const startRow = start ? claimed.find((p) => p?.admission_id === start && p.status === 'started') : undefined;
+  const batchGeneration = typeof startRow?.execution_generation === 'number' ? startRow.execution_generation
+    : start && newerGeneration && newerGeneration.value === generation ? newerGeneration.value : undefined;
+  const list = claimed.filter((p) => p.status !== 'started'
+    || (!idle && (!start || p.admission_id === start || (batchGeneration !== undefined && p.execution_generation === batchGeneration))));
   const started = start ?? list.find((p) => p.status === 'started' && !p.steering)?.admission_id;
   return { idle, list, started, generation,
     revision: newer(mark?.revision)?.value ?? snap.revision,
@@ -205,12 +242,19 @@ export function resumeTail(tail: Tail[], seen: Set<string>, idle: boolean, start
 /** A provisional prompt belongs to its answer even when a different device owns the stop button. */
 export function completeTail(tail: Tail[], admission: string, payload: Loose = {}, ts = Date.now() / 1000): Tail[] {
   let found = false;
-  const next = tail.map((x): Tail => {
+  const head = tail.find((x) => (x.t === 'live' && x.id === admission) || (x.t === 'mine' && x.admission === admission));
+  const headGen = head && 'gen' in head && typeof head.gen === 'number' ? head.gen : undefined;
+  const headKey = head?.t === 'mine' ? head.key : undefined;
+  const next = tail.flatMap((x): Tail[] => {
     if (x.t === 'live' && x.id === admission) {
       found = true;
-      return { ...liveFrame(x, 'message.complete', payload), t: 'live' };
+      return [{ ...liveFrame(x, 'message.complete', payload), t: 'live' }];
     }
-    return x.t === 'mine' && x.admission === admission ? { ...x, done: true } : x;
+    if (x.t === 'mine' && x.admission === admission) return [{ ...x, done: true }];
+    // Only the batch head receives the completion; its same-generation members are the same prompt.
+    if (headGen !== undefined && x.t === 'mine' && x.admission !== admission && x.gen === headGen
+      && x.key !== headKey) return [];
+    return [x];
   });
   if (!found) {
     const hasContent = (typeof payload.text === 'string' && payload.text.trim() !== '')
@@ -254,9 +298,13 @@ export function settleTail(tail: Tail[], page: TranscriptMessage[], settled: Set
     }
     // Uncertain / failed submissions are confirmed by id only, never by a lookalike row.
     if (x.t === 'mine') {
-      const exact = page.find((r) => r.role === 'user' && r.row_id != null && !taken.has(r.row_id) && storedSubmission(r) === x.key);
+      const exact = page.find((r) => r.role === 'user' && r.row_id != null && !taken.has(r.row_id) && storedSubmissions(r).includes(x.key));
+      // A compiled batch stores one row naming every member under submission_ids: another member's
+      // bubble already claimed it, so this duplicate is settled too instead of lingering.
+      if (!exact && page.some((r) => r.role === 'user' && r.row_id != null && taken.has(r.row_id) && storedSubmissions(r).includes(x.key))) continue;
       const row = exact ?? (x.problem || x.held || x.reserved ? undefined : page.find((r) =>
-        r.role === 'user' && r.row_id != null && r.row_id > x.after && !taken.has(r.row_id) && !storedSubmission(r) && (x.wire != null
+        r.role === 'user' && r.row_id != null && r.row_id > x.after && !taken.has(r.row_id)
+        && storedSubmissions(r).length === 0 && (x.wire != null
           ? r.text === x.wire.trim() || (r.display_kind === 'skill_invocation' && r.text === x.text)
           : splitAttachments(r.text ?? '').text === x.text)));
       if (row?.row_id != null) {
