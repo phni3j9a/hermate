@@ -57,7 +57,7 @@ export async function authorize(origin: string, provider: string, platform: Nati
   }
 }
 
-export interface NativeTokens { accessToken: string; refreshToken: string; expiresAt: number; subject?: string; provider?: string; }
+export interface NativeTokens { accessToken: string; refreshToken: string; expiresAt: number; subject?: string; provider?: string; loginId?: string; }
 export async function nativeTokens(fetchImpl: typeof fetch, origin: string, action: 'token' | 'refresh', body: object): Promise<NativeTokens> {
   const response = await fetchImpl(`${origin}/auth/native/${action}`, {
     method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
@@ -71,8 +71,10 @@ export async function nativeTokens(fetchImpl: typeof fetch, origin: string, acti
     throw Error('auth');
   }
   const expiresAt = Number(data.expires_at);
+  const loginId = response.headers.get('X-Hermes-Login-Id')?.trim();
   return { accessToken: data.access_token, refreshToken: typeof data.refresh_token === 'string' ? data.refresh_token : '',
     expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0,
     ...(typeof data.user_id === 'string' && data.user_id && { subject: data.user_id }),
-    ...(typeof data.provider === 'string' && data.provider && { provider: data.provider }) };
+    ...(typeof data.provider === 'string' && data.provider && { provider: data.provider }),
+    ...(loginId && { loginId }) };
 }
