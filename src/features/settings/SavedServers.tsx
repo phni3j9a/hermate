@@ -176,7 +176,7 @@ export function SavedServersList({
         visible={!!askDelete}
         title={confirm.title}
         body={confirm.body}
-        confirmLabel={askDelete?.active ? 'サインアウトして削除' : '削除する'}
+        confirmLabel="削除する"
         confirmIcon="trash-2"
         onCancel={() => setAskDelete(null)}
         onConfirm={() => { if (askDelete) void act(askDelete, true); }}

@@ -53,7 +53,7 @@ assert.equal(supportsFeature(snap('nanohermes', ['nanohermes.groups', 'nanoherme
 assert.equal(supportsFeature(snap('nanohermes', ['nanohermes.groups', 'nanohermes.display']), 'display'), true);
 for (const feature of ['kanban', 'groups', 'display'] as const) {
   const copy = featureUnavailableCopy(feature);
-  assert.match(copy.title, /対応していません/);
+  assert.match(copy.title, /利用できません/);
   assert.match(copy.body, /nanoHermes/);
 }
 

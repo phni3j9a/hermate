@@ -18,24 +18,11 @@ export function supportsFeature(snap: Pick<HermesSnapshot, 'kind' | 'capabilitie
   return capabilities.includes(NANO_FEATURE_CAPABILITY[feature]);
 }
 
-export interface FeatureUnavailableCopy { title: string; body: string }
-
-export function featureUnavailableCopy(feature: BackendFeature): FeatureUnavailableCopy {
-  if (feature === 'kanban') {
-    return {
-      title: 'このサーバーはタスクに対応していません',
-      body: 'nanoHermes のこの接続では Kanban を利用できません。\n対応しているサーバーに切り替えてください。',
-    };
-  }
-  if (feature === 'groups') {
-    return {
-      title: 'このサーバーはグループに対応していません',
-      body: 'nanoHermes のこの接続ではグループチャットを利用できません。\n対応しているサーバーに切り替えてください。',
-    };
-  }
+export function featureUnavailableCopy(feature: BackendFeature) {
+  const label = { kanban: 'タスク', groups: 'グループ', display: '画面操作' }[feature];
   return {
-    title: 'このサーバーは画面に対応していません',
-    body: 'nanoHermes のこの接続では画面の表示と操作を利用できません。\n対応しているサーバーに切り替えてください。',
+    title: `${label}は利用できません`,
+    body: 'この nanoHermes は未対応です。\n対応するサーバーに切り替えてください。',
   };
 }
 

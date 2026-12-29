@@ -2,7 +2,7 @@
 // The face follows the focused field, blinks, closes its eyes while a hidden password or the token field is
 // focused (waking when the password is revealed), smiles on server/auth success and looks worried on errors.
 // All connection, OAuth wait/cancel, token, pending-sign-in and URL safety logic stays real.
-import { usePreventRemove } from '@react-navigation/native';
+import { useNavigationState, usePreventRemove } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
@@ -290,7 +290,7 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const openPrivacy = () => {
     if (!client.getSnapshot().demo) void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {});
   };
-  const canGoBack = navigation.canGoBack();
+  const canGoBack = useNavigationState(state => state.index > 0);
   const ground = agentSurface(LEAD_FACE_LIGHT, theme);
   const good = gateGood(theme.dark);
   const hintStyle = { ...fontStyle('400'), fontSize: 14, lineHeight: 24, color: theme.fg2 } as const;
