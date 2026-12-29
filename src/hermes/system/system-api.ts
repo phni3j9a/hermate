@@ -5,12 +5,12 @@
 // - 404/405 + nanoHermes are unsupported, 401/403 auth, transport errors temporary.
 // - TEST_PROFILE_ONLY is imported (never overridden). Trackers are per currentAccount() and an API
 //   instance is bound to its account, so sign-out/demo/connection changes cannot apply old actions.
-import type { HermesClient } from '../transport/client';
+import type { BackendKind, HermesClient } from '../transport/client';
 import { TEST_PROFILE_ONLY } from '../transport/client';
 import { isOwnProfileAlias, UnsafeProfileTargetError } from '../transport/profile-guard';
 import { currentAccount } from '../../storage/account-data';
 
-export type SystemClient = Pick<HermesClient, 'requestJson'>;
+export type SystemClient = Pick<HermesClient, 'requestJson'> & { getSnapshot(): { kind: BackendKind } };
 
 // ---------------------------------------------------------------- errors
 export type SystemErrorKind = 'unsupported' | 'auth' | 'temporary' | 'read-only' | 'conflict' | 'stale' | 'request';
@@ -95,10 +95,10 @@ export interface UpdateCheck {
 export function isNanoHermesStatus(status: ServerSystemStatus | null | undefined): boolean {
   if (!status || typeof status !== 'object') return false;
   const version = typeof status.version === 'string' ? status.version.trim().toLowerCase() : '';
-  return version === 'nanohermes-v1' || Object.prototype.hasOwnProperty.call(status, 'capabilities');
+  return status.backend === 'nanohermes' || version === 'nanohermes-v1' || Object.prototype.hasOwnProperty.call(status, 'capabilities');
 }
-export function serverSystemSupport(status: ServerSystemStatus | null | undefined): SystemSupport {
-  const nano = isNanoHermesStatus(status);
+export function serverSystemSupport(status: ServerSystemStatus | null | undefined, kind?: BackendKind): SystemSupport {
+  const nano = kind === 'nanohermes' || isNanoHermesStatus(status);
   const extended = !!status && (
     typeof status.gateway_running === 'boolean' || typeof status.can_update_hermes === 'boolean'
     || status.overall === 'ok' || status.overall === 'degraded' || status.components !== undefined
@@ -567,8 +567,16 @@ export function createSystemApi(client: SystemClient): SystemApi {
     if (TEST_PROFILE_ONLY) throw new SystemApiError('テストモード中はシステム操作を変更できません', 'read-only', undefined, 'Test authority required');
   };
   const call = async (path: string, init?: RequestInit): Promise<unknown> => {
-    try { checkOwner(); const raw = await client.requestJson<unknown>(path, init); checkOwner(); return raw; }
-    catch (error) { throw toSystemError(error); }
+    checkOwner();
+    // runtime.describe may identify nanoHermes even after the management screen has opened.
+    if (path !== '/api/status' && client.getSnapshot().kind === 'nanohermes') {
+      throw new SystemApiError('nanoHermes ではシステム管理を利用できません。', 'unsupported');
+    }
+    try {
+      const raw = await client.requestJson<unknown>(path, init);
+      checkOwner();
+      return raw;
+    } catch (error) { throw toSystemError(error); }
   };
   const fetchObject = async <T extends object>(path: string, init?: RequestInit): Promise<T> => {
     const rec = asRecord(await call(path, init));

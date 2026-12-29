@@ -58,7 +58,8 @@ const gwSnapOf = (phase: GatewaySnapshot['phase'], over: Partial<GatewaySnapshot
 type Answer = unknown | ((path: string, init?: RequestInit) => unknown | Promise<unknown>);
 function fake(answers: Record<string, Answer> = {}) {
   const calls: { method: string; path: string; body: unknown; init?: RequestInit }[] = [];
-  const client = {
+  const client: SystemClient = {
+    getSnapshot: () => ({ kind: 'hermes' }),
     requestJson: async <T,>(path: string, init?: RequestInit): Promise<T> => {
       const method = (init?.method ?? 'GET').toUpperCase();
       let body: unknown;
@@ -69,7 +70,7 @@ function fake(answers: Record<string, Answer> = {}) {
       const answer = answers[key];
       return (typeof answer === 'function' ? await (answer as (p: string, i?: RequestInit) => unknown)(path, init) : await answer) as T;
     },
-  } as unknown as SystemClient;
+  };
   return { client, calls };
 }
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>((res) => { resolve = res; }); return { promise, resolve }; };
@@ -102,6 +103,8 @@ deep(serverSystemSupport(status), { nano: false, old: false, writable: true, upd
 deep(serverSystemSupport(old), { nano: false, old: true, writable: false, updateWritable: false });
 eq(isNanoHermesStatus(statusOf({ version: 'NanoHermes-V1' })), true); eq(isNanoHermesStatus(statusOf({ capabilities: ['chat'] })), true);
 eq(serverSystemSupport(statusOf({ version: 'nanohermes-v1' })).writable, false);
+eq(serverSystemSupport(statusOf({ backend: 'nanohermes' })).writable, false);
+eq(serverSystemSupport(status, 'nanohermes').updateWritable, false);
 eq(serverSystemSupport(statusOf({ can_update_hermes: false })).updateWritable, false);
 const check = checkOf();
 for (const [s, c, expected] of [
@@ -221,6 +224,14 @@ eq(gatewayTrackingView(gwSnapOf('unconfirmed', { active: false })).title, 'Gatew
   deep(denied.calls.map((c) => c.path), ['/api/status']);
   const nano = fake({ 'GET /api/status': statusOf({ version: 'nanohermes-v1' }) });
   await rejectsWithKind(createSystemApi(nano.client).startUpdate(check), 'unsupported');
+  // The runtime can report nanoHermes after mounting, even with a Hermes-like /api/status.
+  const runtime = fake({ 'GET /api/status': statusOf() });
+  const runtimeApi = createSystemApi(runtime.client);
+  runtime.client.getSnapshot = () => ({ kind: 'nanohermes' });
+  await rejectsWithKind(runtimeApi.startUpdate(check), 'unsupported');
+  await rejectsWithKind(runtimeApi.restartGateway(), 'unsupported');
+  await rejectsWithKind(runtimeApi.fetchUpdateCheck(), 'unsupported');
+  assert.ok(runtime.calls.every(c => c.method === 'GET' && c.path === '/api/status'));
   const managed = fake({
     'GET /api/status': statusOf(),
     'POST /api/hermes/update': { ok: false, pid: null, name: 'hermes-update', error: 'dashboard_update_managed_externally', message: 'managed', update_command: '' },
@@ -779,6 +790,7 @@ eq(gatewayTrackingView(gwSnapOf('unconfirmed', { active: false })).title, 'Gatew
   }
   for (const raw of [
     statusOf({ version: 'nanohermes-v1' }),
+    statusOf({ backend: 'nanohermes' }),
     statusOf({ gateway_running: undefined, can_update_hermes: undefined, overall: undefined, components: undefined }),
   ]) {
     const g = fake({ 'GET /api/status': raw, 'POST /api/gateway/restart': { ok: true, pid: 1, name: 'gateway-restart' } });
@@ -889,8 +901,8 @@ async function demoApi(scenario?: DemoSystemScenario) {
   match(types, /ServerSystem: undefined/);
   match(navigator, /import \{ ServerSystemScreen \} from '\.\.\/features\/settings\/ServerSystemScreen'/);
   match(navigator, /<Stack\.Screen name="ServerSystem" component=\{ServerSystemScreen\} \/>/);
-  const authGroup = navigator.slice(navigator.indexOf('<Stack.Group navigationKey="auth">'), navigator.indexOf(") : entry === 'ready' ?"));
-  assert.ok(authGroup.length > 0);
+  const authGroup = navigator.slice(navigator.indexOf('<Stack.Group navigationKey={`auth-${authEpoch.current}`}>'), navigator.indexOf(") : entry === 'ready' ?"));
+  match(authGroup, /name="Server"/);
   assert.doesNotMatch(authGroup, /name="ServerSystem"/, 'ServerSystem must not be registered on the auth-expired stack');
   const appGroup = navigator.slice(navigator.indexOf('<Stack.Group navigationKey={`app-${currentAccount().epoch}`}>'));
   match(appGroup, /name="ServerSystem"/);
@@ -1050,6 +1062,7 @@ async function demoApi(scenario?: DemoSystemScenario) {
     const calls: { method: string; path: string; body?: string }[] = [];
     let reconnects = 0;
     uiClient = {
+      getSnapshot: () => demoClient.getSnapshot(),
       requestJson: async (path: string, init?: RequestInit) => {
         calls.push({ method: (init?.method ?? 'GET').toUpperCase(), path, body: typeof init?.body === 'string' ? init.body : undefined });
         return demoClient.requestJson(path, init);
@@ -1251,10 +1264,11 @@ async function demoApi(scenario?: DemoSystemScenario) {
       return settle(6);
     };
     const baseAuth = () => ({
-      state: 'connected', origin: 'https://example.test', profiles: [{ name: 'default' }],
+      state: 'connected', kind: 'hermes', origin: 'https://example.test', profiles: [{ name: 'default' }],
       server: { version: 'v1.1.2' }, demo: false, authMode: 'cookie', devAttach: false,
     });
     const fakeUi = (answer: (method: string, path: string) => unknown) => ({
+      getSnapshot: () => uiAuth,
       requestJson: async (path: string, init?: RequestInit) => {
         const method = (init?.method ?? 'GET').toUpperCase();
         calls.push({ method, path, body: typeof init?.body === 'string' ? init.body : undefined });
@@ -1305,15 +1319,21 @@ async function demoApi(scenario?: DemoSystemScenario) {
     demoClient.stopDemo();
 
     // nanoHermes / old server: only /api/status is requested; no write buttons; distinct notice.
-    const nanoClient = fakeUi(() => statusOf({ version: 'nanohermes-v1' }));
-    tree = await mount(nanoClient, baseAuth());
-    text = textOf(tree);
-    assert.ok(text.includes('nanoHermes ではシステム管理を利用できません。基本情報のみ表示しています。'));
-    deep(calls.map((c) => `${c.method} ${c.path}`), ['GET /api/status']);
-    assert.equal(button(tree, 'Hermes を更新'), undefined);
-    assert.equal(button(tree, '更新を確認'), undefined);
-    const nanoGateway = button(tree, 'Gateway を再起動');
-    assert.ok(nanoGateway); eq(nanoGateway.props.disabled, true);
+    for (const [raw, kind] of [
+      [statusOf({ version: 'nanohermes-v1' }), 'hermes'],
+      [statusOf({ backend: 'nanohermes' }), 'hermes'],
+      [statusOf(), 'nanohermes'],
+    ] as const) {
+      tree = await mount(fakeUi(() => raw), { ...baseAuth(), kind });
+      text = textOf(tree);
+      assert.ok(text.includes('nanoHermes ではシステム管理を利用できません。基本情報のみ表示しています。'));
+      deep(calls.map((c) => `${c.method} ${c.path}`), ['GET /api/status']);
+      assert.equal(button(tree, 'Hermes を更新'), undefined);
+      assert.equal(button(tree, '更新を確認'), undefined);
+      assert.equal(button(tree, 'Gateway を再起動'), undefined);
+      assert.equal(button(tree, '再起動後に接続を確認'), undefined);
+      assert.ok(!text.includes('更新あり'));
+    }
 
     const oldClient = fakeUi(() => statusOf({ version: 'v1.0.0', gateway_running: undefined, can_update_hermes: undefined, overall: undefined, components: undefined }));
     tree = await mount(oldClient, baseAuth());

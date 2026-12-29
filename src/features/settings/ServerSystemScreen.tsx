@@ -181,7 +181,7 @@ function profilesLabel(status: ServerSystemStatus | null, fallback: string[]): s
 
 function overviewOf(status: ServerSystemStatus | null, support: SystemSupport | null): { title: string; badge: string; tone: StatusTone } {
   if (!status) return { title: 'Hermes', badge: '—', tone: 'idle' };
-  if (support?.nano) return { title: 'Hermes（nanoHermes）', badge: '対象外', tone: 'attention' };
+  if (support?.nano) return { title: 'nanoHermes', badge: '基本情報のみ', tone: 'idle' };
   if (support?.old) return { title: 'Hermes', badge: '旧版', tone: 'attention' };
   const overall = nonEmptyText(status.overall)?.toLowerCase();
   if (overall === 'ok') return { title: 'Hermes は利用可能', badge: 'OK', tone: 'ok' };
@@ -366,7 +366,7 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
   }, [api]);
 
   const loadExtended = useCallback(async (current: ServerSystemStatus) => {
-    const support = serverSystemSupport(current);
+    const support = serverSystemSupport(current, snap.kind);
     if (support.nano || support.old) {
       setStats(null); setStatsError(null);
       setActiveProfiles(null); setProfilesError(null);
@@ -388,7 +388,7 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
     } finally {
       if (alive.current) setExtLoading(false);
     }
-  }, [api, checkUpdates]);
+  }, [api, checkUpdates, snap.kind]);
 
   const reloadStatus = useCallback(async () => {
     if (statusBusy.current) return;
@@ -494,7 +494,7 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
     try {
       const fresh = await refreshStatus();
       if (!alive.current) return;
-      if (!serverSystemSupport(fresh).writable) return;
+      if (!serverSystemSupport(fresh, client.getSnapshot().kind).writable) return;
       let work: ActiveWork | null = null;
       try { work = await api.fetchActiveWork(); }
       catch (error) {
@@ -564,15 +564,14 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
   };
 
   // ---------------------------------------------------------------- derived view values
-  const support = status ? serverSystemSupport(status) : null;
-  const nano = !!support?.nano;
-  const oldHermes = !!support?.old;
+  const support = serverSystemSupport(status, snap.kind);
+  const { nano, old: oldHermes } = support;
   const unsupported = nano || oldHermes;
   const testMode = !api.writesAllowed;
   const overview = overviewOf(status, support);
   const updateState = check ? updateCheckState(check) : null;
   const canUpdate = canApplyUpdate(status, check);
-  const hasUpdateBadge = !!check && check.update_available === true
+  const hasUpdateBadge = !unsupported && !!check && check.update_available === true
     && (updateState === 'available' || updateState === 'rollback' || updateState === 'not-applicable');
   const updateView = updateTrackingView(updateSnap);
   const gatewayView = gatewayTrackingView(gatewaySnap);
@@ -675,22 +674,30 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
                   { label: 'ヘルス', value: healthLabel(status) },
                   { label: '認証要否', value: authRequiredLabel(status) },
                 ]} />
-                <Text style={{ marginTop: 14, ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>システム</Text>
-                <KVList rows={[
-                  { label: 'OS', value: statsPending ? '…' : osLabel(stats) },
-                  { label: 'CPU', value: statsPending ? '…' : cpuLabel(stats) },
-                  { label: 'メモリ', value: statsPending ? '…' : usageLabel(stats?.memory, 'memory') },
-                  { label: 'ディスク', value: statsPending ? '…' : usageLabel(stats?.disk, 'disk') },
-                  { label: '稼働時間', value: statsPending ? '…' : formatUptime(stats?.uptime_seconds) ?? '—' },
-                ]} />
-                {statsError ? (
-                  <Notice tone={errorTone(statsError.kind)} text={systemErrorMessage(statsError)} style={{ marginTop: 10 }} />
-                ) : null}
-                {stats?.psutil === false ? (
-                  <Note style={{ marginTop: 8 }}>psutil が利用できないため、CPU 使用率やメモリなど一部の値を取得できません。</Note>
+                {!nano ? (
+                  <>
+                    <Text style={{ marginTop: 14, ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>システム</Text>
+                    <KVList rows={[
+                      { label: 'OS', value: statsPending ? '…' : osLabel(stats) },
+                      { label: 'CPU', value: statsPending ? '…' : cpuLabel(stats) },
+                      { label: 'メモリ', value: statsPending ? '…' : usageLabel(stats?.memory, 'memory') },
+                      { label: 'ディスク', value: statsPending ? '…' : usageLabel(stats?.disk, 'disk') },
+                      { label: '稼働時間', value: statsPending ? '…' : formatUptime(stats?.uptime_seconds) ?? '—' },
+                    ]} />
+                    {statsError ? (
+                      <Notice tone={errorTone(statsError.kind)} text={systemErrorMessage(statsError)} style={{ marginTop: 10 }} />
+                    ) : null}
+                    {stats?.psutil === false ? (
+                      <Note style={{ marginTop: 8 }}>psutil が利用できないため、CPU 使用率やメモリなど一部の値を取得できません。</Note>
+                    ) : null}
+                  </>
                 ) : null}
               </SectionCard>
+            </>
+          ) : null}
 
+          {status && !nano ? (
+            <>
               {dashboardCard}
 
               <SectionCard icon="power" title="Gateway">
@@ -730,10 +737,8 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
               </SectionCard>
 
               <SectionCard icon="settings" title="Maintenance">
-                {unsupported ? (
-                  <Notice tone="warn" text={nano
-                    ? 'nanoHermes では更新や再起動を実行できません。'
-                    : 'このサーバーは更新に対応していない旧版です。'} />
+                {oldHermes ? (
+                  <Notice tone="warn" text="このサーバーは更新に対応していない旧版です。" />
                 ) : (
                   <>
                     {!updateSnap.active && nonEmptyText(check?.rollback_to) ? (
@@ -784,14 +789,14 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
           ) : null}
 
           {/* Without status, Dashboard still lets the person reconnect if needed and re-fetch /api/status. */}
-          {!status && !statusLoading ? dashboardCard : null}
+          {!status && !statusLoading && !nano ? dashboardCard : null}
         </PageSlab>
       </ScrollView>
 
       <ScreenHeader left={<HeaderBack onPress={() => navigation.goBack()} />} />
 
       <ConfirmDialog
-        visible={blockedByModal}
+        visible={blockedByModal && !nano}
         title={dialog?.copy.title ?? ''}
         body={dialog?.copy.body ?? ''}
         confirmLabel={dialog?.copy.confirmLabel ?? ''}

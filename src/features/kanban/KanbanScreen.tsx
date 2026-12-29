@@ -20,6 +20,7 @@ import { useTabReplacement } from '../../navigation/tab-replacement';
 import type { MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, readableInk, TABULAR_NUMS, useTheme } from '../../theme';
 import { Notice } from '../connectors/parts';
+import { FeatureUnavailable } from '../FeatureUnavailable';
 import { useToast } from '../bots/Toast';
 import { BulkActionSheet, type KanbanBulkSheetMode } from './BulkActionSheet';
 import { BulkResultSheet } from './BulkResultSheet';
@@ -61,8 +62,9 @@ export function KanbanScreen({ navigation, route }: Props) {
   const kanban = useKanban({ profile: params?.profile, assignee: params?.assignee });
   const {
     boardSlug, boardMeta, workflow, board, activeWorkers, assignees, profiles, filters,
-    state, error, refreshing, readOnly, connected, conflict, notice,
+    state, error, refreshing, readOnly, connected, conflict, notice, supported,
   } = kanban;
+  const kanbanSupported = supported !== false;
   const canWrite = connected && !readOnly;
   // Manual dispatch / diagnostics need the resolved board slug so the request
   // carries the intended `?board=` query instead of falling back to the server's
@@ -562,6 +564,10 @@ export function KanbanScreen({ navigation, route }: Props) {
   }
   boardMenuItems.push({ key: 'manage', icon: 'layout-grid-circles', label: 'ボードを管理', onPress: () => openBoardPage('BoardManagement') });
   boardMenuItems.push({ key: 'reload', icon: 'refresh-cw', label: '再読み込み', onPress: () => { closeBoardMenu(); void kanban.reload(); } });
+
+  if (!kanbanSupported) {
+    return <FeatureUnavailable feature="kanban" onBack={pushed ? () => navigation.goBack() : undefined} />;
+  }
 
   // Transparent route root: the shared full-window Skia host draws behind the navigation stack (#249).
   return (

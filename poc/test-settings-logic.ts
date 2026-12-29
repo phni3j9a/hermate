@@ -45,6 +45,10 @@ assert.equal(serverUpdateNotice('v1.1.1'), updateNotice);
 for (const fine of ['1.1.2', 'v1.1.2', '1.1.2+build', '1.1.10', '1.2.0', 'demo', 'unknown', '', null, undefined, 'bad']) {
   assert.equal(serverUpdateNotice(fine), null, String(fine));
 }
+// nanoHermes uses its own versioning: never show the Hermes Agent update warning, but keep legacy inputs exact.
+assert.equal(serverUpdateNotice('1.1.1', 'nanohermes'), null);
+assert.equal(serverUpdateNotice('1.1.1', 'hermes'), updateNotice);
+
 
 assert.equal(diagnosticsText({ appVersion: '0.1.0', serverVersion: 'Hermes Agent 1.1.2', os: 'android', osVersion: 36, model: 'Pixel 10' }),
   'Hermate 0.1.0\nサーバー: Hermes Agent 1.1.2\nOS: android 36\n機種: Pixel 10');
@@ -146,12 +150,16 @@ assert.match(files.hub, /label="テーマ"/);
 assert.match(files.hub, /label="チームの表示"/);
 assert.doesNotMatch(files.hub, /navigate\('Settings'|タブバー|並べ替え/);
 assert.match(files.server, /接続を確認/);
-assert.match(files.server, /別のサーバーに接続/);
-assert.match(files.server, /serverUpdateNotice\(snap\.server\?\.version\)/);
+assert.match(files.server, /別のサーバーを追加/);
+assert.match(files.server, /beginAddConnection/);
+assert.match(files.server, /SavedServersList/);
+assert.doesNotMatch(files.server, /別のサーバーに接続|つなげるサーバーは 1 つ|signOutBody\(snap, true\)/);
+assert.match(files.server, /serverUpdateNotice\(snap\.server\?\.version, snap\.server\?\.backend \?\? snap\.kind\)/);
 assert.match(files.server, /versionNotice \? <Note icon="info"/);
 assert.match(files.about, /オープンソースライセンス/);
 assert.match(files.about, /診断情報をコピー/);
-assert.match(files.about, /serverUpdateNotice\(snap\.server\?\.version\)/);
+assert.match(files.about, /serverUpdateNotice\(snap\.server\?\.version, snap\.server\?\.backend \?\? snap\.kind\)/);
+assert.match(files.about, /isNanoHermes\(snap\)/);
 assert.match(files.about, /versionNotice \? <Note icon="info"/);
 assert.ok(!files.about.includes('BottomSheet'));
 assert.match(files.push, /syncPushPrefs/);

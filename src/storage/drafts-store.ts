@@ -10,6 +10,25 @@ import { prune, TTL, type Draft } from './drafts-logic';
 const BLOB = 'hermate.drafts.v1';
 const KEY = 'hermate.drafts.key.v1';
 
+/** The account scope embedded in a draft key, or null for a malformed/legacy key. */
+export function draftScope(id: string): string | null {
+  try {
+    const parts: unknown = JSON.parse(id);
+    if (!Array.isArray(parts)) return null;
+    if (parts.length === 3) {
+      const [origin, username] = parts;
+      return typeof origin === 'string' && typeof username === 'string'
+        ? scopeOf({ origin, username }) : null;
+    }
+    if (parts.length === 4) {
+      const [origin, subject, , issuer] = parts;
+      return typeof origin === 'string' && typeof subject === 'string' && typeof issuer === 'string'
+        ? scopeOf({ origin, username: subject, subject, issuer }) : null;
+    }
+  } catch { /* malformed legacy entry */ }
+  return null;
+}
+
 export function createDraftStore() {
   let entries = new Map<string, Draft>();
   let key: Uint8Array | undefined;
@@ -19,6 +38,8 @@ export function createDraftStore() {
   let generation = 0;
   let memoryOnly = false;
   let dirty = false;
+  // Targeted removals invalidate open handles for that scope only; other open drafts stay valid.
+  const scopeVersions = new Map<string, number>();
 
   async function load() {
     const current = generation;
@@ -53,7 +74,12 @@ export function createDraftStore() {
     if (memoryOnly) return;
     if (currentAccount().demo) { dirty = true; return; }
     prune(entries, Date.now());
-    if (!entries.size) return AsyncStorage.removeItem(BLOB);
+    if (!entries.size) {
+      await AsyncStorage.removeItem(BLOB);
+      key = undefined;
+      try { await SecureStore.deleteItemAsync(KEY); } catch {}
+      return;
+    }
     if (!key) {
       const bytes = await getRandomBytesAsync(32);
       if (current !== generation) return;
@@ -88,20 +114,66 @@ export function createDraftStore() {
     clearTimeout(timer);
     timer = setTimeout(flush, 400);
   }
+  const ensureLoaded = () => (loaded ??= load());
+
+  async function removeScope(scope: string | null) {
+    if (!scope || currentAccount().demo) return writes;
+    scopeVersions.set(scope, (scopeVersions.get(scope) ?? 0) + 1);
+    await ensureLoaded();
+    if (currentAccount().demo) return writes;
+    let changed = false;
+    for (const id of entries.keys()) {
+      if (draftScope(id) === scope) {
+        entries.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      dirty = true;
+      return flush();
+    }
+    return writes;
+  }
+
+  function clear() {
+    if (currentAccount().demo) return writes;
+    generation++;
+    entries.clear();
+    clearTimeout(timer);
+    timer = undefined;
+    memoryOnly = false;
+    dirty = false;
+    // Serialize deletion after any in-flight write, and try both erasures independently.
+    writes = writes.then(async () => {
+      key = undefined;
+      try { await SecureStore.deleteItemAsync(KEY); } catch {}
+      try { await AsyncStorage.removeItem(BLOB); } catch {}
+    });
+    return writes;
+  }
 
   return {
-    load: () => currentAccount().demo ? Promise.resolve() : loaded ??= load(),
+    load: () => currentAccount().demo ? Promise.resolve() : ensureLoaded(),
     flush,
-    // A late send failure or scroll callback from a signed-out screen cannot repopulate the store.
+    // A late send failure or scroll callback from an older screen/account cannot repopulate the store.
     open(id: string | null) {
-      if (currentAccount().demo) id = null;
+      const owner = currentAccount();
+      const scope = id ? draftScope(id) : null;
+      const version = scope ? scopeVersions.get(scope) ?? 0 : 0;
       const current = generation;
+      if (owner.demo) id = null;
+      const valid = () => {
+        const now = currentAccount();
+        return current === generation && owner === now && !now.demo &&
+          (scope === null || (scopeVersions.get(scope) ?? 0) === version);
+      };
       function read() {
-        const entry = id && current === generation && !currentAccount().demo ? entries.get(id) : undefined;
+        if (!id || !valid()) return undefined;
+        const entry = entries.get(id);
         return entry && Date.now() - entry.updatedAt < TTL ? entry : undefined;
       }
       function update(patch: Partial<Pick<Draft, 'text' | 'reading'>>) {
-        if (!id || current !== generation || currentAccount().demo) return;
+        if (!id || !valid()) return;
         const old = read();
         const entry = { ...old, ...patch, updatedAt: Date.now() };
         if (entry.text === old?.text && entry.reading === old?.reading) return;
@@ -112,36 +184,9 @@ export function createDraftStore() {
       }
       return { read, update };
     },
-    clear: () => retain(null),
-    retain,
+    clear,
+    removeScope,
   };
-
-  function retain(scope: string | null, previous: string | null = null) {
-    if (currentAccount().demo) return writes;
-    generation++;
-    if (scope) {
-      for (const id of entries.keys()) {
-        try {
-          const [origin, username, , issuer] = JSON.parse(id);
-          if (scopeOf({ origin, username, issuer }) === scope) continue;
-        } catch { /* malformed legacy entry */ }
-        entries.delete(id);
-        dirty = true;
-      }
-      if (memoryOnly) {
-        if (!previous || previous === scope) return flush();
-      } else if (entries.size) return flush();
-    } else entries.clear();
-    memoryOnly = false;
-    dirty = entries.size > 0;
-    // Serialize deletion after any in-flight write, and try both erasures independently.
-    writes = writes.then(async () => {
-      key = undefined;
-      try { await SecureStore.deleteItemAsync(KEY); } catch {}
-      try { await AsyncStorage.removeItem(BLOB); } catch {}
-    });
-    return flush();
-  }
 }
 
 export const drafts = createDraftStore();

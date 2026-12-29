@@ -12,7 +12,7 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area
 import { FloatingTabBar, TextButton, SPRING_PILL, TAB_ROW, useDockFoot, useKeyboardHeight } from '../components';
 import { IntroScreen } from '../features/auth/IntroScreen';
 import { OfflineScreen } from '../features/auth/OfflineScreen';
-import { appEntry, shouldShowOnboarding, shouldShowWelcomeRevisit, type Entry } from '../features/auth/onboarding';
+import { appEntry, authEntry, type Entry } from '../features/auth/onboarding';
 import { ReadyScreen } from '../features/auth/ReadyScreen';
 import { SetupGuideScreen } from '../features/auth/SetupGuideScreen';
 import { SignInScreen } from '../features/auth/SignInScreen';
@@ -172,10 +172,15 @@ export function AppNavigator() {
   // Auth stack start: first run Intro, revisit Welcome, while an expired session keeps its direct sign-in.
   // Keep the auth stack stable while sign-in is in flight; decide again after leaving the gate.
   const waiting = prefs === 'loading' || (snap.state === 'signed_out' && snap.booting);
+  // A switch between expired accounts stays in the auth gate. Discard the old form (including secrets)
+  // when its owner changes, but keep it mounted through an ordinary sign-in attempt.
+  const authEpoch = useRef(currentAccount().epoch);
+  if (!signingIn) authEpoch.current = currentAccount().epoch;
   const [entry, setEntry] = useState<Entry | null>(null);
   if (gate === 'auth' && !waiting && (!entry || entry === 'ready' || entry === 'main' || entry === 'pending')) {
-    const initial = { state: snap.state, origin: snap.origin, onboardingSeen: getPrefs().onboardingSeen, prefsLoaded: prefs === 'ready' };
-    setEntry(shouldShowOnboarding(initial) ? 'intro' : shouldShowWelcomeRevisit(initial) ? 'welcome' : 'signin');
+    const initial = { state: snap.state, origin: snap.origin, onboardingSeen: getPrefs().onboardingSeen, prefsLoaded: prefs === 'ready',
+      addingServer: entry !== null && !fromDemo };
+    setEntry(authEntry(initial));
   }
   if (gate === 'app') {
     const next = appEntry(entry, snap);
@@ -226,7 +231,7 @@ export function AppNavigator() {
         }}
       >
         {gate === 'auth' ? (
-          <Stack.Group navigationKey="auth">
+          <Stack.Group navigationKey={`auth-${authEpoch.current}`}>
             {expired && !fromDemo ? <Stack.Screen name="Offline" options={worldScreen} component={OfflineScreen} initialParams={{ reason: 'auth' }} /> : null}
             {entry === 'intro' && <Stack.Screen name="Intro" options={worldScreen} component={IntroScreen} />}
             {(entry === 'intro' || entry === 'welcome') && <Stack.Screen name="Welcome" options={worldScreen} component={WelcomeScreen} />}

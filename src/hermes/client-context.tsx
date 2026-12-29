@@ -8,10 +8,12 @@ import { attachInAppBrowser } from '../features/browser/bridge';
 import { attachVaultPrompts } from '../features/chat/logic/vault-prompts';
 import { nativeBrowser } from '../features/browser/native';
 import { browserStore } from '../features/browser/store';
-import { currentAccount, switchAccount } from '../storage/account-data';
-import { scopeOf } from '../storage/account-scope';
+import { parseLocal } from './bots/local-state';
+import { BOTS_KEY, currentAccount, removeAccountData, switchAccount } from '../storage/account-data';
+import { scopedKey } from '../storage/account-scope';
 import { drafts } from '../storage/drafts-store';
 import { authStore } from '../storage/auth-store';
+import { getPrefs, loadPrefs } from '../storage/prefs-store';
 import { HermesClient, type HermesSnapshot, type ProfileRow } from './transport/client';
 import { devTicket } from './transport/ticket';
 import { nativeAuth } from './native-auth-platform';
@@ -22,21 +24,44 @@ const Ctx = createContext<HermesClient | null>(null);
 /** `booting` is true until the stored session (if any) has been looked up. */
 const Boot = createContext(true);
 
-async function changeAccount(scope: string | null) {
-  return switchAccount(scope, {
-    storage: AsyncStorage, drafts, sweepCache,
-    clearPush: pushEnabled ? async keep => {
-      const { clearPushExcept } = require('./push/store') as typeof import('./push/store');
-      await clearPushExcept(keep);
-    } : undefined,
+function reconcilePushNative() {
+  if (!pushEnabled) return;
+  const account = currentAccount();
+  if (account.demo) return;
+  const scope = account.scope;
+  const { reconcilePushNative: reconcile } = require('./push/store') as typeof import('./push/store');
+  const { mutedBotsOf } = require('./push/service') as typeof import('./push/service');
+  void reconcile(scope, async (target) => {
+    if (currentAccount().demo) return { previewEnabled: false, mutedProfiles: [] };
+    const prefs = await loadPrefs().catch(() => getPrefs());
+    const raw = target ? await AsyncStorage.getItem(scopedKey(BOTS_KEY, target)).catch(() => null) : null;
+    return { previewEnabled: prefs.pushPreviewEnabled, mutedProfiles: mutedBotsOf(parseLocal(raw).notify) };
   });
 }
 
 export function HermesClientProvider({ children }: { children: React.ReactNode }) {
-  const [client] = useState(() => new HermesClient({ storage: authStore, nativeAuth, onSignOut: () => changeAccount(null) }));
+  const [client] = useState(() => new HermesClient({
+    storage: authStore, nativeAuth,
+    // Trusted active account changed: update the local account synchronously; never purge any saved account here.
+    onAccountScopeChange: (scope) => {
+      void switchAccount(scope, { storage: AsyncStorage, sweepCache });
+      reconcilePushNative();
+    },
+    // Explicit delete / sign-out: remove only that connection's local records and push registration.
+    onConnectionRemoved: (scope) => {
+      const push = pushEnabled ? require('./push/store') as typeof import('./push/store') : undefined;
+      return removeAccountData(scope, {
+        storage: AsyncStorage, drafts,
+        ...(push ? { removePush: (target: string | null) => push.removePushScope(target) } : {}),
+      }).then(() => {
+        // A direct removal of the active scope (without a separate scope change) must also clear its native config.
+        if (push && currentAccount().scope === scope) reconcilePushNative();
+      });
+    },
+  }));
   const [booting, setBooting] = useState(true);
   useEffect(() => {
-    let mounted = true, restoring = false;
+    let mounted = true;
     const detachBrowser = attachInAppBrowser(client, browserStore, {
       clearData: nativeBrowser?.clearData.bind(nativeBrowser),
       owner: {
@@ -50,17 +75,6 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       token: () => (require('expo-crypto') as typeof import('expo-crypto')).randomUUID(),
     });
     const detachVaultPrompts = attachVaultPrompts(client);
-    // A connecting username is trusted only when it came from secure storage.
-    const unsubscribe = client.subscribe(() => {
-      const snap = client.getSnapshot();
-      if (snap.demo) return;
-      const scope = scopeOf(snap);
-      const stored = restoring && scope;
-      if (stored) restoring = false;
-      // A validated bearer can enter the app before the first WS connection succeeds.
-      const verifiedBearer = snap.subject && (snap.state === 'reconnecting' || snap.state === 'offline');
-      if ((snap.state === 'connected' || verifiedBearer || snap.devAttach || stored) && scope !== currentAccount().scope) void changeAccount(scope);
-    });
     // __DEV__ only: `hermate://dev-attach` connects with the ticket scripts/dev-attach.sh left in the app cache.
     const attach = (url: string | null | undefined) => {
       if (!mounted || client.getSnapshot().demo || !__DEV__ || url !== 'hermate://dev-attach') return false;
@@ -80,19 +94,14 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
     void Promise.all([Linking.getInitialURL().catch(() => null), drafts.load()])
       .then(async ([url]) => {
         if (!mounted || attach(url)) return;
-        restoring = true;
         await client.restoreSession();
       })
       .catch(() => {}) // Unknown owner: leave data intact until the next confirmed sign-in.
-      .finally(() => {
-        restoring = false;
-        if (mounted) setBooting(false);
-      });
+      .finally(() => { if (mounted) setBooting(false); });
     return () => {
       mounted = false;
       detachVaultPrompts();
       detachBrowser();
-      unsubscribe();
       sub.remove();
       appState.remove();
       client.dispose();

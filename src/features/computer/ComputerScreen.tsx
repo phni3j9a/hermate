@@ -3,6 +3,8 @@ import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardHeight } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
+import { supportsFeature } from '../backend-features';
+import { FeatureUnavailable } from '../FeatureUnavailable';
 import { getPrefs } from '../../storage/prefs-store';
 import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
@@ -16,7 +18,11 @@ import { useDisplayViewer } from './use-display-viewer';
 type Props = RootScreenProps<'Computer'>;
 
 export function ComputerScreen(props: Props) {
-  const { origin, devAttach, username, state } = useAuthState();
+  const snap = useAuthState();
+  if (!supportsFeature(snap, 'display')) {
+    return <FeatureUnavailable feature="display" onBack={() => props.navigation.goBack()} />;
+  }
+  const { origin, devAttach, username, state } = snap;
   // devTicket() validates this exact endpoint; adb reverse preserves Host and port.
   const base = displayOrigin(origin, devAttach);
   return <Viewer key={displayMountKey(props.route.params.profile, base, username, state)} {...props} origin={base} />;
