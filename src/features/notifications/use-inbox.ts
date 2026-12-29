@@ -172,8 +172,10 @@ class InboxStore {
     return done.filter((d) => d.status === 'fulfilled').length;
   };
 
-  answer = async (card: ApprovalCard, choice: InboxChoice) => {
-    const status = await answerApproval(this.client, card, choice, heldByBotChat);
+  answer = async (card: ApprovalCard, choice: InboxChoice, selection?: readonly number[]) => {
+    const status = await answerApproval(this.client, card, choice, heldByBotChat, selection);
+    // A refused selection sent nothing: keep the card so the person can tick a job instead of losing it.
+    if (status === 'selection_required' || status === 'invalid_selection') return status;
     this.set({ approvals: this.snap.approvals.filter(a =>
       a.profile !== card.profile || a.sessionId !== card.sessionId || a.requestId !== card.requestId) });
     this.soon();

@@ -34,6 +34,7 @@ import { promptText, stageAttachments, type Attachment } from '../chat/logic/att
 import { branchSession, compressSession, createChat, detachChat, effortLabels, getProfileReasoning, mutateSession, readChatSnapshot, retainChatLease, resumeChat, resumeQueue, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
 import { answerBranchTarget, branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { buildConversationItems, approvalChoiceAllowed, type StepsRow } from '../chat/logic/conversation-content';
+import { approvalRespondParams, normalizeCanonicalPrompt, normalizeCanonicalPrompts } from '../approvals/approval-card';
 import type { Point } from '../chat/logic/chat-motion';
 import type { ToolPart } from '../chat/logic/thread';
 import { ConversationBotTurn, ConversationStepsRow, InkUserBubble } from '../chat/thread/ConversationMessages';
@@ -953,7 +954,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         };
         if (initialKind !== 'main') setSessionTitle(snapshotTitle(snap) ?? null);
         snapped.current = true;
-        setCards(snap.prompts ?? []);
+        setCards(normalizeCanonicalPrompts(snap.prompts));
         setQueueHeld(heldQueue);
         if (!heldQueue) setResumingQueue(false);
         fence.current = { revision: revision ?? null, generation: generation ?? null };
@@ -1165,16 +1166,16 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         clearTimeout(reloadTimer.current);
         reloadTimer.current = setTimeout(() => { if (sid.current) load(sid.current, false).catch(() => {}); }, 150);
         break;
-      case 'approval.request': case 'clarify.request':
-        if (p.prompt_id) {
-          const card: Prompt = { kind: e.type === 'approval.request' ? 'approval' : 'clarify', prompt_id: p.prompt_id,
-            execution_generation: p.execution_generation ?? e.execution_generation ?? 0,
-            // Legacy approval events omit choices; as in Inbox, never infer broader scopes.
-            choices: Array.isArray(p.choices) ? p.choices : e.type === 'approval.request' && p.choices == null ? ['once', 'deny'] : [],
-            command: p.command, description: p.description, question: p.question, multi_select: p.multi_select };
-          setCards((cs) => [...cs.filter((c) => c.prompt_id !== card.prompt_id), card]);
-        }
+      case 'approval.request': case 'clarify.request': {
+        const generation = typeof p.execution_generation === 'number' ? p.execution_generation
+          : typeof e.execution_generation === 'number' ? e.execution_generation : 0;
+        // Keep every field of the snapshot/live prompt on the same normalized card (#282).
+        const card = normalizeCanonicalPrompt(p, {
+          kind: e.type === 'approval.request' ? 'approval' : 'clarify', generation, legacyApprovalChoices: true,
+        });
+        if (card) setCards((cs) => [...cs.filter((c) => c.prompt_id !== card.prompt_id), card]);
         break;
+      }
       case 'approval.settled': case 'clarify.settled':
         setCards((cs) => cs.filter((c) => c.prompt_id !== p.prompt_id));
         break;
@@ -1374,11 +1375,27 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
   }, [writable, online, phase, resumingQueue, queueHeld, client, profile, toast]);
 
   const authorize = useStepUp(profile, client);
-  const respond = useCallback(async (card: Prompt, value: string, visual?: ApprovalCardVisual): Promise<boolean> => {
+  const respond = useCallback(async (card: Prompt, value: string, visual?: ApprovalCardVisual, include?: readonly number[]): Promise<boolean> => {
     const id = sid.current;
     if (!id || !writable) return false;
     const approval = card.kind === 'approval';
     if (approval && !approvalChoiceAllowed(card.choices, value)) return false;
+    // A batched card's allow must carry its checked jobs; never send an empty/absent include as an allow.
+    let responseParams: Record<string, unknown>;
+    if (approval) {
+      const plan = approvalRespondParams({
+        sessionId: id, profile, promptId: card.prompt_id, generation: card.execution_generation,
+        choice: value, jobs: card.jobs, selection: include,
+      });
+      if (!plan.ok) {
+        toast(plan.reason === 'selection_required' ? '許可するジョブを 1 つ以上選択してください' : '選択したジョブを確認できませんでした');
+        return false;
+      }
+      responseParams = plan.params;
+    } else {
+      responseParams = { session_id: id, profile, execution_generation: card.execution_generation,
+        prompt_id: card.prompt_id, answer: value };
+    }
     // A replacement prompt must never inherit a previous hold or device authorization.
     const stillCurrent = () => alive.current && navigation.isFocused() && id === sid.current && cardsRef.current.includes(card);
     if (!stillCurrent() || answering.current.has(card)) return false;
@@ -1390,8 +1407,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       if (approval && value === 'always') {
         if (!await authorize('ツールの実行を常に許可する', stillCurrent) || !stillCurrent()) return false;
       }
-      await client.writeRpc(approval ? 'approval.respond' : 'clarify.respond', { session_id: id, profile,
-        execution_generation: card.execution_generation, prompt_id: card.prompt_id, [approval ? 'choice' : 'answer']: value });
+      await client.writeRpc(approval ? 'approval.respond' : 'clarify.respond', responseParams);
       sent = true;
     } catch (e) {
       toast(sendError(e));
@@ -1856,7 +1872,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       case 'command': return <CommandRow item={item.item} onDismiss={dismissCommand} />;
       case 'ghost': return <CardCollapseGhost height={item.height} />;
       case 'card': return item.card.kind === 'approval'
-        ? <ApprovalPromptCard card={item.card} accentColor={accent} onAnswer={(v, visual) => respond(item.card, v, visual)}
+        ? <ApprovalPromptCard card={item.card} accentColor={accent} onAnswer={(v, visual, include) => respond(item.card, v, visual, include)}
             active={worldActive} reduced={reducedMotion} onHoldProgress={onApprovalHold} onApprovalGaze={onApprovalGaze} />
         : <ClarifyPromptCard card={item.card} whoName={who.name} accentColor={accent} onAnswer={(v) => respond(item.card, v)} />;
       default: {

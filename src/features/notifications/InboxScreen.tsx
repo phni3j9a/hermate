@@ -12,7 +12,7 @@ import { displayName } from '../../hermes/bots/bot-meta';
 import { isCanonical } from '../bots/conversation';
 import { runWhen, shortWhen } from '../../hermes/routines/routine-format';
 import { fetchRunOutput } from '../../hermes/routines/routines-api';
-import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
+import { TEST_PROFILE_ONLY, type ProfileRow } from '../../hermes/transport/client';
 import { getPrefs } from '../../storage/prefs-store';
 import { featureLink } from '../../navigation/hub-layout';
 import { BACK_TO_HUB } from '../../navigation/hub-mode';
@@ -23,6 +23,8 @@ import { Chip } from '../connectors/parts';
 import { useRosterStatus } from '../bots/bots-store';
 import { Markdown } from '../chat/thread/Markdown';
 import { useStepUp } from '../lock/use-step-up';
+import { approvalHeading, approvalSelectionSummary } from '../approvals/approval-card';
+import { ApprovalDiffView, ApprovalFacts, ApprovalJobList, ApprovalNotices, useApprovalSelection } from '../approvals/ApprovalParts';
 import { inboxProfiles, locatePrompt, resolvedElsewhere } from './inbox-api';
 import {
   approvalKey, approvalWhere, findApproval, inboxAnswerBlocked, inboxFilterOptions, inboxView, otherWaitingSessions, unreadCount,
@@ -52,6 +54,65 @@ function CardAction({ label, onPress, disabled, busy, primary, grow }: {
       {busy ? <Spinner size={14} color={fg} /> : null}
       <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 20, color: fg }}>{label}</Text>
     </Tap>
+  );
+}
+
+function WaitingApprovalCard({ card, bot, avatarRow, meta, busy, readOnly, answering, onOpen, onAnswer }: {
+  card: ApprovalCard;
+  bot: string;
+  avatarRow?: ProfileRow;
+  meta: string;
+  busy: boolean;
+  readOnly: boolean;
+  answering?: { key: string; choice: AnswerChoice };
+  onOpen: () => void;
+  onAnswer: (choice: AnswerChoice, selected: readonly number[]) => void;
+}) {
+  const { theme } = useTheme();
+  const key = approvalKey(card);
+  const selection = useApprovalSelection(`${key}:${card.generation ?? ''}`, card.jobs);
+  const summary = approvalSelectionSummary(card.jobs, selection.selected);
+  const hasJobs = (card.jobs?.length ?? 0) > 0;
+  const thisBusy = answering?.key === key;
+  const what = approvalHeading(card);
+  const eyebrow = { ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 };
+  const cardTitle = { ...fontStyle('700'), fontSize: 17, lineHeight: 25, color: theme.fg };
+  const metaText = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
+  const allowDisabled = readOnly || !card.choices.includes('once') || (hasJobs && !summary.canAllow);
+  const denyDisabled = readOnly || !card.choices.includes('deny');
+  const openChat = () => { if (!busy) onOpen(); };
+  return (
+    <View style={{ marginTop: 10, borderRadius: 26, backgroundColor: theme.fill }}>
+      <Tap accessibilityLabel={`${bot}、許可を待っています、${what}、${meta}`} onPress={openChat} disabled={busy}
+        style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingTop: 14, paddingHorizontal: 16 }}>
+        <BotAvatar row={avatarRow} size={52} box={52} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text numberOfLines={1} style={eyebrow}>{`${bot}・許可を待っています`}</Text>
+          <Text style={cardTitle}>{what}</Text>
+          <Text style={metaText}>{meta}</Text>
+        </View>
+      </Tap>
+      <View style={{ paddingHorizontal: 16, gap: 2 }}>
+        <ApprovalNotices card={card} kind="approval" style={{ marginTop: 6 }} />
+        {card.file_diff ? <ApprovalDiffView fileDiff={card.file_diff} /> : card.command.trim() && card.command.trim() !== what ? (
+          <Text selectable style={{ marginTop: 8, ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>{card.command}</Text>
+        ) : null}
+        {hasJobs ? (
+          <View style={{ marginTop: 10 }}>
+            <ApprovalJobList jobs={card.jobs ?? []} selected={selection.selected} onToggle={selection.toggle}
+              onSelectAll={selection.selectAll} onClear={selection.clearAll} disabled={busy || readOnly} />
+          </View>
+        ) : null}
+        <ApprovalFacts card={card} style={{ marginTop: 10 }} />
+      </View>
+      <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <CardAction label="拒否" disabled={denyDisabled} busy={thisBusy && answering?.choice === 'deny'}
+          onPress={() => onAnswer('deny', selection.selected)} />
+        <CardAction label="今回だけ許可" grow disabled={allowDisabled} busy={thisBusy && answering?.choice === 'once'}
+          onPress={() => onAnswer('once', selection.selected)} />
+        <CardAction label="開く" primary disabled={busy} onPress={openChat} />
+      </View>
+    </View>
   );
 }
 
@@ -168,7 +229,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
   };
 
   const authorize = useStepUp(scope, tap, connected, client);
-  const answerCard = async (target: ApprovalCard, choice: AnswerChoice) => {
+  const answerCard = async (target: ApprovalCard, choice: AnswerChoice, selection: readonly number[] = []) => {
     if (activeAnswer.current) return;
     const blocked = inboxAnswerBlocked(TEST_PROFILE_ONLY, connected);
     if (blocked) {
@@ -176,6 +237,13 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
       return;
     }
     if (!target.choices.includes(choice)) return;
+    if (choice !== 'deny' && target.jobs?.length) {
+      const summary = approvalSelectionSummary(target.jobs, selection);
+      if (!summary.canAllow) {
+        say('許可するジョブを 1 つ以上選択してください', false);
+        return;
+      }
+    }
     const key = approvalKey(target);
     const clickedAt = Date.now();
     const currentCard = () => {
@@ -204,7 +272,15 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
         say('この依頼は、すでに対応済みでした');
         return;
       }
-      const result = await inboxRef.current.answer(latest, choice);
+      const result = await inboxRef.current.answer(latest, choice, selection);
+      if (result === 'selection_required') {
+        say('許可するジョブを 1 つ以上選択してください', false);
+        return;
+      }
+      if (result === 'invalid_selection') {
+        say('選択したジョブを確認できませんでした。開き直してください', false);
+        return;
+      }
       say(result === 'already_resolved' ? 'この依頼は、すでに対応済みでした' : `${botOf(latest)}の依頼を${choice === 'deny' ? '拒否' : '許可'}しました`);
     } catch {
       say('回答できませんでした。接続を確かめてください。', false);
@@ -319,36 +395,13 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
 
           {view.waiting.map((c) => {
             const bot = botOf(c);
-            const what = c.description || c.command || '操作の確認';
             const meta = `${approvalWhere(c, bot)}・${shortWhen(c.since)}`;
-            const key = approvalKey(c);
-            const thisBusy = answering?.key === key;
             const readOnly = busy || TEST_PROFILE_ONLY || !connected;
-            const openChat = () => {
-              if (!busy) openChatFor(c.profile, c.sessionId);
-            };
             return (
-              <View key={key} style={{ marginTop: 10, borderRadius: 26, backgroundColor: theme.fill }}>
-                <Tap accessibilityLabel={`${bot}、許可を待っています、${what}、${meta}`} onPress={openChat} disabled={busy}
-                  style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingTop: 14, paddingHorizontal: 16 }}>
-                  <BotAvatar row={rowOf(c.bot ?? c.profile)} size={52} box={52} />
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <Text numberOfLines={1} style={eyebrow}>{`${bot}・許可を待っています`}</Text>
-                    <Text style={cardTitle}>{what}</Text>
-                    {c.command && c.command !== what ? (
-                      <Text selectable style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>{c.command}</Text>
-                    ) : null}
-                    <Text style={metaText}>{meta}</Text>
-                  </View>
-                </Tap>
-                <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14, flexDirection: 'row', gap: 8 }}>
-                  <CardAction label="拒否" disabled={readOnly || !c.choices.includes('deny')} busy={thisBusy && answering?.choice === 'deny'}
-                    onPress={() => void answerCard(c, 'deny')} />
-                  <CardAction label="今回だけ許可" grow disabled={readOnly || !c.choices.includes('once')} busy={thisBusy && answering?.choice === 'once'}
-                    onPress={() => void answerCard(c, 'once')} />
-                  <CardAction label="開く" primary disabled={busy} onPress={openChat} />
-                </View>
-              </View>
+              <WaitingApprovalCard key={approvalKey(c)} card={c} bot={bot} avatarRow={rowOf(c.bot ?? c.profile)} meta={meta}
+                busy={busy} readOnly={readOnly} answering={answering ?? undefined}
+                onOpen={() => { if (!busy) openChatFor(c.profile, c.sessionId); }}
+                onAnswer={(choice, selected) => void answerCard(c, choice, selected)} />
             );
           })}
 

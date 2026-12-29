@@ -1,6 +1,7 @@
 import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
 import type { ConnectionState } from '../../../hermes/transport/client';
 import type { StoredTranscriptResult, TranscriptMessage } from '../../../hermes/vendor/gateway-contract.generated';
+import { normalizeCanonicalPrompt, pickApprovalDetails, type ApprovalDetails } from '../../approvals/approval-card';
 import { splitAttachments, type Attachment } from './attachments';
 import { terminalExitCode } from '../thread/format';
 import { carriedUsage, eventUsage, type ContextUsage } from './context';
@@ -75,7 +76,7 @@ export type PendingPrompt = {
   description: string;
   question: string;
   multiSelect: boolean;
-};
+} & ApprovalDetails;
 export interface ThreadState {
   sessionId: string | null;
   storedSessionId: string | null;
@@ -157,16 +158,19 @@ export function receiptOutcome(r: Wire): 'failed' | 'sent' | 'uncertain' {
 function prompt(p: Wire, kind = p.kind, g?: number): PendingPrompt[] {
   const gen = num(p.execution_generation) ?? g;
   if ((kind !== 'approval' && kind !== 'clarify') || !str(p.prompt_id) || gen == null) return [];
+  const card = normalizeCanonicalPrompt(p, { kind, generation: gen });
+  if (!card) return [];
   return [
     {
-      kind,
-      prompt_id: str(p.prompt_id),
-      execution_generation: gen,
-      choices: Array.isArray(p.choices) ? p.choices.filter((x): x is string => typeof x === 'string') : [],
-      command: str(p.command),
-      description: str(p.description),
-      question: str(p.question),
-      multiSelect: p.multi_select === true,
+      kind: card.kind,
+      prompt_id: card.prompt_id,
+      execution_generation: card.execution_generation,
+      choices: card.choices,
+      command: card.command ?? '',
+      description: card.description ?? '',
+      question: card.question ?? '',
+      multiSelect: card.multi_select === true,
+      ...pickApprovalDetails(card),
     },
   ];
 }

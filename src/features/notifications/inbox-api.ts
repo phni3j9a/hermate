@@ -8,6 +8,7 @@ import type {
   ApprovalPendingResult, CanonicalSnapshot, InboxListResult, InboxReadResult, PromptResponseResult, SessionActiveItem, SessionActiveListResult,
 } from '../../hermes/vendor/gateway-contract.generated';
 import { currentAccount } from '../../storage/account-data';
+import { approvalRespondParams, pickApprovalDetails } from '../approvals/approval-card';
 import { mergeEntries, toEntries, type ApprovalCard, type InboxEntry } from './inbox-model';
 
 export type InboxClient = Pick<HermesClient, 'readRpc' | 'writeRpc'>;
@@ -70,6 +71,7 @@ export async function fetchWaiting(
       return (pending.approvals ?? []).flatMap((a): ApprovalCard[] => a.request_id ? [{
         ...context(profile, s, entries), kind: 'approval', sessionId: s.id, requestId: a.request_id,
         command: a.command ?? '', description: a.description ?? '', choices: a.choices ?? ['once', 'deny'], since: now,
+        ...pickApprovalDetails(a),
       }] : []);
     }));
     return [{ profile, waiting, approvals: cards.flatMap(c => c ?? []), failed: waiting.filter((_, i) => !cards[i]) }];
@@ -174,6 +176,7 @@ export async function locatePrompt(
         ...context(profile, row), kind: 'clarify', sessionId: snap.session_id, requestId: p.prompt_id,
         generation: p.execution_generation, command: p.command ?? '', description: p.description ?? '', choices: p.choices ?? [],
         question: p.question ?? '', multiSelect: !!p.multi_select, since: Date.now(),
+        ...pickApprovalDetails(p),
       } };
     }, held);
   } catch {
@@ -182,30 +185,47 @@ export async function locatePrompt(
 }
 
 export type InboxChoice = 'once' | 'deny' | 'always';
-type AnswerCard = Pick<ApprovalCard, 'sessionId' | 'profile' | 'requestId' | 'generation'>;
+export type InboxAnswerStatus = PromptResponseResult['status'] | 'selection_required' | 'invalid_selection';
+type AnswerCard = Pick<ApprovalCard, 'sessionId' | 'profile' | 'requestId' | 'generation' | 'jobs'>;
 
 function respond(
-  client: InboxClient, card: AnswerCard, response: { choice: InboxChoice } | { answer: string }, held = NONE,
-) {
+  client: InboxClient, card: AnswerCard,
+  response: { choice: InboxChoice; selection?: readonly number[] } | { answer: string }, held = NONE,
+): Promise<InboxAnswerStatus> {
   const { profile } = card;
   const kind = 'choice' in response ? 'approval' : 'clarify';
   const { epoch } = currentAccount();
-  return withSession<PromptResponseResult['status']>(client, profile, card.sessionId, async snap => {
+  return withSession<InboxAnswerStatus>(client, profile, card.sessionId, async snap => {
     const prompt = snap.prompts?.find(p => p.kind === kind && p.prompt_id === card.requestId);
     if (!prompt || (card.generation !== undefined && card.generation !== prompt.execution_generation)) return 'already_resolved';
     if (epoch !== currentAccount().epoch) return 'already_resolved';
     if ('choice' in response && response.choice === 'always' && prompt.choices?.length && !prompt.choices.includes('always')) {
       return 'already_resolved';
     }
-    const res = await client.writeRpc<PromptResponseResult>(`${kind}.respond`, {
-      session_id: snap.session_id, execution_generation: prompt.execution_generation, prompt_id: prompt.prompt_id, ...response, profile,
+    if ('choice' in response) {
+      // The resumed prompt is authoritative for its jobs; a card whose jobs vanished still fails closed
+      // (the fallback include is refused by a gateway with no jobs, never read as allow-all here).
+      const jobs = pickApprovalDetails(prompt).jobs ?? pickApprovalDetails(card).jobs;
+      const plan = approvalRespondParams({
+        sessionId: snap.session_id, profile, promptId: prompt.prompt_id, generation: prompt.execution_generation,
+        choice: response.choice, jobs, selection: response.selection,
+      });
+      if (!plan.ok) return plan.reason;
+      const res = await client.writeRpc<PromptResponseResult>('approval.respond', plan.params);
+      return res.status;
+    }
+    const res = await client.writeRpc<PromptResponseResult>('clarify.respond', {
+      session_id: snap.session_id, execution_generation: prompt.execution_generation, prompt_id: prompt.prompt_id,
+      answer: response.answer, profile,
     });
     return res.status;
   }, held);
 }
 
-export function answerApproval(client: InboxClient, card: AnswerCard, choice: InboxChoice, held = NONE) {
-  return respond(client, card, { choice }, held);
+export function answerApproval(
+  client: InboxClient, card: AnswerCard, choice: InboxChoice, held = NONE, selection?: readonly number[],
+) {
+  return respond(client, card, { choice, selection }, held);
 }
 
 export function answerClarify(client: InboxClient, card: AnswerCard, answer: string, held = NONE) {

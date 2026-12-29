@@ -2,6 +2,7 @@
 // running result waits on, the filters and the tab's attention dot. Pure TS so the bun test can drive it.
 import { parseRoutineName } from '../../hermes/routines/routine-format';
 import type { InboxItem } from '../../hermes/vendor/gateway-contract.generated';
+import type { ApprovalDetails } from '../approvals/approval-card';
 
 export interface InboxEntry extends InboxItem {
   /** The profile whose Inbox listed it (the write target of `inbox.read`). */
@@ -11,7 +12,7 @@ export interface InboxEntry extends InboxItem {
 }
 
 /** One pending approval or a question located on demand. */
-export interface ApprovalCard {
+export interface ApprovalCard extends ApprovalDetails {
   kind: 'approval' | 'clarify';
   generation?: number;
   question?: string;

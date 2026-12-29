@@ -14,7 +14,7 @@ import type { BotMeta } from '../../hermes/bots/bot-meta';
 import type { ChatItem } from '../../hermes/bots/canonical-chat';
 import { timeLabel } from '../../hermes/bots/roster';
 import type { ProfileRow } from '../../hermes/transport/client';
-import type { CanonicalPendingPrompt } from '../../hermes/vendor/gateway-contract.generated';
+import type { ApprovalPrompt } from '../approvals/approval-card';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { openPreviewCard } from '../browser/bridge';
 import { browserStore } from '../browser/store';
@@ -28,7 +28,7 @@ import { turnText } from './turn-text';
 const previewTap = { open: openPreviewCard, show: (sessionId: string) => browserStore.show(sessionId) };
 
 export type BotItem = Extract<ChatItem, { kind: 'bot' }>;
-export type Prompt = CanonicalPendingPrompt;
+export type Prompt = ApprovalPrompt;
 export interface Who { row?: ProfileRow; meta: BotMeta; name: string }
 
 export function DayMark({ label }: { label: string }) {
