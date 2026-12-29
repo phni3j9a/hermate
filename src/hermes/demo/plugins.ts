@@ -396,7 +396,7 @@ export class DemoPlugins {
         if (!record || (record.source !== 'user' && record.source !== 'git')) {
           throw demoRpcError(4021, `Plugin '${name}' was not found under demo/profiles/${profileName}/plugins/.`);
         }
-        if (record.pinnedSha) {
+        if (!record.catalogName && record.pinnedSha) {
           throw demoRpcError(4021, `Plugin '${name}' is pinned to ${record.pinnedSha}; reinstall with --ref <40-character commit SHA> to move it.`);
         }
         if (record.updateScan) {

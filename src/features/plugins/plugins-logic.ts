@@ -5,7 +5,7 @@ import type {
   AgentPluginRow, PluginCapabilityConsent, PluginCheckRow, PluginScanFinding, PluginsManageResult,
   PluginSettingField,
 } from '../../hermes/vendor/gateway-contract.generated';
-import { PLUGIN_SHA_RE, type PluginInstallRequest, type PluginSource } from '../../hermes/plugins/plugins-api';
+import { PLUGIN_SHA_RE, type PluginFailure, type PluginInstallRequest, type PluginSource } from '../../hermes/plugins/plugins-api';
 
 // ---------------------------------------------------------------- rows, key priority, summary & filters
 export type PluginFilter = 'all' | 'enabled' | 'user' | 'updates';
@@ -34,6 +34,7 @@ export interface PluginRowView {
   hasDesktopHalf: boolean;
   catalogName: string | null;
   installedSource: string | null;
+  installDir: string | null;
   installedSha: string | null;
   catalogSha: string | null;
   catalogVersion: string | null;
@@ -51,7 +52,8 @@ const stringList = (value: unknown): string[] => (Array.isArray(value)
 
 /** The canonical key of one wire row (null when an old gateway did not send one). */
 export function rawPluginKey(row: AgentPluginRow | null | undefined): string | null {
-  return nonEmpty(row?.key);
+  const key = nonEmpty(row?.key);
+  return key === row?.key ? key : null;
 }
 
 function settingFields(raw: unknown): PluginSettingField[] {
@@ -96,6 +98,7 @@ export function normalizePluginRow(row: AgentPluginRow, index = 0): PluginRowVie
     hasDesktopHalf: row.has_desktop_half === true,
     catalogName: nonEmpty(row.catalog_name),
     installedSource: nonEmpty(row.installed_source),
+    installDir: typeof row.install_dir === 'string' ? row.install_dir : null,
     installedSha: nonEmpty(row.installed_sha),
     catalogSha: nonEmpty(row.catalog_sha),
     catalogVersion: nonEmpty(row.catalog_version),
@@ -116,9 +119,36 @@ export function isUserPlugin(row: Pick<PluginRowView, 'source'>): boolean {
   return row.source === 'user' || row.source === 'git';
 }
 
-/** Server remove handles user installs (`user`/`git`) with a canonical key; bundled/entrypoint are refused. */
-export function isRemovablePlugin(row: Pick<PluginRowView, 'source' | 'key'>): boolean {
-  return !!row.key && isUserPlugin(row);
+/** Canonical keys are a flat name or category/name, with no separators/traversal inside a segment. */
+export function isRegularPluginKey(key: string | null | undefined): key is string {
+  if (typeof key !== 'string' || !key || key !== key.trim()) return false;
+  if (key.includes('\\') || key.includes('..') || key.includes(':') || /[\u0000-\u001f\u007f]/.test(key)) return false;
+  const parts = key.split('/');
+  return parts.length <= 2 && parts.every((part) => part.length > 0 && part !== '.');
+}
+
+/**
+ * Update/remove resolve the `name` argument as a directory under plugins/ before falling back to lookup.
+ * Only a canonical key that exactly matches install_dir's path below plugins/ (either separator style)
+ * addresses the same install, so the app never sends a key that could target a different directory.
+ */
+export function pluginInstallDirMatchesKey(key: string | null | undefined, installDir: string | null | undefined): boolean {
+  if (!isRegularPluginKey(key)) return false;
+  if (!installDir || installDir !== installDir.trim()) return false;
+  const normalized = installDir.replace(/\\/g, '/').replace(/\/+$/, '');
+  return `/${normalized}`.endsWith(`/plugins/${key}`);
+}
+
+const PLUGIN_LOCATION_BLOCKED_MESSAGE =
+  '識別子とインストール場所（plugins/ 以下の配置）が一致しないか確認できないため、この画面からは更新・削除できません。Hermes のコマンドで確認してください。';
+
+export function pluginInstallLocationProblem(row: Pick<PluginRowView, 'key' | 'installDir'>): string | null {
+  return pluginInstallDirMatchesKey(row.key, row.installDir) ? null : PLUGIN_LOCATION_BLOCKED_MESSAGE;
+}
+
+/** Server remove handles user installs (`user`/`git`) whose canonical key safely addresses install_dir. */
+export function isRemovablePlugin(row: Pick<PluginRowView, 'source' | 'key' | 'installDir'>): boolean {
+  return isUserPlugin(row) && pluginInstallLocationProblem(row) === null;
 }
 
 export interface PluginSummary {
@@ -192,20 +222,14 @@ export function pluginRowAccessibilityLabel(row: PluginRowView): string {
 // ---------------------------------------------------------------- update source selection & guidance
 export type PluginUpdatePlan =
   | { kind: 'source'; source: PluginSource }
-  | { kind: 'blocked'; reason: 'legacy' | 'pinned' | 'not_user' | 'no_source'; message: string };
+  | { kind: 'blocked'; reason: 'legacy' | 'pinned' | 'not_user' | 'no_source' | 'location'; message: string };
 
-/** Which source must be inspected before updating; pinned / sourced-less rows are never sent to `update`. */
+/** Which source must be inspected before updating; pinned / sourced-less / mismatched rows are never sent to `update`. */
 export function pluginUpdatePlan(
-  row: Pick<PluginRowView, 'key' | 'source' | 'pinnedSha' | 'catalogName' | 'installedSource'>,
+  row: Pick<PluginRowView, 'key' | 'source' | 'pinnedSha' | 'catalogName' | 'installedSource' | 'installDir'>,
 ): PluginUpdatePlan {
   if (!row.key) {
     return { kind: 'blocked', reason: 'legacy', message: 'このサーバーではプラグインの識別キーが返らないため、更新できません。' };
-  }
-  if (row.pinnedSha) {
-    return {
-      kind: 'blocked', reason: 'pinned',
-      message: '固定版（--ref）でインストールされているため、このアプリからは更新できません。新しい版にするには再インストールが必要です。',
-    };
   }
   if (!isUserPlugin(row)) {
     return {
@@ -213,7 +237,19 @@ export function pluginUpdatePlan(
       message: '同梱・パッケージ提供のプラグインは、この画面からは更新できません。',
     };
   }
+  const locationProblem = pluginInstallLocationProblem(row);
+  if (locationProblem) {
+    return { kind: 'blocked', reason: 'location', message: locationProblem };
+  }
+  // Catalog installs may also carry a --ref pin; re-pinning through the catalog inspect still applies,
+  // while a pinned non-catalog install must stay refused.
   if (row.catalogName) return { kind: 'source', source: { kind: 'catalog', catalogName: row.catalogName } };
+  if (row.pinnedSha) {
+    return {
+      kind: 'blocked', reason: 'pinned',
+      message: '固定版（--ref）でインストールされているため、このアプリからは更新できません。新しい版にするには再インストールが必要です。',
+    };
+  }
   if (row.installedSource) return { kind: 'source', source: { kind: 'identifier', identifier: row.installedSource } };
   return {
     kind: 'blocked', reason: 'no_source',
@@ -365,6 +401,14 @@ export function pluginUpdateInspectionProblem(inspection: PluginInspectionView):
   if (!inspection.agent) return '配布元にエージェント用のプラグインが見つかりませんでした。';
   if (!inspection.sha) return '確認した版（40桁の SHA）を取得できないため、更新できません。';
   return null;
+}
+
+const INSTALL_MAY_HAVE_PLACED_NOTE =
+  '追加は完了し、有効化だけが失敗した可能性があります。一覧を更新して確認してください。';
+
+/** After a server-side install refusal, the tree may already be placed; structured cases have their own flow. */
+export function installUncertainNote(failure: Pick<PluginFailure, 'kind'>): string | null {
+  return failure.kind === 'refused' || failure.kind === 'other' ? INSTALL_MAY_HAVE_PLACED_NOTE : null;
 }
 
 /** The exact consent the inspected source requires; absent when it declares no capabilities. */

@@ -17,8 +17,8 @@ import { Chip, MainButton, Note, Notice } from '../connectors/parts';
 import { DeltaPanel, FailureNotice, FindingsPanel, InspectionPanel } from './PluginPanels';
 import {
   describePluginInspection, editableSettingFields, initialSettingsDraft, interpretPluginUpdateResult,
-  isRemovablePlugin, pluginSourceLabel, pluginUpdateInspectionProblem, pluginUpdatePlan, replaceRawPlugin,
-  samePluginSha, secretSettingCount, validateSettingsDraft,
+  isRemovablePlugin, isUserPlugin, pluginInstallLocationProblem, pluginSourceLabel, pluginUpdateInspectionProblem,
+  pluginUpdatePlan, replaceRawPlugin, samePluginSha, secretSettingCount, validateSettingsDraft,
   type PluginInspectionView, type PluginRestartNotice, type PluginRowView, type SettingsDraft,
 } from './plugins-logic';
 
@@ -194,6 +194,13 @@ export function PluginDetailSheet({
     acceptCapabilities: boolean, source: PluginSource, inspection: PluginInspectionView, confirmedSha: string,
   ) => {
     if (!row?.key || !writable) return;
+    const plan = pluginUpdatePlan(row);
+    if (plan.kind !== 'source' || (source.kind === 'catalog'
+      ? plan.source.kind !== 'catalog' || source.catalogName !== plan.source.catalogName
+      : plan.source.kind !== 'identifier' || source.identifier !== plan.source.identifier)) {
+      resetUpdate();
+      return;
+    }
     setUpdateConfirmOpen(false);
     setConsentConfirmOpen(false);
     const op = begin('update');
@@ -307,6 +314,7 @@ export function PluginDetailSheet({
 
   const updatePlan = pluginUpdatePlan(row);
   const updateGuidance = updatePlan.kind === 'blocked' ? updatePlan.message : null;
+  const removeProblem = pluginInstallLocationProblem(row);
   const canEdit = writable && !!row.key;
   const settingsBusy = busy === 'settings';
   const updateBusy = busy === 'update';
@@ -315,6 +323,10 @@ export function PluginDetailSheet({
   const updateProblem = update.inspection ? pluginUpdateInspectionProblem(update.inspection) : null;
   const consentMatches = !!update.confirmedSha && samePluginSha(update.confirmedSha, update.consentSha);
   const disabled = !!busy;
+  const openSystemWhenIdle = () => {
+    if (busyRef.current) return;
+    onOpenSystem();
+  };
   const fieldLabel = { ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg2 } as const;
 
   const updateBadge = row.updateAvailable ? (
@@ -348,7 +360,9 @@ export function PluginDetailSheet({
           </View>
 
           {restartNotice && !update.restartRequired ? (
-            <Notice tone="warn" text={restartNotice.text} action={restartNotice.actionLabel} onAction={onOpenSystem}
+            <Notice tone="warn" text={restartNotice.text}
+              action={disabled ? undefined : restartNotice.actionLabel}
+              onAction={disabled ? undefined : openSystemWhenIdle}
               style={{ marginTop: 12 }} />
           ) : null}
 
@@ -415,7 +429,8 @@ export function PluginDetailSheet({
               ))}
               {update.restartRequired ? (
                 <Notice tone="warn" style={{ marginTop: 8 }} text="更新を反映するには再起動が必要です。"
-                  action="システム管理" onAction={onOpenSystem} />
+                  action={disabled ? undefined : 'システム管理'}
+                  onAction={disabled ? undefined : openSystemWhenIdle} />
               ) : null}
               <MainButton label="確認を終える" tone="secondary" height={48} disabled={disabled}
                 onPress={resetUpdate} style={{ marginTop: 10 }} />
@@ -516,14 +531,14 @@ export function PluginDetailSheet({
           ) : null}
 
           {/* ---------------- remove (user installs only) ---------------- */}
-          {isRemovablePlugin(row) ? (
+          {row.key && isUserPlugin(row) ? (
             <>
               <SectionHeading title="削除" />
-              <Note>ユーザーが追加したプラグインを削除できます。同梱プラグインは削除できません。</Note>
+              <Note>{removeProblem ?? 'ユーザーが追加したプラグインを削除できます。同梱プラグインは削除できません。'}</Note>
               {deleteFailure ? <FailureNotice failure={deleteFailure} style={{ marginTop: 8 }} /> : null}
               {removeBusy ? <BusyLine label="削除しています…" /> : (
                 <TextButton label="プラグインを削除" icon="trash-2" danger
-                  disabled={!canEdit || busy !== null} onPress={() => setRemoveConfirm(true)}
+                  disabled={!canEdit || busy !== null || !isRemovablePlugin(row)} onPress={() => setRemoveConfirm(true)}
                   style={{ marginTop: 8 }} />
               )}
             </>

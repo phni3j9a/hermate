@@ -16,8 +16,8 @@ import { fontStyle, useTheme } from '../../theme';
 import { MainButton, Notice, Note } from '../connectors/parts';
 import { FailureNotice, InspectionPanel } from './PluginPanels';
 import {
-  catalogLookupProblem, describePluginInspection, installRequestFromInspection, pluginInstallProblem,
-  validatePluginSourceInput, type AddMode, type PluginInspectionView,
+  catalogLookupProblem, describePluginInspection, installRequestFromInspection, installUncertainNote,
+  pluginInstallProblem, validatePluginSourceInput, type AddMode, type PluginInspectionView,
 } from './plugins-logic';
 
 type Busy = 'lookup' | 'inspect' | 'install' | null;
@@ -35,7 +35,7 @@ export interface PluginAddSheetProps {
   writeBlockedText: string | null;
   onClose: () => void;
   onInstalled: (result: PluginsManageResult, displayName: string) => void;
-  /** After a timeout, reload the list before anything is retried (the server may have finished). */
+  /** Any install failure may have placed the plugin before failing; reload the list to show the truth. */
   onReloadAfterUncertain: () => void;
 }
 
@@ -192,12 +192,13 @@ export function PluginAddSheet({
     } catch (error) {
       if (!alive()) return;
       const nextFailure = pluginFailureOf(error, 'インストールできませんでした。');
+      // A 5026 refusal may mean the plugin was placed but activation failed.
+      onReloadAfterUncertain();
       if (nextFailure.kind === 'source_moved') {
         await reinspect(review.source, token, epoch);
         return;
       }
       setFailure(nextFailure);
-      if (nextFailure.kind === 'temporary') onReloadAfterUncertain();
     } finally {
       if (alive()) {
         busyRef.current = null;
@@ -206,6 +207,7 @@ export function PluginAddSheet({
     }
   };
 
+  const installNote = failure ? installUncertainNote(failure) : null;
   const problem = review ? pluginInstallProblem(review.inspection) : null;
   const verifyBusy = busy === 'lookup' || busy === 'inspect';
   const installing = busy === 'install';
@@ -221,6 +223,7 @@ export function PluginAddSheet({
       {reviewNotice ? <Notice tone="info" text={reviewNotice} style={{ marginTop: 10 }} /> : null}
       {problem ? <Notice tone="warn" text={problem} style={{ marginTop: 10 }} /> : null}
       {failure ? <FailureNotice failure={failure} style={{ marginTop: 10 }} /> : null}
+      {installNote ? <Note style={{ marginTop: 6 }}>{installNote}</Note> : null}
       <Note style={{ marginTop: 10 }}>
         プラグインはサーバー上でコードを実行します。信頼できる配布元だけを追加してください。
       </Note>

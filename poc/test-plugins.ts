@@ -18,7 +18,8 @@ import type {
 import {
   capabilityConsentFromInspection, catalogLookupProblem, checkSummary, deltaLinesOf, describePluginInspection,
   duplicatePluginNames, editableSettingFields, filterPluginRows, initialSettingsDraft, installRequestFromInspection,
-  interpretPluginUpdateResult, isRemovablePlugin, normalizePluginRows, patchRawPluginEnabled, pluginInstallProblem,
+  installUncertainNote, interpretPluginUpdateResult, isRegularPluginKey, isRemovablePlugin, normalizePluginRows,
+  patchRawPluginEnabled, pluginInstallDirMatchesKey, pluginInstallLocationProblem, pluginInstallProblem,
   pluginMetaLabel, pluginRowAccessibilityLabel, pluginSourceLabel, pluginSummary, pluginUpdateInspectionProblem,
   pluginUpdatePlan, removeRawPlugin, replaceRawPlugin, restartNoticeFor, samePluginSha, scanFindingLines,
   secretSettingCount, updatePluginRestart, validatePluginSourceInput, validateSettingsDraft,
@@ -249,10 +250,13 @@ const schema: PluginSettingField[] = [
   { key: 'tags', type: 'json', label: 'タグ', description: '', required: false, value: ['moon', 'note'] },
   { key: 'api_url', type: 'string', label: 'URL', description: '', required: false, value: 'https://example.invalid', default: 'https://default.invalid' },
 ];
-const wireRow = (over: Partial<AgentPluginRow> & { name: string }): AgentPluginRow => ({
-  key: '', version: '1.0.0', description: '説明', source: 'bundled', status: 'enabled', portable: false,
-  install_dir: '', has_desktop_half: false, servers: [], ...over,
-});
+const wireRow = (over: Partial<AgentPluginRow> & { name: string }): AgentPluginRow => {
+  const key = typeof over.key === 'string' && over.key.trim() ? over.key.trim() : over.name;
+  return {
+    key: '', version: '1.0.0', description: '説明', source: 'bundled', status: 'enabled', portable: false,
+    install_dir: `/home/server/.hermes/plugins/${key}`, has_desktop_half: false, servers: [], ...over,
+  };
+};
 const sample: PluginsManageResult = {
   user_count: 4, bundled_count: 2,
   plugins: [
@@ -323,6 +327,68 @@ eq(pluginUpdatePlan(noSource).kind === 'blocked' && pluginUpdatePlan(noSource).r
 const catalogAndGit = normalizePluginRows({ plugins: [wireRow({ name: 'cg', key: 'cg', source: 'git', catalog_name: 'cat', installed_source: 'https://example.invalid/cg' })] })[0]!;
 deep(pluginUpdatePlan(catalogAndGit), { kind: 'source', source: { kind: 'catalog', catalogName: 'cat' } });
 match(pluginUpdatePlan(rows[4]!).kind === 'blocked' ? pluginUpdatePlan(rows[4]!).message : '', /固定版/);
+// A catalog install can also carry --ref pin data: catalog inspect still wins, non-catalog pins stay refused.
+for (const source of ['user', 'git'] as const) {
+  const catalogPinned = normalizePluginRows({ plugins: [wireRow({
+    name: 'cg', key: 'cg', source, catalog_name: 'cat', pinned_sha: sha('1'),
+    installed_source: 'https://example.invalid/cg',
+  })] })[0]!;
+  deep(pluginUpdatePlan(catalogPinned), { kind: 'source', source: { kind: 'catalog', catalogName: 'cat' } }, source);
+}
+const pinnedUser = normalizePluginRows({ plugins: [wireRow({
+  name: 'up', key: 'up', source: 'user', pinned_sha: sha('2'), installed_source: 'https://example.invalid/up',
+})] })[0]!;
+eq(pluginUpdatePlan(pinnedUser).kind === 'blocked' && pluginUpdatePlan(pinnedUser).reason, 'pinned');
+
+// update/remove only address the same directory when the canonical key exactly matches install_dir's plugins/ suffix.
+const located = (over: Partial<AgentPluginRow> & { name: string }) => normalizePluginRows({ plugins: [wireRow(over)] })[0]!;
+eq(isRegularPluginKey('moon-notes'), true);
+eq(isRegularPluginKey('image_gen/fal'), true);
+for (const bad of ['', ' ', 'a/b/c', '/a', 'a/', 'a//b', '../x', 'a/../b', 'a\\b', 'a:b']) {
+  eq(isRegularPluginKey(bad), false, JSON.stringify(bad));
+}
+eq(pluginInstallDirMatchesKey('moon-notes', '/home/server/.hermes/plugins/moon-notes'), true);
+eq(pluginInstallDirMatchesKey('image_gen/fal', '/home/server/.hermes/plugins/image_gen/fal'), true);
+eq(pluginInstallDirMatchesKey('moon-notes', 'demo/profiles/default/plugins/moon-notes'), true);
+eq(pluginInstallDirMatchesKey('image_gen/fal', 'C:\\Users\\server\\.hermes\\plugins\\image_gen\\fal'), true);
+eq(pluginInstallDirMatchesKey('moon-notes', '/home/server/.hermes/plugins'), false);
+eq(pluginInstallDirMatchesKey('moon-notes', '/home/server/.hermes/other/moon-notes'), false);
+eq(pluginInstallDirMatchesKey('moon-notes', ''), false);
+eq(pluginInstallDirMatchesKey('moon-notes', '/home/server/.hermes/plugins/moon-notes '), false);
+eq(pluginInstallDirMatchesKey('fal', '/home/server/.hermes/plugins/image_gen/fal'), false);
+eq(pluginInstallDirMatchesKey('image_gen/fal', '/home/server/.hermes/plugins/fal'), false);
+eq(pluginInstallDirMatchesKey('image_gen/fal', '/home/server/.hermes/plugins/video_gen/fal'), false, 'same-name sibling category must not match');
+eq(pluginInstallDirMatchesKey('video_gen/fal', '/home/server/.hermes/plugins/image_gen/fal'), false);
+const winFlat = located({
+  name: 'moon-notes', key: 'moon-notes', source: 'user', installed_source: 'https://example.invalid/moon-notes',
+  install_dir: 'C:\\Users\\server\\.hermes\\plugins\\moon-notes',
+});
+deep(pluginUpdatePlan(winFlat), { kind: 'source', source: { kind: 'identifier', identifier: 'https://example.invalid/moon-notes' } });
+eq(isRemovablePlugin(winFlat), true);
+const winNested = located({
+  name: 'fal', key: 'image_gen/fal', source: 'user', installed_source: 'https://example.invalid/fal',
+  install_dir: 'C:\\Users\\server\\.hermes\\plugins\\image_gen\\fal',
+});
+deep(pluginUpdatePlan(winNested), { kind: 'source', source: { kind: 'identifier', identifier: 'https://example.invalid/fal' } });
+eq(isRemovablePlugin(winNested), true);
+for (const over of [
+  { name: 'moon-notes', key: 'moon-notes', source: 'user', install_dir: '/home/server/.hermes/plugins/other', installed_source: 'https://example.invalid/moon-notes' },
+  { name: 'moon-notes', key: 'moon-notes', source: 'user', install_dir: '', installed_source: 'https://example.invalid/moon-notes' },
+  { name: 'moon-notes', key: 'moon-notes', source: 'user', install_dir: '   ', installed_source: 'https://example.invalid/moon-notes' },
+  { name: 'fal', key: 'image_gen/fal', source: 'user', install_dir: '/home/server/.hermes/plugins/video_gen/fal', installed_source: 'https://example.invalid/fal' },
+  { name: 'deep', key: 'a/b/c', source: 'user', install_dir: '/home/server/.hermes/plugins/a/b/c', installed_source: 'https://example.invalid/deep' },
+] as const) {
+  const row = located(over);
+  const plan = pluginUpdatePlan(row);
+  eq(plan.kind, 'blocked', over.key);
+  assert.ok(plan.kind === 'blocked' && plan.reason === 'location', over.key);
+  if (plan.kind === 'blocked' && plan.reason === 'location') {
+    match(plan.message, /インストール場所/);
+    match(plan.message, /更新・削除/);
+  }
+  match(pluginInstallLocationProblem(row) ?? '', /インストール場所/);
+  eq(isRemovablePlugin(row), false, over.key);
+}
 
 // ---------------------------------------------------------------- input validation & catalog lookup
 deep(validatePluginSourceInput('catalog', ' moon-notes '), { source: { kind: 'catalog', catalogName: 'moon-notes' } });
@@ -387,6 +453,14 @@ match(pluginInstallProblem(shortSha) ?? '', /40桁/);
 const missingHash = describePluginInspection({ ok: true, agent: true, sha: sha('d'), capabilities: { declared: ['tools.override'], hash: '', descriptions: {} } });
 match(pluginInstallProblem(missingHash) ?? '', /権限情報/);
 eq(capabilityConsentFromInspection(missingHash), null);
+// Install rejection guidance is honest about a placed tree whose activation failed; structured cases stay distinct.
+match(installUncertainNote({ kind: 'refused' }) ?? '', /有効化だけが失敗した可能性/);
+match(installUncertainNote({ kind: 'refused' }) ?? '', /一覧/);
+match(installUncertainNote({ kind: 'other' }) ?? '', /有効化だけが失敗した可能性/);
+eq(installUncertainNote({ kind: 'source_moved' }), null);
+eq(installUncertainNote({ kind: 'exists' }), null);
+eq(installUncertainNote({ kind: 'temporary' }), null);
+eq(installUncertainNote({ kind: 'invalid' }), null);
 replace: {
   const updateReview = describePluginInspection({ ok: true, agent: true, agent_name: 'Moon Notes', sha: sha('b') }, { catalogName: 'moon-notes' });
   eq(pluginUpdateInspectionProblem(updateReview), null);
