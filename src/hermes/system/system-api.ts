@@ -241,12 +241,12 @@ export function evaluateGatewayRestart(
   expectedPid: number | null,
 ): GatewayRestartPhase {
   if (!actionStatus) return 'unconfirmed';
-  if (actionStatus.running === true) return 'running';
-  if (actionStatus.running !== false) return 'unconfirmed';
   const actionPid = gatewayPidOf(actionStatus.pid);
   const expected = gatewayPidOf(expectedPid);
   if (expected === null || actionPid === null) return 'unconfirmed';
   if (expected !== actionPid) return 'recovering';
+  if (actionStatus.running === true) return 'running';
+  if (actionStatus.running !== false) return 'unconfirmed';
   const recovered = gatewayRecovered(systemStatus, baselineUpdatedAt);
   if (actionStatus.exit_code === 0) return recovered ? 'succeeded' : 'recovering';
   if (actionStatus.exit_code === null || actionStatus.exit_code === undefined) return recovered ? 'unconfirmed' : 'recovering';
@@ -805,6 +805,7 @@ export function createSystemApi(client: SystemClient): SystemApi {
   const recheckGatewayTracking = async (): Promise<GatewaySnapshot> => {
     const { update: u, gateway: g } = state();
     if (g.phase !== 'unconfirmed' || isUpdateTrackingActive(u.phase)) return gatewaySnapshot(u, g);
+    g.phase = 'recovering';
     return pollGateway();
   };
 

@@ -701,7 +701,11 @@ eq(gatewayTrackingView(gwSnapOf('unconfirmed', { active: false })).title, 'Gatew
     eq((await api.refreshGatewayTracking()).phase, 'unconfirmed');
     const posts = f.calls.filter((c) => c.method === 'POST').length;
     system = statusOf({ gateway_updated_at: '2026-01-01T00:00:05Z' });
-    const rechecked = await api.recheckGatewayTracking();
+    const pendingCheck = api.recheckGatewayTracking();
+    const reopened = createSystemApi(f.client);
+    eq(reopened.getGatewayTracking().active, true);
+    eq((await reopened.startUpdate(check)).kind, 'blocked');
+    const rechecked = await pendingCheck;
     eq(rechecked.phase, 'succeeded'); eq(rechecked.active, false);
     eq(f.calls.filter((c) => c.method === 'POST').length, posts);
 
@@ -729,6 +733,13 @@ eq(gatewayTrackingView(gwSnapOf('unconfirmed', { active: false })).title, 'Gatew
     system = statusOf({ gateway_updated_at: '2026-01-01T00:00:05Z' });
     snap = await slowApi.refreshGatewayTracking();
     eq(snap.phase, 'succeeded'); eq(snap.active, false);
+
+    // Another process starting must not reset the first restart's recovery deadline.
+    await slowApi.restartGateway();
+    eq((await slowApi.refreshGatewayTracking()).phase, 'recovering');
+    now += GATEWAY_RECOVERY_TIMEOUT_MS;
+    action = gwAction({ running: true, pid: 99 });
+    eq((await slowApi.refreshGatewayTracking()).phase, 'unconfirmed');
   } finally {
     Date.now = realNow;
   }
