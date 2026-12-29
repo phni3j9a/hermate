@@ -1,5 +1,6 @@
 // bun poc/test-server-system.ts — Issue #291 Server System API + pure decisions + DemoBackend.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mock } from 'bun:test';
 import { HermesClient, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
 import { DemoBackend, type DemoSystemScenario } from '../src/hermes/demo/backend';
@@ -493,7 +494,7 @@ async function demoApi(scenario?: DemoSystemScenario) {
   eq(snap.phase, 'cancelled'); eq(snap.receipt?.outcome, 'interrupted'); eq((await api.fetchStatus()).version, 'v1.1.2');
   eq((await api.startUpdate(await api.fetchUpdateCheck())).kind, 'accepted');
   backend.advanceDemoSystem(1_000); eq((await api.refreshUpdateTracking()).phase, 'waiting');
-  backend.advanceDemoSystem(1_000);
+  backend.advanceDemoSystem(7_500);
   snap = await api.refreshUpdateTracking();
   eq(snap.phase, 'running'); eq(snap.canCancel, false);
   backend.advanceDemoSystem(3_000);
@@ -529,17 +530,493 @@ async function demoApi(scenario?: DemoSystemScenario) {
   refused.client.stopDemo();
   const failed = await demoApi('failed');
   eq((await failed.api.startUpdate(await failed.api.fetchUpdateCheck())).kind, 'accepted');
-  failed.backend.advanceDemoSystem(5_000);
+  failed.backend.advanceDemoSystem(12_000);
   let snap = await failed.api.refreshUpdateTracking();
   eq(snap.phase, 'failed'); eq(snap.status?.exit_code, 1); eq((await failed.api.fetchStatus()).version, 'v1.1.2');
   failed.client.stopDemo();
   const rollback = await demoApi('rollback');
   const rbCheck = await rollback.api.fetchUpdateCheck();
   eq(updateCheckState(rbCheck), 'rollback'); eq((await rollback.api.startUpdate(rbCheck)).kind, 'accepted');
-  rollback.backend.advanceDemoSystem(5_000);
+  rollback.backend.advanceDemoSystem(12_000);
   snap = await rollback.api.refreshUpdateTracking();
   eq(snap.phase, 'succeeded'); eq(snap.receipt?.post_version, 'v1.1.1'); eq((await rollback.api.fetchStatus()).version, 'v1.1.1');
   rollback.client.stopDemo();
+}
+
+// ---------------------------------------------------------------- UI wiring: navigation + auth guard + source contracts
+{
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const types = read('../src/navigation/types.ts');
+  const navigator = read('../src/navigation/AppNavigator.tsx');
+  const server = read('../src/features/settings/ServerScreen.tsx');
+  const hub = read('../src/features/hub/HubHomeScreen.tsx');
+  match(hub, /label="システム管理".*navigate\('ServerSystem'\)/);
+  match(types, /ServerSystem: undefined/);
+  match(navigator, /import \{ ServerSystemScreen \} from '\.\.\/features\/settings\/ServerSystemScreen'/);
+  match(navigator, /<Stack\.Screen name="ServerSystem" component=\{ServerSystemScreen\} \/>/);
+  const authGroup = navigator.slice(navigator.indexOf('<Stack.Group navigationKey="auth">'), navigator.indexOf(") : entry === 'ready' ?"));
+  assert.ok(authGroup.length > 0);
+  assert.doesNotMatch(authGroup, /name="ServerSystem"/, 'ServerSystem must not be registered on the auth-expired stack');
+  const appGroup = navigator.slice(navigator.indexOf('<Stack.Group navigationKey={`app-${currentAccount().epoch}`}>'));
+  match(appGroup, /name="ServerSystem"/);
+  match(server, /snap\.state !== 'auth_expired' && snap\.state !== 'signed_out'/);
+  match(server, /navigation\.navigate\('ServerSystem'\)/);
+  match(server, /accessibilityLabel="システム管理"/);
+}
+
+// ---------------------------------------------------------------- ServerSystemScreen behaviour (real DemoBackend, mocked UI shell)
+{
+  const { THEMES: UI_THEMES } = await import('../src/theme/tokens');
+  const react = await import('react');
+  const uiSlots: any[] = [];
+  let uiCursor = 0;
+  let uiFocused = true;
+  let uiNext: any = null;
+  let uiAuth: any = null;
+  let uiClient: any = null;
+  const uiAppListeners = new Set<(state: string) => void>();
+  const uiAppState: { currentState: string | null } = { currentState: 'active' };
+  const canReuse = (slot: any, deps?: unknown[]) => !!slot && (!deps || (slot.deps.length === deps.length && deps.every((d, i) => Object.is(d, slot.deps[i]))));
+  mock.module('react', () => ({
+    ...react,
+    useState(initial: any) {
+      const i = uiCursor++;
+      if (!(i in uiSlots)) uiSlots[i] = { value: typeof initial === 'function' ? initial() : initial };
+      return [uiSlots[i].value, (next: any) => { uiSlots[i].value = typeof next === 'function' ? next(uiSlots[i].value) : next; }];
+    },
+    useRef(initial: any) {
+      const i = uiCursor++;
+      if (!(i in uiSlots)) uiSlots[i] = { current: initial };
+      return uiSlots[i];
+    },
+    useMemo(fn: () => any, deps?: unknown[]) {
+      const i = uiCursor++;
+      if (!canReuse(uiSlots[i], deps)) uiSlots[i] = { deps, value: fn() };
+      return uiSlots[i].value;
+    },
+    useCallback(fn: any, deps?: unknown[]) {
+      const i = uiCursor++;
+      if (!canReuse(uiSlots[i], deps)) uiSlots[i] = { deps, value: fn };
+      return uiSlots[i].value;
+    },
+    useEffect(fn: () => any, deps?: unknown[]) {
+      const i = uiCursor++;
+      if (!canReuse(uiSlots[i], deps)) {
+        uiSlots[i]?.cleanup?.();
+        const cleanup = fn();
+        uiSlots[i] = { deps, cleanup: typeof cleanup === 'function' ? cleanup : undefined };
+      }
+    },
+  }));
+  mock.module('react-native', () => ({
+    View: 'View', Text: 'Text', ScrollView: 'ScrollView',
+    AppState: {
+      get currentState() { return uiAppState.currentState; },
+      addEventListener: (_type: string, fn: (state: string) => void) => {
+        uiAppListeners.add(fn);
+        return { remove: () => { uiAppListeners.delete(fn); } };
+      },
+    },
+  }));
+  mock.module('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }),
+  }));
+  mock.module('@react-navigation/native', () => ({ useIsFocused: () => uiFocused }));
+  mock.module('../src/theme', () => ({
+    useTheme: () => ({ theme: UI_THEMES.light }), fontStyle: () => ({}), TABULAR_NUMS: {},
+  }));
+  mock.module('../src/components', () => ({
+    AppIcon: 'AppIcon', AppSwitch: 'AppSwitch', ConfirmDialog: 'ConfirmDialog', HeaderBack: 'HeaderBack',
+    ScreenHeader: 'ScreenHeader', Spinner: 'Spinner', StatusDot: 'StatusDot', Tap: 'Tap',
+    useHeaderPad: () => 60,
+  }));
+  mock.module('../src/features/connectors/parts', () => ({
+    Loading: 'Loading', MainButton: 'MainButton', Note: 'Note', Notice: 'Notice', PageHead: 'PageHead', PageSlab: 'PageSlab',
+  }));
+  mock.module('../src/features/connection', () => ({ authMethod: () => 'パスワード' }));
+  mock.module('../src/hermes/client-context', () => ({
+    useHermesClient: () => uiClient,
+    useAuthState: () => uiAuth,
+  }));
+  const { ServerSystemScreen } = await import('../src/features/settings/ServerSystemScreen');
+
+  function expand(node: any, depth = 0): any {
+    if (depth > 40 || node == null || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map((x) => expand(x, depth + 1));
+    if (!('type' in node)) return node;
+    const { type, props } = node;
+    if (typeof type === 'function') return expand(type(props), depth + 1);
+    const next: Record<string, any> = {};
+    for (const [key, value] of Object.entries(props ?? {})) {
+      next[key] = value && typeof value === 'object' ? expand(value, depth + 1) : value;
+    }
+    return { ...node, props: next };
+  }
+  function elementsOf(node: any, out: any[] = []): any[] {
+    if (node == null || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { for (const item of node) elementsOf(item, out); return out; }
+    if ('props' in node) {
+      out.push(node);
+      for (const value of Object.values(node.props ?? {})) {
+        if (value && typeof value === 'object') elementsOf(value, out);
+      }
+    }
+    return out;
+  }
+  function textOf(node: any, out: string[] = []): string[] {
+    if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return out; }
+    if (Array.isArray(node)) { for (const item of node) textOf(item, out); return out; }
+    if (!node || typeof node !== 'object' || !('props' in node)) return out;
+    const p = node.props ?? {};
+    textOf(p.children, out);
+    for (const key of ['title', 'label', 'text', 'body', 'confirmLabel', 'action']) {
+      if (typeof p[key] === 'string') out.push(p[key]);
+    }
+    return out;
+  }
+  const renderRaw = () => {
+    uiCursor = 0;
+    return ServerSystemScreen({ navigation: { goBack: () => {} } } as any);
+  };
+  const micro = async (n = 8) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
+  const settle = async (rounds = 5) => {
+    let raw: any = null;
+    for (let i = 0; i < rounds; i++) {
+      await micro(8);
+      raw = renderRaw();
+    }
+    await micro(8);
+    return expand(raw);
+  };
+  const byType = (tree: any, type: string) => elementsOf(tree).filter((e) => e.type === type);
+  const button = (tree: any, label: string) => byType(tree, 'MainButton').find((e) => e.props.label === label);
+  const dialogOf = (tree: any) => byType(tree, 'ConfirmDialog').find((e) => e.props.visible === true);
+  const notices = (tree: any) => byType(tree, 'Notice').map((e) => ({ tone: e.props.tone, text: e.props.text }));
+  const cleanupUi = () => {
+    for (const slot of uiSlots) if (typeof slot?.cleanup === 'function') slot.cleanup();
+    uiSlots.length = 0;
+    uiCursor = 0;
+  };
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const timers: { fn: () => void; ms: number; cleared: boolean }[] = [];
+  (globalThis as any).setTimeout = (fn: any, ms?: number) => {
+    const timer = { fn, ms: ms ?? 0, cleared: false };
+    timers.push(timer);
+    return timer;
+  };
+  (globalThis as any).clearTimeout = (handle: any) => { if (handle && typeof handle === 'object') handle.cleared = true; };
+
+  const { backend, client: demoClient } = await demoApi();
+  try {
+    const calls: { method: string; path: string; body?: string }[] = [];
+    let reconnects = 0;
+    uiClient = {
+      requestJson: async (path: string, init?: RequestInit) => {
+        calls.push({ method: (init?.method ?? 'GET').toUpperCase(), path, body: typeof init?.body === 'string' ? init.body : undefined });
+        return demoClient.requestJson(path, init);
+      },
+      reconnect: async () => { reconnects += 1; },
+    };
+    uiAuth = { ...demoClient.getSnapshot() };
+    uiFocused = true;
+    uiAppState.currentState = 'active';
+    cleanupUi();
+
+    // Initial load: overview, Host + stats, Gateway, Runtime, Maintenance and forced update check.
+    let tree = await settle(6);
+    let text = textOf(tree);
+    assert.ok(text.includes('システム管理'));
+    assert.ok(text.includes('Hermes は利用可能'));
+    assert.ok(text.includes('OK'));
+    assert.ok(text.includes('v1.1.2'));
+    assert.ok(text.includes('https://demo.hermate.invalid'));
+    assert.ok(text.includes('更新あり'));
+    assert.ok(text.includes('Linux 6.8.0-demo / x86_64'));
+    assert.ok(text.some((s) => s.includes('6 コア') && s.includes('12.5%')), 'CPU stats shown');
+    assert.ok(text.includes('37.5%（12.0 GB / 32.0 GB）'), 'memory stats shown');
+    assert.ok(text.includes('35.2%（90.0 GB / 256.0 GB）'), 'disk stats shown');
+    assert.ok(text.some((s) => s.startsWith('3日 ')), 'uptime shown');
+    assert.ok(text.includes('実行中'));
+    assert.ok(text.includes('multiplex'));
+    assert.ok(text.some((s) => s.includes('default、research-bot、daily-helper')), 'shared profiles shown');
+    assert.ok(text.includes('アクティブなプロファイル'));
+    assert.ok(text.includes('現在のプロファイル'));
+    assert.ok(text.includes('デモモード'));
+    assert.ok(text.some((s) => s.includes('v1.1.2 → v1.1.3')), 'update summary');
+    assert.ok(text.some((s) => s.includes('取り込まれる変更: 2 件')));
+    assert.ok(calls.some((c) => c.method === 'GET' && c.path === '/api/status'));
+    assert.ok(calls.some((c) => c.method === 'GET' && c.path === '/api/system/stats'));
+    assert.ok(calls.some((c) => c.method === 'GET' && c.path === '/api/profiles/active'));
+    assert.ok(calls.some((c) => c.method === 'GET' && c.path === '/api/hermes/update/check?force=true'));
+    assert.ok(byType(tree, 'PageHead').length > 0 && byType(tree, 'PageSlab').length > 0);
+    assert.ok(button(tree, '再起動後に接続を確認'));
+    assert.ok(button(tree, 'Gateway を再起動'));
+    assert.ok(button(tree, '更新を確認'));
+    const updateButton = button(tree, 'Hermes を更新');
+    assert.ok(updateButton); eq(updateButton.props.disabled, false); eq(updateButton.props.tone, 'primary');
+    assert.equal(dialogOf(tree), undefined);
+
+    // Dashboard check: connected → no reconnect, only GET /api/status, exact success wording.
+    calls.length = 0; reconnects = 0;
+    await button(tree, '再起動後に接続を確認')!.props.onPress();
+    tree = await settle(5);
+    text = textOf(tree);
+    assert.ok(text.includes('接続を確認しました'));
+    eq(reconnects, 0);
+    deep(calls.map((c) => `${c.method} ${c.path}`), ['GET /api/status']);
+
+    // Offline: reconnect once before status (still no extended endpoints).
+    uiAuth = { ...uiAuth, state: 'offline' };
+    calls.length = 0; reconnects = 0;
+    tree = await settle(2);
+    await button(tree, '再起動後に接続を確認')!.props.onPress();
+    tree = await settle(5);
+    eq(reconnects, 1);
+    deep(calls.map((c) => `${c.method} ${c.path}`), ['GET /api/status']);
+    uiAuth = { ...uiAuth, state: 'connected' };
+    tree = await settle(2);
+
+    // Gateway: fresh status + active work before the dialog; no profile argument; double-confirm only once.
+    calls.length = 0;
+    await button(tree, 'Gateway を再起動')!.props.onPress();
+    tree = await settle(5);
+    let dialog = dialogOf(tree);
+    assert.ok(dialog, 'gateway confirmation dialog shown');
+    eq(dialog.props.title, 'Gateway を再起動しますか？');
+    match(dialog.props.body, /実行中のセッション: 1 件 \/ アクティブなエージェント: 1 件/);
+    match(dialog.props.body, /実行中の作業: 1 件/);
+    match(dialog.props.body, /共有プロファイル: default、research-bot、daily-helper/);
+    match(dialog.props.body, /--interrupt/);
+    assert.ok(calls.some((c) => c.method === 'GET' && c.path === '/api/status'));
+    assert.ok(calls.some((c) => c.method === 'GET' && c.path === '/api/hermes/update/active-work'));
+    eq(calls.filter((c) => c.method === 'POST').length, 0);
+    calls.length = 0;
+    await dialog.props.onConfirm();
+    await dialog.props.onConfirm(); // second tap while starting must not send another POST
+    tree = await settle(6);
+    const restartCalls = calls.filter((c) => c.method === 'POST' && c.path.startsWith('/api/gateway/restart'));
+    eq(restartCalls.length, 1);
+    eq(restartCalls[0].path, '/api/gateway/restart');
+    eq(restartCalls[0].body, undefined);
+    text = textOf(tree);
+    assert.ok(text.includes('Gateway を再起動しています…'));
+    assert.ok(text.includes('Gateway を再起動'), 'button label still present');
+
+    // Focus-out stops polling; re-entry refreshes immediately and shows recovery.
+    uiFocused = false;
+    tree = await settle(2);
+    assert.ok(timers.every((t) => t.cleared), 'poll timer cleared when blurred');
+    calls.length = 0;
+    backend.advanceDemoSystem(1_000);
+    tree = await settle(2);
+    eq(calls.length, 0, 'no tracking poll while blurred');
+    uiFocused = true;
+    tree = await settle(6);
+    assert.ok(calls.some((c) => c.path === '/api/actions/gateway-restart/status'));
+    text = textOf(tree);
+    assert.ok(text.includes('Gateway の復帰を確認しています'));
+    backend.advanceDemoSystem(2_000);
+    uiFocused = false; tree = await settle(2); uiFocused = true; tree = await settle(6);
+    text = textOf(tree);
+    assert.ok(text.includes('Gateway が復帰しました'));
+
+    // Update: fresh status + active work, rollback warning in dialog body, single POST {}, immediate progress + cancel.
+    calls.length = 0;
+    tree = await settle(2);
+    const updateBtn = button(tree, 'Hermes を更新');
+    assert.ok(updateBtn && updateBtn.props.disabled === false && updateBtn.props.tone === 'primary');
+    await updateBtn.props.onPress();
+    tree = await settle(5);
+    dialog = dialogOf(tree);
+    assert.ok(dialog, 'update confirmation dialog shown');
+    eq(dialog.props.title, 'Hermes を更新しますか？');
+    match(dialog.props.body, /現在のバージョン: v1\.1\.2 \/ 更新後: v1\.1\.3/);
+    match(dialog.props.body, /実行中の作業: 1 件/);
+    match(dialog.props.body, /共有プロファイル: default、research-bot、daily-helper/);
+    match(dialog.props.body, /強制オプションは使いません/);
+    match(dialog.props.body, /receipt/);
+    assert.ok(calls.some((c) => c.method === 'GET' && c.path === '/api/status'));
+    assert.ok(calls.some((c) => c.method === 'GET' && c.path === '/api/hermes/update/active-work'));
+    eq(calls.filter((c) => c.method === 'POST').length, 0);
+    calls.length = 0;
+    await dialog.props.onConfirm();
+    await dialog.props.onConfirm();
+    tree = await settle(6);
+    const updatePosts = calls.filter((c) => c.method === 'POST' && c.path === '/api/hermes/update');
+    eq(updatePosts.length, 1);
+    eq(updatePosts[0].body, '{}');
+    text = textOf(tree);
+    assert.ok(text.includes('実行中の作業の完了を待っています'));
+    assert.ok(button(tree, '更新をキャンセル'), 'cancel is available during the demo wait window');
+
+    // Background stops polling; foreground resumes immediately.
+    uiAppState.currentState = 'background';
+    for (const fn of uiAppListeners) fn('background');
+    tree = await settle(2);
+    calls.length = 0;
+    backend.advanceDemoSystem(800);
+    tree = await settle(2);
+    eq(calls.length, 0, 'no tracking poll in the background');
+    uiAppState.currentState = 'active';
+    for (const fn of uiAppListeners) fn('active');
+    tree = await settle(6);
+    assert.ok(calls.some((c) => c.method === 'GET' && c.path.startsWith('/api/actions/hermes-update/status')));
+    text = textOf(tree);
+    assert.ok(text.includes('実行中の作業の完了を待っています'));
+
+    // Cancel while allowed: POST action_id, then cancelled view and no cancel button.
+    calls.length = 0;
+    const cancelBtn = button(tree, '更新をキャンセル');
+    assert.ok(cancelBtn);
+    await cancelBtn.props.onPress();
+    tree = await settle(6);
+    const cancelCall = calls.find((c) => c.method === 'POST' && c.path === '/api/hermes/update/cancel');
+    assert.ok(cancelCall);
+    match(String(cancelCall.body), /"action_id":/);
+    text = textOf(tree);
+    assert.ok(text.includes('更新はキャンセルされました'));
+    assert.equal(button(tree, '更新をキャンセル'), undefined);
+    assert.ok(text.includes('v1.1.2'), 'version unchanged after cancel');
+
+    // Start again and finish: receipt + status/check refresh; update button no longer primary/enabled.
+    tree = await settle(2);
+    const again = button(tree, 'Hermes を更新');
+    assert.ok(again && again.props.disabled === false);
+    await again.props.onPress();
+    tree = await settle(5);
+    dialog = dialogOf(tree);
+    assert.ok(dialog);
+    await dialog.props.onConfirm();
+    tree = await settle(4);
+    backend.advanceDemoSystem(12_000);
+    uiFocused = false; tree = await settle(2); uiFocused = true; tree = await settle(8);
+    text = textOf(tree);
+    assert.ok(text.includes('更新が完了しました'));
+    assert.ok(text.includes('バージョン v1.1.3'));
+    assert.ok(text.includes('最新のバージョンです（v1.1.3）。'));
+    assert.equal(button(tree, '更新をキャンセル'), undefined);
+    const doneButton = button(tree, 'Hermes を更新');
+    assert.ok(doneButton); eq(doneButton.props.disabled, true);
+    assert.equal(doneButton.props.tone, 'secondary');
+    assert.ok(!text.includes('更新あり'), 'update badge follows the refreshed check');
+
+    // ------------------------------------------------------------ extra scenarios (new mount / backend each)
+    const mount = async (client: any, auth: any) => {
+      cleanupUi();
+      uiClient = client;
+      uiAuth = auth;
+      uiFocused = true;
+      uiAppState.currentState = 'active';
+      calls.length = 0;
+      reconnects = 0;
+      return settle(6);
+    };
+    const baseAuth = () => ({
+      state: 'connected', origin: 'https://example.test', profiles: [{ name: 'default' }],
+      server: { version: 'v1.1.2' }, demo: false, authMode: 'cookie', devAttach: false,
+    });
+    const fakeUi = (answer: (method: string, path: string) => unknown) => ({
+      requestJson: async (path: string, init?: RequestInit) => {
+        const method = (init?.method ?? 'GET').toUpperCase();
+        calls.push({ method, path, body: typeof init?.body === 'string' ? init.body : undefined });
+        return answer(method, path);
+      },
+      reconnect: async () => { reconnects += 1; },
+    });
+
+    // managed (Docker): no in-app update, external command guidance, update button not primary/enabled.
+    cleanupUi();
+    demoClient.stopDemo();
+    const managedBackend = new DemoBackend();
+    managedBackend.setDemoSystemScenario('managed');
+    await demoClient.startDemo(managedBackend);
+    tree = await mount(uiClient, { ...demoClient.getSnapshot() });
+    text = textOf(tree);
+    assert.ok(text.some((s) => s.includes('この環境ではアプリから更新できません。')));
+    assert.ok(text.some((s) => s.includes('コンテナの管理元で更新してください。')));
+    assert.ok(text.includes('サーバー上での更新コマンド'));
+    assert.ok(text.includes('docker compose pull'));
+    assert.ok(!text.includes('更新あり'));
+    let managedBtn = button(tree, 'Hermes を更新');
+    assert.ok(managedBtn); eq(managedBtn.props.disabled, true); eq(managedBtn.props.tone, 'secondary');
+    assert.ok(button(tree, '更新を確認')!.props.disabled === false);
+
+    // rollback: warning in Maintenance and in the confirmation dialog.
+    cleanupUi();
+    demoClient.stopDemo();
+    const rollbackBackend = new DemoBackend();
+    rollbackBackend.setDemoSystemScenario('rollback');
+    await demoClient.startDemo(rollbackBackend);
+    tree = await mount(uiClient, { ...demoClient.getSnapshot() });
+    text = textOf(tree);
+    assert.ok(text.some((s) => s.includes('更新すると v1.1.1 に戻ります')));
+    assert.ok(text.includes('更新あり'));
+    const rbBtn = button(tree, 'Hermes を更新');
+    assert.ok(rbBtn && rbBtn.props.disabled === false && rbBtn.props.tone === 'primary');
+    await rbBtn.props.onPress();
+    tree = await settle(5);
+    dialog = dialogOf(tree);
+    assert.ok(dialog);
+    match(dialog.props.body, /更新すると v1\.1\.1 に戻ります/);
+    assert.equal(dialog.props.confirmLabel, '更新');
+    dialog.props.onCancel();
+    tree = await settle(2);
+    assert.equal(dialogOf(tree), undefined);
+    cleanupUi();
+    demoClient.stopDemo();
+
+    // nanoHermes / old server: only /api/status is requested; no write buttons; distinct notice.
+    const nanoClient = fakeUi(() => statusOf({ version: 'nanohermes-v1' }));
+    tree = await mount(nanoClient, baseAuth());
+    text = textOf(tree);
+    assert.ok(text.includes('nanoHermes ではシステム管理を利用できません。基本情報のみ表示しています。'));
+    deep(calls.map((c) => `${c.method} ${c.path}`), ['GET /api/status']);
+    assert.equal(button(tree, 'Hermes を更新'), undefined);
+    assert.equal(button(tree, '更新を確認'), undefined);
+    const nanoGateway = button(tree, 'Gateway を再起動');
+    assert.ok(nanoGateway); eq(nanoGateway.props.disabled, true);
+
+    const oldClient = fakeUi(() => statusOf({ version: 'v1.0.0', gateway_running: undefined, can_update_hermes: undefined, overall: undefined, components: undefined }));
+    tree = await mount(oldClient, baseAuth());
+    text = textOf(tree);
+    assert.ok(text.some((s) => s.includes('このサーバーはシステム管理に対応していない旧版の Hermes です。')));
+    deep(calls.map((c) => `${c.method} ${c.path}`), ['GET /api/status']);
+    assert.ok(!text.includes('更新あり'));
+    assert.equal(button(tree, 'Hermes を更新'), undefined);
+
+    // psutil missing + active/current profile differ + update check unsupported: safe values and distinct error.
+    const partialClient = fakeUi((_method, path) => {
+      if (path === '/api/status') return statusOf();
+      if (path === '/api/system/stats') return { os: 'Linux', platform: 'Linux', psutil: false };
+      if (path === '/api/profiles/active') return { active: 'default', current: 'other' };
+      throw httpError(404, 'Not Found');
+    });
+    tree = await mount(partialClient, baseAuth());
+    text = textOf(tree);
+    assert.ok(text.includes('psutil が利用できないため、CPU 使用率やメモリなど一部の値を取得できません。'));
+    assert.ok(text.includes('default') && text.includes('other'));
+    assert.ok(notices(tree).some((n) => n.tone === 'warn' && /対応していません/.test(String(n.text))));
+    const partialUpdate = button(tree, 'Hermes を更新');
+    assert.ok(partialUpdate); eq(partialUpdate.props.disabled, true); eq(partialUpdate.props.tone, 'secondary');
+    assert.ok(button(tree, '更新を確認')!.props.disabled === false);
+
+    // auth vs temporary errors are told apart; Dashboard remains usable for reconnect/check.
+    const authClient = fakeUi(() => { throw httpError(401, 'expired'); });
+    tree = await mount(authClient, baseAuth());
+    assert.ok(notices(tree).some((n) => n.tone === 'error' && /サインインが必要です/.test(String(n.text))));
+    assert.ok(button(tree, '再起動後に接続を確認'));
+
+    const tempClient = fakeUi(() => { throw networkError(); });
+    tree = await mount(tempClient, baseAuth());
+    assert.ok(notices(tree).some((n) => n.tone === 'offline' && /通信できませんでした/.test(String(n.text))));
+    assert.ok(button(tree, '再起動後に接続を確認'));
+  } finally {
+    cleanupUi();
+    demoClient.stopDemo();
+    (globalThis as any).setTimeout = realSetTimeout;
+    (globalThis as any).clearTimeout = realClearTimeout;
+  }
 }
 
 // Exercise the actual build flag: no write (even a demo write) reaches the transport.

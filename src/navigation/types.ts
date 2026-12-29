@@ -71,6 +71,8 @@ export type RootStackParamList = {
   // Settings
   LockSettings: undefined;
   Server: undefined;
+  /** Server administration (overview, Gateway, Runtime, updates); app gate only, not on auth expiry. */
+  ServerSystem: undefined;
   About: undefined;
   // 2A Push (D-Push)
   Push: undefined;

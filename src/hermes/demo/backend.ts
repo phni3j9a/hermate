@@ -260,7 +260,7 @@ function demoLimits() {
 export type DemoSystemScenario = 'available' | 'managed' | 'refused' | 'failed' | 'rollback';
 
 const DEMO_VERSION = 'v1.1.2', DEMO_TARGET = 'v1.1.3', DEMO_ROLLBACK = 'v1.1.1';
-const DEMO_UPDATE_WAIT_MS = 1_500, DEMO_UPDATE_RUN_MS = 4_500;
+const DEMO_UPDATE_WAIT_MS = 8_000, DEMO_UPDATE_RUN_MS = 11_000;
 const DEMO_GATEWAY_ACTION_MS = 900, DEMO_GATEWAY_RECOVER_MS = 2_500;
 const DEMO_COMMITS = [
   { sha: 'a1b2c3d', summary: '月面基地の観測メモを改善', author: 'Luna', at: 1_760_000_000 },
