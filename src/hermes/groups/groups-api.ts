@@ -5,8 +5,6 @@ import type {
   RpcMethods, Room, RoomAttachment, RoomContext, RoomMember,
 } from '../vendor/gateway-contract.generated';
 
-// Capability/selection helpers stay pure in the feature layer; re-export the gates for API consumers.
-export { canEditGroupMembers, groupRoomBusy, groupSeatableProfiles, groupSupportsMemberEdit } from '../../features/groups/group-view';
 export type Attempt = Omit<CanonicalRoomAttemptParams, 'profile' | 'room_id'>;
 export const rosterWarning = 'テスト中は hermate-test 以外のエージェントを含むグループには書き込めません';
 export class GroupRosterError extends Error {

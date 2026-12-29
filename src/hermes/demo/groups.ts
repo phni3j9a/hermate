@@ -46,14 +46,6 @@ const cleanMember = (member: RoomMember): RoomMember => ({
 });
 
 const json = (value: unknown) => JSON.stringify(value);
-const utf8Bytes = (text: string) => {
-  let bytes = 0;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0;
-    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
-  }
-  return bytes;
-};
 
 export class DemoGroups {
   private readonly rooms = new Map<string, DemoGroupRecord>();
@@ -253,7 +245,7 @@ export class DemoGroups {
   private driverStatus(record: DemoGroupRecord): RoomDriverStatus {
     const working = record.working;
     return {
-      running: true,
+      running: working,
       working,
       blocked: false,
       counts: working ? { running: 1 } : {},
@@ -513,7 +505,7 @@ export class DemoGroups {
       routing,
       lead_member_id: lead,
     };
-    if (next.purpose.length > 500 || utf8Bytes(next.notes) > 16_000) {
+    if (next.purpose.length > 500 || new TextEncoder().encode(next.notes).length > 16_000) {
       return refusal('invalid_params');
     }
     const existing = record.events.find((event) => event.event_id === eventId);

@@ -8,7 +8,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { BottomSheet, FieldNote, PrimaryButton, SecondaryButton, TextButton } from '../../components';
 import { displayName } from '../../hermes/bots/bot-meta';
 import {
-  groupErrorReason, groupMemberEditError, memberName,
+  groupErrorReason, groupMemberEditError,
 } from '../../hermes/groups/group-format';
 import type {
   GroupsCapabilitiesResult, Room, RoomContext, RoomDriverStatus, RoomMember,
@@ -39,7 +39,7 @@ export interface GroupMemberEditorOptions {
   /** Updates the caller's room state, then re-fetches groups.state; must keep unsaved context edits. */
   onSaved: (room: Room) => Promise<void> | void;
   /** Re-fetches groups.state and returns the fresh room for a safe reselect after a conflict. */
-  onReload: () => Promise<Room | null>;
+  onReload: () => Promise<Room>;
 }
 
 const memberId = (member: RoomMember) => (typeof member.member_id === 'string' ? member.member_id : '');
@@ -64,13 +64,11 @@ export function useGroupMemberEditor({
   const [base, setBase] = useState<Room | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [picked, setPicked] = useState<Map<string, { member: RoomMember; label: string }>>(() => new Map());
-  const [saving, setSaving] = useState(false);
-  const [reloading, setReloading] = useState(false);
+  const [pending, setPending] = useState<'save' | 'reload' | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const intent = useRef<{ key: string; id: string } | null>(null);
   const canEdit = canEditGroupMembers(room, capabilities, !!room && rosterBlocked(room.members));
-  const canOpen = canEdit && !disabled;
 
   const bots = useMemo(
     () => profiles.map((row) => ({ profile: row.name, label: displayName(row) })),
@@ -93,39 +91,36 @@ export function useGroupMemberEditor({
     () => (base ? buildUpdatedMembers(base.members, choices, selected) : []),
     [base, choices, selected],
   );
-  const original = useMemo(() => (base ? base.members.map(payloadMember) : []), [base]);
-  const changed = JSON.stringify(members) !== JSON.stringify(original);
+  const changed = !!base && (members.length !== base.members.length
+    || members.some((member, index) => member.member_id !== base.members[index]?.member_id));
   const unavailable = unavailableSelectedMembers(choices, selected).length > 0;
   const roomBusy = groupRoomBusy(driver);
   const canSave = open && !!base && canEditGroupMembers(base, capabilities, rosterBlocked(base.members))
-    && !rosterBlocked(members) && !disabled && !saving && !reloading && !roomBusy
+    && !rosterBlocked(members) && !disabled && !pending && !roomBusy
     && !unavailable && members.length >= GROUP_MIN_MEMBERS && members.length <= GROUP_MAX_MEMBERS && changed;
 
-  function openEditor() {
-    if (!room || !canOpen || saving) return;
-    const snapshot = snapshotRoom(room);
+  function adoptRoom(fresh: Room) {
+    const snapshot = snapshotRoom(fresh);
     setBase(snapshot);
     setSelected(new Set(snapshot.members.map(memberId).filter(Boolean)));
     setPicked(new Map());
+    intent.current = null;
     setError('');
     setNotice('');
-    intent.current = null;
+  }
+
+  function openEditor() {
+    if (!room || !canEdit || disabled || pending) return;
+    adoptRoom(room);
     setOpen(true);
   }
 
   function closeEditor() {
-    if (saving || reloading) return;
-    setOpen(false);
-    setBase(null);
-    setSelected(new Set());
-    setPicked(new Map());
-    setError('');
-    setNotice('');
-    intent.current = null;
+    if (!pending) setOpen(false);
   }
 
   function toggleChoice(id: string) {
-    if (saving || reloading || roomBusy) return;
+    if (pending || roomBusy) return;
     const choice = choices.find((entry) => memberId(entry.member) === id);
     if (!choice || choice.locked || choice.conflict) return;
     const isSelected = selected.has(id);
@@ -143,82 +138,40 @@ export function useGroupMemberEditor({
     setNotice('');
   }
 
-  function clearSelection() {
-    if (!base || saving || reloading) return;
-    setSelected(new Set(base.members.map(memberId).filter(Boolean)));
-    setPicked(new Map());
+  async function reload(conflict: boolean) {
+    setPending('reload');
     setError('');
-    setNotice('');
-    intent.current = null;
-  }
-
-  function adoptRoom(fresh: Room) {
-    const snapshot = snapshotRoom(fresh);
-    setBase(snapshot);
-    setSelected(new Set(snapshot.members.map(memberId).filter(Boolean)));
-    setPicked(new Map());
-    intent.current = null;
-  }
-
-  async function reloadBusyRoom() {
-    if (saving || reloading) return;
-    setReloading(true);
-    setError('');
-    setNotice('');
+    setNotice('最新の状態を読み込んでいます…');
     try {
-      const fresh = await onReload();
-      if (!fresh) throw new Error('missing room');
-      adoptRoom(fresh);
-      setNotice('最新の状態を読み込みました。メンバーを選び直してください。');
+      adoptRoom(await onReload());
+      setNotice(conflict
+        ? 'グループの内容を読み込み直しました。メンバーを選び直してください。'
+        : '最新の状態を読み込みました。');
     } catch {
+      setNotice('');
       setError('グループの内容を読み込めませんでした。通信を確認してもう一度お試しください。');
     } finally {
-      setReloading(false);
+      setPending(null);
     }
   }
 
   async function save() {
     if (!canSave || !base) return;
-    setSaving(true);
+    setPending('save');
     setError('');
     setNotice('');
     const key = JSON.stringify({ room_id: base.room_id, expected_revision: base.revision, members });
     if (intent.current?.key !== key) intent.current = { key, id: uuid() };
-    const eventId = intent.current.id;
     try {
-      const result = await api.updateMembers(base, members, eventId);
+      const result = await api.updateMembers(base, members, intent.current.id);
       intent.current = null;
       await onSaved(result.room);
-      setSaving(false);
       setOpen(false);
-      setBase(null);
-      setSelected(new Set());
-      setPicked(new Map());
-      setError('');
-      setNotice('');
     } catch (e) {
-      if (groupErrorReason(e) === 'room_membership_conflict') {
-        setError(groupMemberEditError(e));
-        setNotice('最新の状態を読み込み直しています…');
-        try {
-          const fresh = await onReload();
-          if (fresh) {
-            adoptRoom(fresh);
-            setError('');
-            setNotice('グループの内容を読み込み直しました。メンバーを選び直してください。');
-          } else {
-            setError('グループの内容を読み込めませんでした。もう一度お試しください。');
-            setNotice('');
-          }
-        } catch {
-          setError('グループの内容を読み込めませんでした。通信を確認してもう一度お試しください。');
-          setNotice('');
-        }
-        setSaving(false);
-        return;
-      }
-      setError(groupMemberEditError(e));
-      setSaving(false);
+      if (groupErrorReason(e) === 'room_membership_conflict') await reload(true);
+      else setError(groupMemberEditError(e));
+    } finally {
+      setPending(null);
     }
   }
 
@@ -226,9 +179,9 @@ export function useGroupMemberEditor({
     const id = memberId(choice.member);
     const checked = selected.has(id);
     const note = choiceNote(choice);
-    const label = choice.label || memberName(choice.member);
+    const label = choice.label;
     const atLimit = !checked && members.length >= GROUP_MAX_MEMBERS;
-    const checkboxDisabled = saving || reloading || roomBusy || choice.locked || choice.conflict
+    const checkboxDisabled = !!pending || roomBusy || choice.locked || choice.conflict
       || (choice.unavailable ? false : atLimit);
     return {
       id,
@@ -236,7 +189,7 @@ export function useGroupMemberEditor({
       member: choice.member,
       checked,
       disabled: checkboxDisabled,
-      note,
+      note: choice.lockReason === 'lead' ? 'リーダー' : choice.lockReason === 'peer' ? '別の接続先' : note,
       accessibilityLabel: note ? `${label}、${note}` : label,
     };
   });
@@ -251,20 +204,18 @@ export function useGroupMemberEditor({
 
   const sheet = (
     <BottomSheet visible={open} title="メンバーを変更" onClose={closeEditor}>
-      {open && base ? (
-        <View style={{ marginTop: 4 }}>
+      {base ? (
+        <ScrollView contentContainerStyle={{ paddingTop: 4 }} keyboardShouldPersistTaps="handled">
           <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-            {`「${base.name}」のボットを${GROUP_MIN_MEMBERS}〜${GROUP_MAX_MEMBERS}体選んでください。グループチャット、履歴、メンバーのセッションはそのまま保持されます。`}
+            {`メンバーを${GROUP_MIN_MEMBERS}〜${GROUP_MAX_MEMBERS}人選んでください。これまでの会話は残ります。`}
+            {choices.some((choice) => choice.lockReason === 'lead') ? '\nリーダーを外すには、先に詳細で別のリーダーを選んで保存してください。' : ''}
+            {choices.some((choice) => choice.lockReason === 'peer') ? '\n別の接続先のメンバーは変更できません。' : ''}
           </Text>
           {notice ? <View style={{ marginTop: 10 }}><FieldNote>{notice}</FieldNote></View> : null}
           {error ? <View style={{ marginTop: 10 }}><FieldNote alert>{error}</FieldNote></View> : null}
-          <ScrollView
-            accessibilityLabel="メンバー"
-            keyboardShouldPersistTaps="handled"
-            style={{ marginTop: 12, maxHeight: 300 }}
-          >
+          <View style={{ marginTop: 12 }}>
             {MemberFaceGrid({ theme, items, onToggle: toggleChoice })}
-          </ScrollView>
+          </View>
           {seatables === null ? (
             <View style={{ marginTop: 8 }}>
               <FieldNote>追加できるボットを確認できませんでした。</FieldNote>
@@ -289,26 +240,19 @@ export function useGroupMemberEditor({
               label="再読み込み"
               accessibilityLabel="再読み込み"
               icon="refresh-cw"
-              disabled={saving || reloading}
-              onPress={() => void reloadBusyRoom()}
+              disabled={!!pending}
+              onPress={() => void reload(false)}
               style={{ alignSelf: 'center' }}
             />
           ) : null}
           <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
-            <SecondaryButton label="キャンセル" disabled={saving || reloading} onPress={closeEditor} style={{ flex: 1 }} />
-            <PrimaryButton label="保存" accessibilityLabel="メンバーを保存" busy={saving} disabled={!canSave} onPress={() => void save()} style={{ flex: 1 }} />
+            <SecondaryButton label="キャンセル" disabled={!!pending} onPress={closeEditor} style={{ flex: 1 }} />
+            <PrimaryButton label="保存" accessibilityLabel="メンバーを保存" busy={pending === 'save'} disabled={!canSave} onPress={() => void save()} style={{ flex: 1 }} />
           </View>
-          <TextButton
-            label="選択をクリア"
-            accessibilityLabel="選択をクリア"
-            disabled={saving || reloading || !changed}
-            onPress={clearSelection}
-            style={{ alignSelf: 'center' }}
-          />
-        </View>
+        </ScrollView>
       ) : null}
     </BottomSheet>
   );
 
-  return { canEdit, canOpen, openEditor, sheet, open, saving };
+  return { canEdit, openEditor, sheet };
 }

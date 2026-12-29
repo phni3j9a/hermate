@@ -491,7 +491,7 @@ assert.equal(groupSubtitle(3), 'グループチャット · 3人');
   assert.equal(elements(tree).some((el) => el.type === 'TextButton' && el.props.label === 'メンバーを変更'), false);
 }
 
-// ---------------------------------------------------------------- GroupDetail: メンバーを変更 success, clear action, re-fetch, draft preserved
+// ---------------------------------------------------------------- GroupDetail: メンバーを変更 success, undo selection, re-fetch, draft preserved
 {
   resetCalls();
   const luna = { member_id: 'm1', profile: 'luna', handle: 'luna', display_name: 'ルナ', target: { kind: 'local', profile: 'luna' } };
@@ -538,10 +538,8 @@ assert.equal(groupSubtitle(3), 'グループチャット · 3人');
   tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
   assert.equal(elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === '整備').props.accessibilityState.checked, true);
 
-  // Clear action restores the saved roster and disables Save again.
-  const clear = elements(tree).find((el) => el.type === 'TextButton' && el.props.accessibilityLabel === '選択をクリア');
-  assert.ok(clear && clear.props.disabled === false);
-  clear.props.onPress();
+  // Undoing the change restores the saved roster and disables Save again.
+  elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === '整備').props.onPress();
   tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
   assert.equal(elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === '整備').props.accessibilityState.checked, false);
   assert.equal(elements(tree).find((el) => el.type === 'PrimaryButton' && el.props.accessibilityLabel === 'メンバーを保存').props.disabled, true);

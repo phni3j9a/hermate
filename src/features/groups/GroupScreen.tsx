@@ -66,8 +66,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     [picker, setPicker] = useState(false),
     [busy, setBusy] = useState(false),
     [failure, setFailure] = useState('');
-  const [destinationLost, setDestinationLost] = useState(false),
-    [destinationNotice, setDestinationNotice] = useState('');
+  const [destinationLost, setDestinationLost] = useState(false);
   const [discard, setDiscard] = useState<Extract<Action, { attempt: unknown }> | null>(null);
   const held = useRef({ key: '', id: '', uploads: [] as string[] });
   const { top } = useSafeAreaInsets(), foot = useDockFoot(), keyboard = useKeyboardHeight();
@@ -122,16 +121,12 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   useEffect(() => {
     if (!staleDestination) return;
     setTo('');
-    if (text.trim() || draft.items.length) {
-      setDestinationLost(true);
-      setDestinationNotice('選択していた宛先のメンバーがグループから外れました。宛先を選び直してから送信してください。');
-    }
-  }, [staleDestination, text, draft.items.length]);
+    if (text.trim() || draft.items.length || draft.preparing) setDestinationLost(true);
+  }, [staleDestination, text, draft.items.length, draft.preparing]);
   function chooseTarget(handle: string) {
     hapticSelection();
     setTo(handle);
     setDestinationLost(false);
-    setDestinationNotice('');
     setPicker(false);
   }
   const tagOf = useMemberTag();
@@ -380,10 +375,10 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
         <FlashNote note={note} />
-        {blocked || error || failure || destinationNotice ? (
+        {blocked || error || failure || destinationLost ? (
           <View style={{ paddingHorizontal: 16, gap: 4 }}>
             {blocked && <FieldNote>{rosterWarning}</FieldNote>}
-            {destinationNotice ? <FieldNote>{destinationNotice}</FieldNote> : null}
+            {destinationLost ? <FieldNote>選択していた宛先のメンバーがグループから外れました。宛先を選び直してから送信してください。</FieldNote> : null}
             {error || failure ? <FieldNote alert>{failure || error}</FieldNote> : null}
           </View>
         ) : null}

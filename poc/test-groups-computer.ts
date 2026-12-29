@@ -100,6 +100,11 @@ assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by defa
   assert.equal(changedItem.body, 'メンバーに 新人 を追加しました');
   assert.equal(timeline([{ ...changedEvent, payload: { previous_members: members, members: [] } }], members)[0].body,
     'メンバーから レン を外しました');
+  const removed = event(5, 'room.members_changed', { previous_members: members, members: [] });
+  const history = timeline([...events, removed], []);
+  assert.equal(history[1].label, 'レン');
+  assert.equal(history[2].body, 'レン が レン に依頼');
+  assert.deepEqual(pausedActions([...events, removed], 1), [], 'a roster change ends the old discussion');
   assert.deepEqual(pausedActions([...events, event(5, 'room.stop_requested', {})], 1), []);
   await api.create(' 仕事 ', members);
   const rid = last().params.room_id;

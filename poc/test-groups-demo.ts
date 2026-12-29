@@ -6,14 +6,6 @@ import { DemoBackend } from '../src/hermes/demo/backend';
 import { groupsApi } from '../src/hermes/groups/groups-api';
 import type { RoomMember } from '../src/hermes/vendor/gateway-contract.generated';
 
-const store = {
-  data: new Map<string, string>(),
-  async getItem(k: string) { return this.data.get(k) ?? null; },
-  async setItem(k: string, v: string) { this.data.set(k, v); },
-  async removeItem(k: string) { this.data.delete(k); },
-  async getAllKeys() { return [...this.data.keys()]; },
-  async multiRemove(keys: string[]) { keys.forEach((k) => this.data.delete(k)); },
-};
 const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} } });
 await client.startDemo(new DemoBackend());
 const api = groupsApi(client, 'default');
@@ -49,6 +41,7 @@ try {
   const state = await api.state(seeded.room_id);
   assert.equal(state.change_events, true);
   assert.equal(state.driver_status?.working, false);
+  assert.equal(state.driver_status?.running, false, 'the team overview must not mark an idle demo room as working');
   assert.equal(state.context?.routing, 'lead');
   assert.equal(state.context?.lead_member_id, 'default');
   const initialLog = await api.log(seeded.room_id, 0, 100);
@@ -107,6 +100,7 @@ try {
   assert.equal(sent.client_event_id, sent.event.event_id);
   const working = await api.state('demo-created');
   assert.equal(working.driver_status?.working, true);
+  assert.equal(working.driver_status?.running, true);
   const toDaily = [
     created.room.members[0],
     { member_id: 'daily-helper', profile: 'daily-helper', handle: 'daily-helper', display_name: 'おたより係', target: { kind: 'local', profile: 'daily-helper' } },
@@ -116,6 +110,7 @@ try {
   await api.stop(working.room);
   const idle = await api.state('demo-created');
   assert.equal(idle.driver_status?.working, false);
+  assert.equal(idle.driver_status?.running, false);
   const edited = await api.updateMembers(idle.room, toDaily, 'edit-busy');
   assert.equal(edited.room.revision, 2);
   assert.deepEqual(edited.room.members, toDaily);

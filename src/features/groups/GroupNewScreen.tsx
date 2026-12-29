@@ -1,5 +1,5 @@
 // D-GroupNew (#258): design/mock/js/daily.js PAGES.roomnew as a MockPage — the × close control, the large
-// heading with the 2–6 member explanation, the 3-column face grid (chosen cards ringed in ink), the fixed
+// heading with the 2–6 member explanation, the 3-column face grid (chosen cards ringed in ink), the
 // roster note, the group name and optional purpose, and the fixed bottom action whose label follows the
 // selection (あとN人選んでください / N人で作成). Existing seatable/capabilities filtering, test-profile guard,
 // purpose save fallback and navigation to the new room stay; the roster note follows gateway capability.
@@ -9,7 +9,6 @@ import { FieldNote, MockPage, Spinner, TextField } from '../../components';
 import { displayName } from '../../hermes/bots/bot-meta';
 import { useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
-import { getPrefs } from '../../storage/prefs-store';
 import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';

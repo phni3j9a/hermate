@@ -26,7 +26,6 @@ import type {
 import { memberName } from '../../hermes/groups/group-format';
 import { useProfiles } from '../../hermes/client-context';
 import { rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
-import { getPrefs } from '../../storage/prefs-store';
 import { homeLink } from '../../navigation/tabs';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
@@ -117,11 +116,9 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
   const dirty = !!state && (routed || draft.purpose !== (saved?.purpose ?? '') || draft.notes !== (saved?.notes ?? ''));
   // Re-read the room after a roster change; keep only context fields edited locally versus the previous saved
   // context, so unchanged fields pick up remote changes instead of saving stale values over them.
-  async function reloadRoom(): Promise<Room | null> {
-    const previousSaved = state?.context;
-    const previousDraft = draft;
+  async function reloadRoom(): Promise<Room> {
     const fresh = await api.state(id);
-    const merged = mergeReloadedContext(previousSaved, previousDraft, fresh.context, fresh.room.members);
+    const merged = mergeReloadedContext(saved, draft, fresh.context, fresh.room.members);
     setState(fresh);
     setDraft(merged.draft);
     setContextNotice(merged.leaderReset ? leaderReselectNotice : '');
