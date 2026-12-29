@@ -482,6 +482,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <PaperHeading>できること</PaperHeading>
           <CardRow paper first icon="tools" label="スキルとツール" value={typeof row.skill_count === 'number' ? `${row.skill_count}個` : undefined}
             onPress={() => navigation.navigate('Skills', { profile })} />
+          <CardRow paper icon="puzzle" label="プラグイン" onPress={() => navigation.navigate('Plugins', { profile })} />
           <CardRow paper icon="link" label="利用できる連携" value={connectors != null ? `${connectors}個` : undefined}
             onPress={() => navigation.navigate('Connectors')} />
           <CardRow paper icon="key-round" label="保管中のログイン" value={vaultCount != null ? `${vaultCount}件` : undefined}

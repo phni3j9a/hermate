@@ -43,6 +43,7 @@ import { HubHomeScreen } from '../features/hub/HubHomeScreen';
 import { useLockCovered } from '../features/lock/lock-store';
 import { MemoryEntryScreen } from '../features/memory/MemoryEntryScreen';
 import { MemoryScreen } from '../features/memory/MemoryScreen';
+import { PluginsScreen } from '../features/plugins/PluginsScreen';
 import { KanbanScreen } from '../features/kanban/KanbanScreen';
 import { NewTaskScreen } from '../features/kanban/NewTaskScreen';
 import { BoardManagementScreen } from '../features/kanban/BoardManagementScreen';
@@ -280,6 +281,7 @@ export function AppNavigator() {
             <Stack.Screen name="Orchestration" component={OrchestrationScreen} />
             {/* Wave 3 (Phase 2): each PR swaps its own lines for the real screens */}
             <Stack.Screen name="Connectors" component={ConnectorsScreen} />
+            <Stack.Screen name="Plugins" component={PluginsScreen} />
             <Stack.Screen name="Catalog" component={CatalogScreen} />
             <Stack.Screen name="AppDetail" component={AppDetailScreen} />
             <Stack.Screen name="McpAdd" component={McpAddScreen} />

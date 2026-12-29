@@ -78,6 +78,8 @@ export type RootStackParamList = {
   Push: undefined;
   // 2C-1 Connectors & MCP
   Connectors: undefined;
+  // Plugins (#292): without a profile the screen lets the user choose the Agent; BotDetail passes { profile } fixed.
+  Plugins: { profile?: string } | undefined;
   // category: open on one catalog category (the connectors page's section headers)
   Catalog: { profile?: string; category?: string } | undefined;
   AppDetail: { slug: string; profile?: string };
