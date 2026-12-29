@@ -1,5 +1,6 @@
-// bun poc/test-groups-roster.ts — the test-profile roster guard runs before and after groups.members.update,
-// and the legacy create guard keeps refusing a non-test roster.
+// bun poc/test-groups-roster.ts — the test-profile roster guard checks both the current and proposed rosters
+// before groups.members.update, and the response roster after the write; the legacy create guard keeps refusing
+// a non-test roster.
 import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 
@@ -39,9 +40,16 @@ const client = {
 };
 const api = groupsApi(client);
 
-// Refuses a non-test proposed roster before writing.
+// Refuses an unsafe current roster even when the proposed roster is safe: zero RPC calls.
 await assert.rejects(
-  api.updateMembers(room([testSeat, otherSeat]), [testSeat, otherSeat], 'event-before'),
+  api.updateMembers(room([testSeat, otherSeat]), [testSeat], 'event-current-unsafe'),
+  (error: unknown) => error instanceof GroupRosterError && error.message === rosterWarning,
+);
+assert.equal(writes, 0);
+
+// Refuses an unsafe proposed roster even when the current roster is safe: zero RPC calls.
+await assert.rejects(
+  api.updateMembers(room([testSeat]), [testSeat, otherSeat], 'event-proposed-unsafe'),
   (error: unknown) => error instanceof GroupRosterError && error.message === rosterWarning,
 );
 assert.equal(writes, 0);
@@ -49,7 +57,7 @@ assert.equal(writes, 0);
 // Refuses a response whose resulting roster left the test profile, after the write.
 response = { room: room([testSeat, otherSeat]) };
 await assert.rejects(
-  api.updateMembers(room([testSeat, otherSeat]), [testSeat], 'event-after'),
+  api.updateMembers(room([testSeat]), [testSeat], 'event-after'),
   (error: unknown) => error instanceof GroupRosterError && error.message === rosterWarning,
 );
 assert.equal(writes, 1);

@@ -40,12 +40,15 @@ import {
   useCrewRows,
   useGroups,
 } from './group-parts';
-import { applyRouting, groupSubtitle, groupSupportsMemberEdit, routingDiffers, routingOptions } from './group-view';
+import {
+  applyRouting, groupSubtitle, groupSupportsMemberEdit, mergeReloadedContext, routingDiffers, routingOptions,
+} from './group-view';
 import { useGroupMemberEditor } from './group-member-editor';
 
 /** Only a member seated from this gateway's own profile has a local BotDetail (a peer's profile name may collide). */
 const localProfile = (m: RoomMember) => (m.target == null || m.target.kind === 'local' ? m.profile || null : null);
 const NO_MEMBERS: RoomMember[] = [];
+const leaderReselectNotice = '選択していたリーダーがグループから外れたため、保存済みの回答者設定に戻しました。リーダーを選び直してください。';
 
 export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupDetail'>) {
   const { groupId: id, profile } = route.params,
@@ -59,7 +62,8 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
     [name, setName] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [load, setLoad] = useState(0);
+    [load, setLoad] = useState(0),
+    [contextNotice, setContextNotice] = useState('');
   useEffect(() => {
     let active = true;
     setError('');
@@ -111,21 +115,22 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
   const saved = state?.context;
   const routed = routingDiffers(saved, draft);
   const dirty = !!state && (routed || draft.purpose !== (saved?.purpose ?? '') || draft.notes !== (saved?.notes ?? ''));
-  // Re-read the room after a roster change; never discard context edits the person has not saved yet.
-  async function refreshRoom(): Promise<Room | null> {
-    const keepDraft = dirty;
+  // Re-read the room after a roster change; keep only context fields edited locally versus the previous saved
+  // context, so unchanged fields pick up remote changes instead of saving stale values over them.
+  async function reloadRoom(): Promise<Room | null> {
+    const previousSaved = state?.context;
+    const previousDraft = draft;
     const fresh = await api.state(id);
+    const merged = mergeReloadedContext(previousSaved, previousDraft, fresh.context, fresh.room.members);
     setState(fresh);
-    if (!keepDraft) setDraft(fresh.context ?? { purpose: '', notes: '' });
+    setDraft(merged.draft);
+    setContextNotice(merged.leaderReset ? leaderReselectNotice : '');
     return fresh.room;
   }
   async function membersSaved(updated: Room) {
-    const keepDraft = dirty;
     setState((previous) => (previous ? { ...previous, room: updated } : previous));
     try {
-      const fresh = await api.state(id);
-      setState(fresh);
-      if (!keepDraft) setDraft(fresh.context ?? { purpose: '', notes: '' });
+      await reloadRoom();
     } catch {
       // The accepted room from groups.members.update stays visible; the next read refreshes the rest.
     }
@@ -139,7 +144,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
     profiles,
     disabled: busy,
     onSaved: membersSaved,
-    onReload: refreshRoom,
+    onReload: reloadRoom,
   });
   const save = () => {
     if (!dirty || busy) return;
@@ -151,6 +156,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
       });
       setDraft(context);
       setState({ ...state!, context });
+      setContextNotice('');
     });
   };
   const rename = () => {
@@ -202,6 +208,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
         ) : (
           <>
             {error ? <View style={{ marginBottom: 12 }}><FieldNote alert>{error}</FieldNote></View> : null}
+            {contextNotice ? <View style={{ marginBottom: 12 }}><FieldNote>{contextNotice}</FieldNote></View> : null}
             <GroupSection first={!error}>メンバー</GroupSection>
             <View>
               {members.map((m, i) => {
@@ -248,7 +255,10 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
                   sub={o.hint}
                   checked={routeMode === o.value}
                   disabled={busy}
-                  onPress={() => setDraft((d) => applyRouting(d, o.value, members))}
+                  onPress={() => {
+                    setContextNotice('');
+                    setDraft((d) => applyRouting(d, o.value, members));
+                  }}
                 />
               ))}
             </View>
@@ -261,7 +271,10 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
                     value={leadId}
                     label="リーダー"
                     disabled={busy}
-                    onChange={(memberId) => setDraft((d) => applyRouting(d, 'lead', members, memberId))}
+                    onChange={(memberId) => {
+                      setContextNotice('');
+                      setDraft((d) => applyRouting(d, 'lead', members, memberId));
+                    }}
                   />
                 ) : (
                   <FieldNote>リーダーに選べるメンバーがいません。</FieldNote>

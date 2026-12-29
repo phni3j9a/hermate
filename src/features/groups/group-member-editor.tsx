@@ -16,6 +16,7 @@ import type {
 import type { ProfileRow } from '../../hermes/transport/client';
 import { fontStyle, useTheme } from '../../theme';
 import { uuid } from '../chat/logic/api';
+import { rosterBlocked } from '../../hermes/groups/groups-api';
 import { MemberFaceGrid } from './member-grid';
 import {
   GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, buildMemberChoices, buildUpdatedMembers, canEditGroupMembers,
@@ -64,10 +65,11 @@ export function useGroupMemberEditor({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [picked, setPicked] = useState<Map<string, { member: RoomMember; label: string }>>(() => new Map());
   const [saving, setSaving] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const intent = useRef<{ key: string; id: string } | null>(null);
-  const canEdit = canEditGroupMembers(room, capabilities);
+  const canEdit = canEditGroupMembers(room, capabilities, !!room && rosterBlocked(room.members));
   const canOpen = canEdit && !disabled;
 
   const bots = useMemo(
@@ -95,7 +97,8 @@ export function useGroupMemberEditor({
   const changed = JSON.stringify(members) !== JSON.stringify(original);
   const unavailable = unavailableSelectedMembers(choices, selected).length > 0;
   const roomBusy = groupRoomBusy(driver);
-  const canSave = open && !!base && canEditGroupMembers(base, capabilities) && !disabled && !saving && !roomBusy
+  const canSave = open && !!base && canEditGroupMembers(base, capabilities, rosterBlocked(base.members))
+    && !rosterBlocked(members) && !disabled && !saving && !reloading && !roomBusy
     && !unavailable && members.length >= GROUP_MIN_MEMBERS && members.length <= GROUP_MAX_MEMBERS && changed;
 
   function openEditor() {
@@ -111,7 +114,7 @@ export function useGroupMemberEditor({
   }
 
   function closeEditor() {
-    if (saving) return;
+    if (saving || reloading) return;
     setOpen(false);
     setBase(null);
     setSelected(new Set());
@@ -122,7 +125,7 @@ export function useGroupMemberEditor({
   }
 
   function toggleChoice(id: string) {
-    if (saving || roomBusy) return;
+    if (saving || reloading || roomBusy) return;
     const choice = choices.find((entry) => memberId(entry.member) === id);
     if (!choice || choice.locked || choice.conflict) return;
     const isSelected = selected.has(id);
@@ -141,12 +144,37 @@ export function useGroupMemberEditor({
   }
 
   function clearSelection() {
-    if (!base || saving) return;
+    if (!base || saving || reloading) return;
     setSelected(new Set(base.members.map(memberId).filter(Boolean)));
     setPicked(new Map());
     setError('');
     setNotice('');
     intent.current = null;
+  }
+
+  function adoptRoom(fresh: Room) {
+    const snapshot = snapshotRoom(fresh);
+    setBase(snapshot);
+    setSelected(new Set(snapshot.members.map(memberId).filter(Boolean)));
+    setPicked(new Map());
+    intent.current = null;
+  }
+
+  async function reloadBusyRoom() {
+    if (saving || reloading) return;
+    setReloading(true);
+    setError('');
+    setNotice('');
+    try {
+      const fresh = await onReload();
+      if (!fresh) throw new Error('missing room');
+      adoptRoom(fresh);
+      setNotice('最新の状態を読み込みました。メンバーを選び直してください。');
+    } catch {
+      setError('グループの内容を読み込めませんでした。通信を確認してもう一度お試しください。');
+    } finally {
+      setReloading(false);
+    }
   }
 
   async function save() {
@@ -175,11 +203,7 @@ export function useGroupMemberEditor({
         try {
           const fresh = await onReload();
           if (fresh) {
-            const snapshot = snapshotRoom(fresh);
-            setBase(snapshot);
-            setSelected(new Set(snapshot.members.map(memberId).filter(Boolean)));
-            setPicked(new Map());
-            intent.current = null;
+            adoptRoom(fresh);
             setError('');
             setNotice('グループの内容を読み込み直しました。メンバーを選び直してください。');
           } else {
@@ -204,7 +228,7 @@ export function useGroupMemberEditor({
     const note = choiceNote(choice);
     const label = choice.label || memberName(choice.member);
     const atLimit = !checked && members.length >= GROUP_MAX_MEMBERS;
-    const checkboxDisabled = saving || roomBusy || choice.locked || choice.conflict
+    const checkboxDisabled = saving || reloading || roomBusy || choice.locked || choice.conflict
       || (choice.unavailable ? false : atLimit);
     return {
       id,
@@ -260,14 +284,24 @@ export function useGroupMemberEditor({
               {statusText}
             </Text>
           </View>
+          {roomBusy ? (
+            <TextButton
+              label="再読み込み"
+              accessibilityLabel="再読み込み"
+              icon="refresh-cw"
+              disabled={saving || reloading}
+              onPress={() => void reloadBusyRoom()}
+              style={{ alignSelf: 'center' }}
+            />
+          ) : null}
           <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
-            <SecondaryButton label="キャンセル" disabled={saving} onPress={closeEditor} style={{ flex: 1 }} />
+            <SecondaryButton label="キャンセル" disabled={saving || reloading} onPress={closeEditor} style={{ flex: 1 }} />
             <PrimaryButton label="保存" accessibilityLabel="メンバーを保存" busy={saving} disabled={!canSave} onPress={() => void save()} style={{ flex: 1 }} />
           </View>
           <TextButton
             label="選択をクリア"
             accessibilityLabel="選択をクリア"
-            disabled={saving || !changed}
+            disabled={saving || reloading || !changed}
             onPress={clearSelection}
             style={{ alignSelf: 'center' }}
           />

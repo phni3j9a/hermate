@@ -977,4 +977,185 @@ assert.equal(groupSubtitle(3), 'グループチャット · 3人');
   draftText = '';
 }
 
+// ---------------------------------------------------------------- GroupDetail: reload merge keeps local fields only (fresh routing/notes win)
+{
+  resetCalls();
+  const luna = { member_id: 'm1', profile: 'luna', handle: 'luna', display_name: 'ルナ', target: { kind: 'local', profile: 'luna' } };
+  const letter = { member_id: 'm2', profile: 'letter', handle: 'letter', display_name: '広報', target: { kind: 'local', profile: 'letter' } };
+  const mech = { member_id: 'mech', profile: 'mech', handle: 'mech', display_name: '整備', target: { kind: 'local', profile: 'mech' } };
+  let detailState: any = {
+    room: { room_id: 'r1', name: '観測会準備室', members: [luna, letter], revision: 1, authority_gateway_id: 'gw', authority_epoch: 1, created_at: 1, updated_at: 1 },
+    context: { purpose: '元の目的', notes: '元のメモ', routing: 'everyone', lead_member_id: '' },
+    driver_status: { running: false, working: false, blocked: false, counts: {}, pending_actions: [], routing_modes: ['everyone', 'lead'], peer_routes: [] },
+  };
+  readImpl = (method) => method === 'groups.capabilities'
+    ? { driver: true, methods: ['groups.members.update'], authority_gateway_id: 'gw', seatable_profiles: ['luna', 'mech'] }
+    : detailState;
+  writeImpl = (method, params) => {
+    if (method === 'groups.members.update') {
+      const room = { ...detailState.room, members: params.members, revision: detailState.room.revision + 1 };
+      // Another client also changed the saved context while this roster edit was in flight.
+      detailState = {
+        ...detailState, room,
+        context: { purpose: '別画面の目的', notes: '別画面のメモ', routing: 'lead', lead_member_id: 'm2' },
+      };
+      return { room };
+    }
+    if (method === 'groups.context') {
+      const context = {
+        purpose: params.purpose, notes: params.notes,
+        routing: params.routing ?? detailState.context.routing,
+        lead_member_id: params.routing !== undefined ? (params.lead_member_id ?? '') : detailState.context.lead_member_id,
+      };
+      detailState = { ...detailState, context };
+      return { context };
+    }
+    throw Error(`unexpected ${method}`);
+  };
+  mount();
+  GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any);
+  await settle();
+  let tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  elements(tree).find((el) => el.type === 'TextField' && el.props.label === '目的').props.onChangeText('ローカル目的');
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  elements(tree).find((el) => el.type === 'TextButton' && el.props.label === 'メンバーを変更').props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === '整備').props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  elements(tree).find((el) => el.type === 'PrimaryButton' && el.props.accessibilityLabel === 'メンバーを保存').props.onPress();
+  await settleMore();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  assert.equal(elements(tree).find((el) => el.type === 'TextField' && el.props.label === '目的').props.value, 'ローカル目的');
+  assert.equal(elements(tree).find((el) => el.type === 'AreaField' && el.props.label === '共有メモ').props.value, '別画面のメモ', 'untouched notes pick up the remote value');
+  const radios = elements(tree).filter((el) => el.type === RadioRow);
+  assert.equal(radios.find((el) => el.props.title === 'リーダーが選択').props.checked, true, 'untouched routing picks up the remote value');
+  assert.equal(findType(tree, 'CrewPicker').props.value, 'm2');
+
+  findType(tree, 'MockPage').props.act.onPress();
+  await settleMore();
+  const contextWrite = writeCalls.find((call) => call.method === 'groups.context');
+  assert.ok(contextWrite);
+  assert.equal(contextWrite.params.purpose, 'ローカル目的');
+  assert.equal(contextWrite.params.notes, '別画面のメモ');
+  assert.equal(contextWrite.params.routing, undefined, 'stale routing is never sent over the remote routing');
+  assert.equal(contextWrite.params.lead_member_id, undefined);
+}
+
+// ---------------------------------------------------------------- GroupDetail: removed unsaved leader restores saved routing + guidance
+{
+  resetCalls();
+  const luna = { member_id: 'm1', profile: 'luna', handle: 'luna', display_name: 'ルナ', target: { kind: 'local', profile: 'luna' } };
+  const letter = { member_id: 'm2', profile: 'letter', handle: 'letter', display_name: '広報', target: { kind: 'local', profile: 'letter' } };
+  const mech = { member_id: 'm3', profile: 'mech', handle: 'mech', display_name: '整備', target: { kind: 'local', profile: 'mech' } };
+  let detailState: any = {
+    room: { room_id: 'r1', name: '観測会準備室', members: [luna, letter, mech], revision: 1, authority_gateway_id: 'gw', authority_epoch: 1, created_at: 1, updated_at: 1 },
+    context: { purpose: '', notes: '', routing: 'everyone', lead_member_id: '' },
+    driver_status: { running: false, working: false, blocked: false, counts: {}, pending_actions: [], routing_modes: ['everyone', 'lead'], peer_routes: [] },
+  };
+  readImpl = (method) => method === 'groups.capabilities'
+    ? { driver: true, methods: ['groups.members.update'], authority_gateway_id: 'gw', seatable_profiles: ['luna', 'letter', 'mech'] }
+    : detailState;
+  writeImpl = (method, params) => {
+    if (method !== 'groups.members.update') throw Error(`unexpected ${method}`);
+    const room = { ...detailState.room, members: params.members, revision: detailState.room.revision + 1 };
+    detailState = {
+      ...detailState, room,
+      context: { purpose: '', notes: '', routing: 'lead', lead_member_id: 'm2' },
+    };
+    return { room };
+  };
+  mount();
+  GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any);
+  await settle();
+  let tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  elements(tree).find((el) => el.type === RadioRow && el.props.title === 'リーダーが選択').props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  assert.equal(findType(tree, 'CrewPicker').props.value, 'm1');
+  elements(tree).find((el) => el.type === 'TextButton' && el.props.label === 'メンバーを変更').props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === 'ルナ').props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  elements(tree).find((el) => el.type === 'PrimaryButton' && el.props.accessibilityLabel === 'メンバーを保存').props.onPress();
+  await settleMore();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  assert.equal(elements(tree).find((el) => el.type === 'BottomSheet' && el.props.title === 'メンバーを変更').props.visible, false);
+  assert.ok(textList(tree).some((text) => text.includes('リーダーを選び直してください')), 'removed unsaved leader shows reselect guidance');
+  const radios = elements(tree).filter((el) => el.type === RadioRow);
+  assert.equal(radios.find((el) => el.props.title === 'リーダーが選択').props.checked, true, 'saved lead routing stays');
+  assert.equal(findType(tree, 'CrewPicker').props.value, 'm2', 'latest saved leader is restored, not the removed one');
+  assert.equal(findType(tree, 'MockPage').props.act.disabled, true, 'restored draft has no stale local routing change');
+}
+
+// ---------------------------------------------------------------- GroupDetail editor: manual 再読み込み while busy recovers after error
+{
+  resetCalls();
+  const luna = { member_id: 'm1', profile: 'luna', handle: 'luna', display_name: 'ルナ', target: { kind: 'local', profile: 'luna' } };
+  const letter = { member_id: 'm2', profile: 'letter', handle: 'letter', display_name: '広報', target: { kind: 'local', profile: 'letter' } };
+  const mech = { member_id: 'mech', profile: 'mech', handle: 'mech', display_name: '整備', target: { kind: 'local', profile: 'mech' } };
+  let detailState: any = {
+    room: { room_id: 'r1', name: '観測会準備室', members: [luna, letter], revision: 1, authority_gateway_id: 'gw', authority_epoch: 1, created_at: 1, updated_at: 1 },
+    context: { purpose: '', notes: '', routing: 'everyone', lead_member_id: '' },
+    driver_status: { running: true, working: true, blocked: false, counts: {}, pending_actions: [], routing_modes: ['everyone', 'lead'], peer_routes: [] },
+  };
+  let failState = false;
+  readImpl = (method) => {
+    if (method === 'groups.capabilities') {
+      return { driver: true, methods: ['groups.members.update'], authority_gateway_id: 'gw', seatable_profiles: ['luna', 'letter', 'mech'] };
+    }
+    assert.equal(method, 'groups.state');
+    if (failState) throw Error('offline');
+    return detailState;
+  };
+  writeImpl = (method, params) => {
+    if (method !== 'groups.members.update') throw Error(`unexpected ${method}`);
+    const room = { ...detailState.room, members: params.members, revision: detailState.room.revision + 1 };
+    detailState = { ...detailState, room };
+    return { room };
+  };
+  mount();
+  GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any);
+  await settle();
+  let tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  elements(tree).find((el) => el.type === 'TextButton' && el.props.label === 'メンバーを変更').props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  assert.equal(elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === '整備').props.accessibilityState.disabled, true);
+  let reload = elements(tree).find((el) => el.type === 'TextButton' && el.props.accessibilityLabel === '再読み込み');
+  assert.ok(reload && reload.props.disabled === false, 'busy editor offers manual 再読み込み');
+
+  failState = true;
+  reload.props.onPress();
+  await settleMore();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  assert.match(String(elements(tree).find((el) => el.type === 'FieldNote' && el.props.alert === true).props.children), /読み込めませんでした/);
+  assert.equal(elements(tree).find((el) => el.type === 'BottomSheet' && el.props.title === 'メンバーを変更').props.visible, true, 'sheet stays open after reload error');
+  reload = elements(tree).find((el) => el.type === 'TextButton' && el.props.accessibilityLabel === '再読み込み');
+  assert.equal(reload.props.disabled, false, 'reload can be retried after an error');
+
+  // The background work finished and another client changed the roster/revision meanwhile.
+  failState = false;
+  detailState = {
+    ...detailState,
+    room: { ...detailState.room, members: [luna, mech], revision: 2 },
+    driver_status: { ...detailState.driver_status, running: false, working: false },
+  };
+  reload.props.onPress();
+  await settleMore();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  assert.equal(elements(tree).some((el) => el.type === 'FieldNote' && el.props.alert === true), false, 'error clears after successful reload');
+  assert.ok(textList(tree).some((text) => text.includes('最新の状態を読み込みました')));
+  const freshChecks = elements(tree).filter((el) => el.type === 'Tap' && el.props.accessibilityRole === 'checkbox');
+  assert.deepEqual(freshChecks.map((el) => [el.props.accessibilityLabel, el.props.accessibilityState.checked, el.props.accessibilityState.disabled]),
+    [['ルナ', true, false], ['整備', true, false], ['広報', false, false]], 'fresh roster/choices are enabled after work completes');
+  elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === '広報').props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  elements(tree).find((el) => el.type === 'PrimaryButton' && el.props.accessibilityLabel === 'メンバーを保存').props.onPress();
+  await settleMore();
+  const updates = writeCalls.filter((call) => call.method === 'groups.members.update');
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].params.expected_revision, 2, 'save uses the freshly reloaded revision');
+  assert.deepEqual(updates[0].params.members, [luna, mech, {
+    member_id: 'letter', profile: 'letter', handle: 'letter', display_name: '広報', target: { kind: 'local', profile: 'letter' },
+  }]);
+}
+
 console.log('test-group-pages: GroupNew / GroupDetail / GroupScreen mock pages passed');

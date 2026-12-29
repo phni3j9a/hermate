@@ -70,6 +70,7 @@ export function groupsApi(client: Pick<HermesClient, 'readRpc' | 'writeRpc'>, pr
     },
     /** Full replacement roster; pass the same eventId when retrying the same edit. */
     async updateMembers(room: Room, members: RoomMember[], eventId = uuid()): Promise<GroupsRenameResult> {
+      checkRoster(room.members);
       checkRoster(members);
       const params: Omit<GroupsMembersUpdateParams, 'profile'> = {
         room_id: room.room_id, event_id: eventId, expected_revision: room.revision, members,

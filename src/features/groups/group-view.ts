@@ -160,12 +160,13 @@ export function groupSupportsMemberEdit(
     && capabilities.methods.includes('groups.members.update');
 }
 
-/** The gateway must advertise the edit AND own this exact room revision. */
+/** The gateway must advertise the edit AND own this exact room revision; a blocked roster never edits. */
 export function canEditGroupMembers(
   room?: Pick<Room, 'revision' | 'authority_gateway_id'> | null,
   capabilities?: Pick<GroupsCapabilitiesResult, 'driver' | 'methods' | 'authority_gateway_id'> | null,
+  rosterBlocked = false,
 ): boolean {
-  if (!room || !groupSupportsMemberEdit(capabilities)) return false;
+  if (rosterBlocked || !room || !groupSupportsMemberEdit(capabilities)) return false;
   if (typeof room.revision !== 'number' || !Number.isInteger(room.revision) || room.revision < 0) return false;
   const gateway = typeof room.authority_gateway_id === 'string' ? room.authority_gateway_id : '';
   return !!gateway && capabilities?.authority_gateway_id === gateway;
@@ -191,6 +192,38 @@ export function groupRoomBusy(driver?: Pick<RoomDriverStatus, 'working' | 'pendi
   return Object.entries(driver.counts ?? {}).some(
     ([status, count]) => typeof count === 'number' && count > 0 && !['settled', 'cancelled', 'failed'].includes(status),
   );
+}
+
+/**
+ * Merge a re-read context with local unsaved edits: only fields changed from the previous saved context
+ * survive, so unchanged fields pick up remote updates. A locally picked leader removed from the fresh roster
+ * falls back to the freshly saved routing pair.
+ */
+export function mergeReloadedContext(
+  previousSaved: RoomContext | null | undefined,
+  draft: RoomContext,
+  freshSaved: RoomContext | null | undefined,
+  freshMembers: readonly RoomMember[],
+): { draft: RoomContext; leaderReset: boolean } {
+  const previous = previousSaved ?? { purpose: '', notes: '' };
+  const fresh = freshSaved ?? { purpose: '', notes: '' };
+  const next: RoomContext = {
+    ...fresh,
+    purpose: draft.purpose !== (previous.purpose ?? '') ? draft.purpose : (fresh.purpose ?? ''),
+    notes: draft.notes !== (previous.notes ?? '') ? draft.notes : (fresh.notes ?? ''),
+  };
+  if (routingDiffers(previous, draft)) {
+    const leaderReset = draft.routing === 'lead' && !!draft.lead_member_id
+      && !freshMembers.some((member) => member.member_id === draft.lead_member_id);
+    if (!leaderReset) {
+      if (draft.routing === undefined) delete next.routing;
+      else next.routing = draft.routing;
+      if (draft.lead_member_id === undefined) delete next.lead_member_id;
+      else next.lead_member_id = draft.lead_member_id;
+    }
+    return { draft: next, leaderReset };
+  }
+  return { draft: next, leaderReset: false };
 }
 
 /** A new member row from a local Bot, using only the exact wire descriptor fields. */

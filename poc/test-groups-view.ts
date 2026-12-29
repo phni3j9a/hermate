@@ -6,8 +6,8 @@ import {
   GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, MENTION_ALL, ROUTE_COPY,
   actionCardCopy, applyRouting, buildMemberChoices, buildUpdatedMembers, canCreateGroup, canEditGroupMembers,
   groupRoomBusy, groupSeatableProfiles, groupSubtitle, groupSupportsMemberEdit, leaderCandidates, memberDescriptor,
-  memberHandle, mentionPrefix, payloadMember, recipientTargets, resolveLeaderId, routingDiffers, routingOptions,
-  routingSummary, toggleGroupMember, unavailableSelectedMembers,
+  memberHandle, mentionPrefix, mergeReloadedContext, payloadMember, recipientTargets, resolveLeaderId, routingDiffers,
+  routingOptions, routingSummary, toggleGroupMember, unavailableSelectedMembers,
 } from '../src/features/groups/group-view';
 import { groupErrorReason, groupMemberEditError, membersChangedText } from '../src/hermes/groups/group-format';
 
@@ -137,6 +137,34 @@ assert.equal(canEditGroupMembers({ ...editableRoom, authority_gateway_id: '' }, 
 assert.equal(canEditGroupMembers(editableRoom, caps({ driver: false })), false);
 assert.equal(canEditGroupMembers(editableRoom, caps({ methods: ['groups.rename'] })), false);
 assert.equal(canEditGroupMembers(editableRoom, null), false);
+assert.equal(canEditGroupMembers(editableRoom, caps(), true), false, 'blocked roster never allows editing');
+
+// Reload merge keeps only fields edited locally; untouched routing/notes pick up remote changes.
+assert.deepEqual(mergeReloadedContext(
+  { purpose: '旧目的', notes: '旧メモ', routing: 'everyone', lead_member_id: '' },
+  { purpose: 'ローカル目的', notes: '旧メモ', routing: 'everyone', lead_member_id: '' },
+  { purpose: 'リモート目的', notes: 'リモートメモ', routing: 'lead', lead_member_id: 'm2' },
+  members,
+), {
+  draft: { purpose: 'ローカル目的', notes: 'リモートメモ', routing: 'lead', lead_member_id: 'm2' }, leaderReset: false,
+});
+assert.deepEqual(mergeReloadedContext(
+  { purpose: '旧目的', notes: '旧メモ', routing: 'everyone', lead_member_id: '' },
+  { purpose: '旧目的', notes: 'ローカルメモ', routing: 'lead', lead_member_id: 'm1' },
+  { purpose: 'リモート目的', notes: 'リモートメモ', routing: 'everyone', lead_member_id: '' },
+  members,
+), {
+  draft: { purpose: 'リモート目的', notes: 'ローカルメモ', routing: 'lead', lead_member_id: 'm1' }, leaderReset: false,
+});
+// A locally picked leader removed from the fresh roster restores the latest saved routing and flags reselect.
+assert.deepEqual(mergeReloadedContext(
+  { purpose: '旧目的', notes: '', routing: 'everyone', lead_member_id: '' },
+  { purpose: 'ローカル目的', notes: '', routing: 'lead', lead_member_id: 'm1' },
+  { purpose: 'リモート目的', notes: '', routing: 'lead', lead_member_id: 'm2' },
+  members.filter((member) => member.member_id !== 'm1'),
+), {
+  draft: { purpose: 'ローカル目的', notes: '', routing: 'lead', lead_member_id: 'm2' }, leaderReset: true,
+});
 
 // Missing/invalid seatable_profiles never fail open to every Bot.
 assert.deepEqual(groupSeatableProfiles(caps()), ['luna', 'letter', 'mech']);
