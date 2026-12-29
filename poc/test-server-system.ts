@@ -105,7 +105,7 @@ eq(serverSystemSupport(statusOf({ version: 'nanohermes-v1' })).writable, false);
 eq(serverSystemSupport(statusOf({ can_update_hermes: false })).updateWritable, false);
 const check = checkOf();
 for (const [s, c, expected] of [
-  [status, check, true], [statusOf({ can_update_hermes: false }), check, false], [old, check, false],
+  [status, check, true], [status, checkOf({ behind: undefined }), true], [status, checkOf({ behind: 0 }), false], [statusOf({ can_update_hermes: false }), check, false], [old, check, false],
   [status, checkOf({ update_available: false }), false], [status, checkOf({ can_apply: false }), false], [status, checkOf({ behind: null }), false],
 ] as const) eq(canApplyUpdate(s, c), expected);
 for (const [c, state] of [
@@ -138,12 +138,12 @@ for (const over of [
   { gateway_heartbeat_stale_s: 12 }, { gateway_updated_at: null },
 ]) eq(gatewayRecovered(recovered(over), BASE), false, JSON.stringify(over));
 eq(gatewayRecovered(recovered(), null), true);
-eq(evaluateGatewayRestart(gwAction(), recovered(), BASE), 'running');
-eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered({ gateway_state: 'starting' }), BASE), 'recovering');
-eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered({ gateway_updated_at: BASE }), BASE), 'recovering');
-eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered(), BASE), 'succeeded');
-eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 1 }), recovered(), BASE), 'failed');
-eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: null }), recovered(), BASE), 'unconfirmed');
+eq(evaluateGatewayRestart(gwAction(), recovered(), BASE, 77), 'running');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered({ gateway_state: 'starting' }), BASE, 77), 'recovering');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered({ gateway_updated_at: BASE }), BASE, 77), 'recovering');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered(), BASE, 77), 'succeeded');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 1 }), recovered(), BASE, 77), 'failed');
+eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: null }), recovered(), BASE, 77), 'unconfirmed');
 // Same-pid requirement: a different pid is never attributed to this attempt; missing pid is unconfirmed.
 eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0 }), recovered(), BASE, 77), 'succeeded');
 eq(evaluateGatewayRestart(gwAction({ running: false, exit_code: 0, pid: 99 }), recovered(), BASE, 77), 'recovering');
@@ -166,7 +166,7 @@ match(updateTrackingView(snapOf('partial', { receipt: summaryOf(ID, { followups:
 eq(updateTrackingView(snapOf('unconfirmed', { active: false, error: new SystemApiError('理由', 'request') })).detail, '理由');
 eq(gatewayTrackingView(gwSnapOf('succeeded', { active: false })).title, 'Gateway が復帰しました');
 match(gatewayTrackingView(gwSnapOf('recovering', { status: gwAction({ running: false, exit_code: 0 }) })).detail ?? '', /復帰を待っています/);
-match(gatewayTrackingView(gwSnapOf('unconfirmed', { recovered: true, active: false })).detail ?? '', /復帰しましたが/);
+match(gatewayTrackingView(gwSnapOf('unconfirmed', { recovered: true, active: false })).detail ?? '', /稼働中ですが/);
 match(gatewayTrackingView(gwSnapOf('unconfirmed', {
   active: false, recovered: false, error: new SystemApiError('Gateway の復帰を 60 秒待ちましたが確認できませんでした（Gateway は停止しています）。', 'request'),
 })).detail ?? '', /60 秒.*停止/);
@@ -661,7 +661,7 @@ eq(gatewayTrackingView(gwSnapOf('unconfirmed', { active: false })).title, 'Gatew
   try {
     for (const [systemOver, reason] of [
       [{ gateway_running: false, gateway_state: 'stopped' }, /停止/],
-      [{ gateway_updated_at: undefined }, /再起動時刻/],
+      [{ gateway_updated_at: undefined }, /状態更新時刻/],
       [{ gateway_updated_at: BASE }, /更新されていません/],
     ] as const) {
       now = 1_700_000_000_000;
@@ -1067,8 +1067,8 @@ async function demoApi(scenario?: DemoSystemScenario) {
     assert.ok(text.includes('実行中'));
     assert.ok(text.includes('multiplex'));
     assert.ok(text.some((s) => s.includes('default、research-bot、daily-helper')), 'shared profiles shown');
-    assert.ok(text.includes('アクティブなプロファイル'));
-    assert.ok(text.includes('現在のプロファイル'));
+    assert.ok(text.includes('CLI の既定'));
+    assert.ok(text.includes('Dashboard の現在'));
     assert.ok(text.includes('デモモード'));
     assert.ok(text.some((s) => s.includes('v1.1.2 → v1.1.3')), 'update summary');
     assert.ok(text.some((s) => s.includes('取り込まれる変更: 2 件')));

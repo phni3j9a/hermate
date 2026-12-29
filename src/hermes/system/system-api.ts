@@ -108,13 +108,15 @@ export function serverSystemSupport(status: ServerSystemStatus | null | undefine
 }
 export type UpdateCheckState = 'available' | 'rollback' | 'up-to-date' | 'held' | 'not-applicable' | 'unreachable' | 'unknown';
 export function updateCheckState(check: UpdateCheck): UpdateCheckState {
-  if (check.behind === null || check.behind === undefined) return check.can_apply === false ? 'not-applicable' : 'unreachable';
+  if (check.can_apply === false) return 'not-applicable';
+  if (check.behind === null) return 'unreachable';
   if (check.behind === 0) return check.held ? 'held' : 'up-to-date';
   if (check.update_available === true && check.can_apply === true) return check.rollback_to ? 'rollback' : 'available';
-  return check.can_apply === false ? 'not-applicable' : 'unknown';
+  return 'unknown';
 }
 const checkAllowsUpdate = (check: UpdateCheck | null | undefined): boolean =>
-  !!check && check.update_available === true && check.can_apply === true && typeof check.behind === 'number';
+  !!check && check.update_available === true && check.can_apply === true
+  && (check.behind === undefined || (typeof check.behind === 'number' && check.behind !== 0));
 /** The only gate for offering/running an update. */
 export function canApplyUpdate(status: ServerSystemStatus | null | undefined, check: UpdateCheck | null | undefined): boolean {
   return serverSystemSupport(status).updateWritable && checkAllowsUpdate(check);
@@ -221,7 +223,7 @@ export function gatewayRecovered(status: ServerSystemStatus | null | undefined, 
 export const GATEWAY_RECOVERY_TIMEOUT_MS = 60_000;
 
 const gatewayPidOf = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? value : null;
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
 
 export type GatewayRestartPhase =
   | 'idle' | 'starting' | 'running' | 'recovering' | 'disconnected'
@@ -236,12 +238,13 @@ export function evaluateGatewayRestart(
   actionStatus: Pick<GatewayRestartStatus, 'running' | 'exit_code' | 'pid'> | null | undefined,
   systemStatus: ServerSystemStatus | null | undefined,
   baselineUpdatedAt: string | null,
-  expectedPid?: number | null,
+  expectedPid: number | null,
 ): GatewayRestartPhase {
   if (!actionStatus) return 'unconfirmed';
   if (actionStatus.running === true) return 'running';
+  if (actionStatus.running !== false) return 'unconfirmed';
   const actionPid = gatewayPidOf(actionStatus.pid);
-  const expected = expectedPid === undefined ? actionPid : gatewayPidOf(expectedPid);
+  const expected = gatewayPidOf(expectedPid);
   if (expected === null || actionPid === null) return 'unconfirmed';
   if (expected !== actionPid) return 'recovering';
   const recovered = gatewayRecovered(systemStatus, baselineUpdatedAt);
@@ -278,8 +281,8 @@ function gatewayRecoveryTimeoutReason(systemStatus: ServerSystemStatus | null, b
     return `${prefix}（ハートビートが ${systemStatus.gateway_heartbeat_stale_s} 秒更新されていません）。`;
   }
   const updated = systemStatus.gateway_updated_at;
-  if (typeof updated !== 'string' || !updated.trim()) return `${prefix}（Gateway の再起動時刻を取得できません）。`;
-  if (updated === baselineUpdatedAt) return `${prefix}（Gateway の再起動時刻が更新されていません）。`;
+  if (typeof updated !== 'string' || !updated.trim()) return `${prefix}（Gateway の状態更新時刻を取得できません）。`;
+  if (updated === baselineUpdatedAt) return `${prefix}（Gateway の状態更新時刻が更新されていません）。`;
   return `${prefix}。`;
 }
 
@@ -304,11 +307,10 @@ export function gatewayRestartConfirmation(status: ServerSystemStatus | null, ac
       ? `実行中のセッション: ${sessions ?? '不明'} 件 / アクティブなエージェント: ${agents ?? '不明'} 件`
       : '実行中の件数は確認できませんでした。',
     work !== null && work > 0 ? `実行中の作業: ${work} 件` : null,
-    shared ? `共有プロファイル: ${shared}。これらすべての Gateway が再起動されます。`
+    shared ? `共有プロファイル: ${shared}。すべてに影響します。`
       : status?.gateway_mode === 'multiplex' ? '共有 Gateway を再起動します。' : 'この接続先の Gateway を再起動します。',
     status?.gateway_heartbeat_stale_s != null ? `Gateway のハートビートが ${status.gateway_heartbeat_stale_s} 秒更新されていません。` : null,
-    '再起動は --interrupt で実行されるため、実行中の会話や処理は中断されることがあります。',
-    '再起動中は一時的に接続が切れることがあります。復帰を確認するまで完了とは表示しません。',
+    'Gateway を --interrupt で再起動します。会話や処理が中断され、一時的に接続が切れることがあります。',
   ].filter(Boolean);
   return { title: 'Gateway を再起動しますか？', body: lines.join('\n'), confirmLabel: '再起動' };
 }
@@ -322,17 +324,15 @@ export function updateConfirmation(
   const shared = sharedProfilesText(status);
   const current = check?.current_version ?? '不明';
   const target = check ? check.rollback_to ?? check.source_version : null;
-  const note = typeof check?.message === 'string' ? check.message.trim() : '';
   const lines = [
     check ? `現在のバージョン: ${current}${target ? ` / 更新後: ${target}` : ''}` : '更新内容を確認できませんでした。',
     check?.rollback_to ? `このビルドは配布版より新しいため、更新すると ${check.rollback_to} に戻ります。` : null,
-    check?.commits?.length ? `取り込まれる変更: ${check.commits.length} 件` : null,
-    note,
+    check?.behind && check.behind > 0 ? `取り込まれる変更: ${check.behind} 件` : null,
     work === null ? '実行中の作業: 確認できません（更新は作業の完了を待つ場合があります）。'
       : work > 0 ? `実行中の作業: ${work} 件。これらが完了するまで更新は待機します。` : '実行中の作業はありません。',
-    shared ? `共有プロファイル: ${shared}。更新に伴い Gateway も再起動されます。` : null,
-    '強制オプションは使いません。更新中は Dashboard / Gateway が再起動され、一時的に接続が切れることがあります。',
-    '接続が切れても、同じ操作 ID の完了記録（receipt）で結果を確認するまで完了とは表示しません。',
+    shared ? `共有プロファイル: ${shared}。` : null,
+    '強制オプションは使いません。更新時の再起動で作業が中断され、一時的に接続が切れることがあります。',
+    '再接続後に完了記録（receipt）を確認します。',
   ].filter(Boolean);
   return { title: 'Hermes を更新しますか？', body: lines.join('\n'), confirmLabel: '更新' };
 }
@@ -363,7 +363,7 @@ export function isUpdateTrackingActive(phase: UpdatePhase): boolean {
 }
 
 const lastLine = (status: UpdateStatus | GatewayRestartStatus | null): string | null =>
-  Array.isArray(status?.lines) && status.lines.length ? status.lines[status.lines.length - 1] ?? null : null;
+  Array.isArray(status?.lines) ? nonEmpty(status.lines.at(-1)) : null;
 
 export function updateTrackingView(snapshot: UpdateSnapshot): SystemView {
   switch (snapshot.phase) {
@@ -384,7 +384,8 @@ export function updateTrackingView(snapshot: UpdateSnapshot): SystemView {
     case 'unknown': return { title: '更新を開始したか確認しています', detail: snapshot.error?.message ?? null, tone: 'warn' };
     case 'succeeded': return { title: '更新が完了しました', detail: snapshot.receipt?.post_version ? `バージョン ${snapshot.receipt.post_version}` : null, tone: 'ok' };
     case 'partial': {
-      const owed = (snapshot.receipt?.followups ?? []).map((item) => item.step).filter(Boolean).join('、');
+      const followups = snapshot.receipt?.followups;
+      const owed = Array.isArray(followups) ? followups.map((item) => nonEmpty(item?.step)).filter(Boolean).join('、') : '';
       return { title: '更新は適用されましたが、追加の対応が必要です', detail: owed || snapshot.error?.message || null, tone: 'warn' };
     }
     case 'failed': return { title: '更新に失敗しました', detail: snapshot.status?.exit_code != null ? `終了コード ${snapshot.status.exit_code}` : snapshot.error?.message ?? null, tone: 'error' };
@@ -418,7 +419,7 @@ export function gatewayTrackingView(snapshot: GatewaySnapshot): SystemView {
     case 'recovering':
       return {
         title: 'Gateway の復帰を確認しています',
-        detail: snapshot.status?.exit_code === 0 ? '再起動コマンドは完了しました。Gateway の復帰を待っています。' : '再起動の結果を確認しています。',
+        detail: snapshot.pid != null && snapshot.status?.pid === snapshot.pid && snapshot.status.exit_code === 0 ? '再起動コマンドは完了しました。Gateway の復帰を待っています。' : '再起動の結果を確認しています。',
         tone: 'busy',
       };
     case 'disconnected': return { title: '接続が一時的に切れました', detail: '状態を自動で再確認しています。', tone: 'warn' };
@@ -428,9 +429,9 @@ export function gatewayTrackingView(snapshot: GatewaySnapshot): SystemView {
     case 'unconfirmed':
       return {
         title: 'Gateway の再起動結果を確認できません',
-        detail: snapshot.recovered
-          ? 'Gateway は復帰しましたが、再起動コマンドの結果を確認できませんでした。'
-          : snapshot.error?.message ?? '再起動コマンドの結果を確認できませんでした。',
+        detail: snapshot.error?.message ?? (snapshot.recovered
+          ? 'Gateway は稼働中ですが、再起動コマンドの結果を確認できませんでした。'
+          : '再起動コマンドの結果を確認できませんでした。'),
         tone: 'warn',
       };
   }
@@ -803,7 +804,7 @@ export function createSystemApi(client: SystemClient): SystemApi {
 
   const recheckGatewayTracking = async (): Promise<GatewaySnapshot> => {
     const { update: u, gateway: g } = state();
-    if (g.phase !== 'unconfirmed') return gatewaySnapshot(u, g);
+    if (g.phase !== 'unconfirmed' || isUpdateTrackingActive(u.phase)) return gatewaySnapshot(u, g);
     return pollGateway();
   };
 

@@ -258,7 +258,7 @@ function SectionCard({ icon, title, badge, children }: {
 }) {
   const { theme } = useTheme();
   return (
-    <View style={{ marginTop: 14, borderRadius: 24, backgroundColor: theme.fill, paddingHorizontal: 16, paddingVertical: 15 }}>
+    <View style={{ marginTop: 14, borderRadius: 24, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.line, paddingHorizontal: 16, paddingVertical: 15 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <AppIcon name={icon} size={20} strokeWidth={2} color={theme.fg} />
@@ -279,7 +279,7 @@ function TrackingPanel({ view }: { view: SystemView }) {
         : view.tone === 'error' ? 'error' : 'idle';
   return (
     <View accessibilityLiveRegion="polite"
-      style={{ marginTop: 12, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 18, backgroundColor: theme.surface, gap: 4 }}>
+      style={{ marginTop: 12, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 18, backgroundColor: theme.fill, gap: 4 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {tone === 'busy' ? <Spinner size={14} /> : <StatusDot tone={tone} />}
         <Text style={{ flex: 1, minWidth: 0, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{view.title}</Text>
@@ -318,6 +318,7 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
   const [pending, setPending] = useState<Pending | null>(null);
   const lastPending = useRef<Pending | null>(null);
   const [gatewayError, setGatewayError] = useState<string | null>(null);
+  const [alreadyRunning, setAlreadyRunning] = useState(false);
   const [updateActionError, setUpdateActionError] = useState<string | null>(null);
   const [dashboardResult, setDashboardResult] = useState<DashboardResult | null>(null);
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
@@ -325,8 +326,14 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
   const alive = useRef(true);
   const busyRef = useRef(false);
   const statusBusy = useRef(false);
-  const loadSeq = useRef(0);
   const checkSeq = useRef(0);
+  const statusSeq = useRef(0);
+  const refreshStatus = useCallback(async () => {
+    const request = ++statusSeq.current;
+    const next = await api.fetchStatus();
+    if (alive.current && request === statusSeq.current) { setStatus(next); setStatusError(null); }
+    return next;
+  }, [api]);
 
   useEffect(() => {
     alive.current = true;
@@ -358,7 +365,7 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
     }
   }, [api]);
 
-  const loadExtended = useCallback(async (current: ServerSystemStatus, seq: number) => {
+  const loadExtended = useCallback(async (current: ServerSystemStatus) => {
     const support = serverSystemSupport(current);
     if (support.nano || support.old) {
       setStats(null); setStatsError(null);
@@ -373,36 +380,34 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
       const [statsResult, profilesResult] = await Promise.allSettled([
         api.fetchStats(), api.fetchActiveProfiles(),
       ]);
-      if (!alive.current || seq !== loadSeq.current) return;
+      if (!alive.current) return;
       if (statsResult.status === 'fulfilled') { setStats(statsResult.value); setStatsError(null); }
       else setStatsError(toSystemError(statsResult.reason));
       if (profilesResult.status === 'fulfilled') { setActiveProfiles(profilesResult.value); setProfilesError(null); }
       else setProfilesError(toSystemError(profilesResult.reason));
     } finally {
-      if (alive.current && seq === loadSeq.current) setExtLoading(false);
+      if (alive.current) setExtLoading(false);
     }
   }, [api, checkUpdates]);
 
   const reloadStatus = useCallback(async () => {
     if (statusBusy.current) return;
     statusBusy.current = true;
-    const seq = ++loadSeq.current;
     setStatusLoading(true);
     setStatusError(null);
     try {
-      const next = await api.fetchStatus();
-      if (!alive.current || seq !== loadSeq.current) return;
-      setStatus(next);
+      const next = await refreshStatus();
+      if (!alive.current) return;
       setStatusLoading(false);
-      await loadExtended(next, seq);
+      await loadExtended(next);
     } catch (error) {
-      if (!alive.current || seq !== loadSeq.current) return;
+      if (!alive.current) return;
       setStatusError(toSystemError(error));
     } finally {
       statusBusy.current = false;
-      if (alive.current && seq === loadSeq.current) setStatusLoading(false);
+      if (alive.current) setStatusLoading(false);
     }
-  }, [api, loadExtended]);
+  }, [refreshStatus, loadExtended]);
 
   // Initial load (and retry): status first; unsupported old / nano servers never call extended endpoints.
   useEffect(() => {
@@ -435,8 +440,7 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
         } else if (updating) {
           // Invalidate the old offer before enabling another update, even if the read fails.
           void checkUpdates();
-          const fresh = await api.fetchStatus();
-          if (alive.current && !cancelled) setStatus(fresh);
+          void refreshStatus().catch(error => { if (alive.current) setStatusError(toSystemError(error)); });
         }
       } catch (error) {
         if (cancelled || !alive.current) return;
@@ -446,7 +450,7 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
     };
     void tick();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [focused, appActive, busy, updateSnap.active, updateSnap.phase === 'cancelling', gatewaySnap.active, api, syncTracking, checkUpdates]);
+  }, [focused, appActive, busy, updateSnap.active, updateSnap.phase === 'cancelling', gatewaySnap.active, api, syncTracking, checkUpdates, refreshStatus]);
 
   // ---------------------------------------------------------------- guards / actions
   const begin = (kind: Exclude<Busy, null>): boolean => {
@@ -471,10 +475,8 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
       if (snap.state === 'offline' || snap.state === 'reconnecting') {
         await client.reconnect().catch(() => {});
       }
-      const next = await api.fetchStatus();
+      await refreshStatus();
       if (!alive.current) return;
-      setStatus(next);
-      setStatusError(null);
       setDashboardResult({ kind: 'done', text: '接続を確認しました' });
     } catch (error) {
       if (!alive.current) return;
@@ -490,10 +492,8 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
     const setError = kind === 'gateway' ? setGatewayError : setUpdateActionError;
     setError(null);
     try {
-      const fresh = await api.fetchStatus();
+      const fresh = await refreshStatus();
       if (!alive.current) return;
-      setStatus(fresh);
-      setStatusError(null);
       if (!serverSystemSupport(fresh).writable) return;
       let work: ActiveWork | null = null;
       try { work = await api.fetchActiveWork(); }
@@ -526,6 +526,7 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
       // No profile argument targets the dashboard whose sharing scope was just confirmed.
       const result = pending.kind === 'gateway' ? await api.restartGateway() : await api.startUpdate(pending.check);
       if (result.kind === 'blocked') setError('別の操作が実行中です。');
+      if (pending.kind === 'update') setAlreadyRunning('alreadyRunning' in result && result.alreadyRunning);
     } catch (error) {
       if (alive.current) setError(systemErrorMessage(error));
     } finally {
@@ -552,7 +553,8 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
     if (!begin('gateway-recheck')) return;
     setGatewayError(null);
     try {
-      await api.recheckGatewayTracking();
+      const latest = await api.recheckGatewayTracking();
+      if (alive.current && latest.systemStatus) setStatus(latest.systemStatus);
     } catch (error) {
       if (alive.current) setGatewayError(systemErrorMessage(error));
     } finally {
@@ -574,10 +576,9 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
     && (updateState === 'available' || updateState === 'rollback' || updateState === 'not-applicable');
   const updateView = updateTrackingView(updateSnap);
   const gatewayView = gatewayTrackingView(gatewaySnap);
-  const summary = updateSummaryText(check, updateState, status);
-  const externalCommand = updateSnap.phase === 'refused'
-    ? nonEmptyText(updateSnap.refusal?.update_command) ?? nonEmptyText(check?.update_command)
-    : updateState === 'not-applicable' ? nonEmptyText(check?.update_command) : null;
+  const summary = updateSnap.active ? null : updateSummaryText(check, updateState, status);
+  const externalCommand = updateState === 'not-applicable' ? nonEmptyText(check?.update_command)
+    : updateSnap.phase === 'refused' ? nonEmptyText(updateSnap.refusal?.update_command) : null;
   const profilesFallback = snap.profiles.map((row) => row.name);
   const appSignIn = snap.demo ? 'デモモード' : authMethod(snap) || '—';
   const blockedByModal = pending !== null;
@@ -696,8 +697,8 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
                 <KVList rows={[
                   { label: '状態', value: gatewayStateLabel(status) },
                   { label: 'モード', value: nonEmptyText(status.gateway_mode) ?? '—' },
-                  { label: 'アクティブなセッション', value: countLabel(status.active_sessions) },
-                  { label: 'アクティブなエージェント', value: countLabel(status.active_agents) },
+                  { label: '稼働セッション', value: countLabel(status.active_sessions) },
+                  { label: '稼働エージェント', value: countLabel(status.active_agents) },
                   { label: '共有プロファイル', value: sharedProfilesLabel(status) },
                 ]} />
                 <MainButton label="Gateway を再起動" icon="refresh-cw" tone="secondary" height={48}
@@ -708,7 +709,7 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
                 {gatewaySnap.phase === 'unconfirmed' ? (
                   <>
                     <MainButton label="Gateway の状態を再確認" icon="refresh-cw" tone="secondary" height={48}
-                      busy={busy === 'gateway-recheck'} disabled={busy !== null || blockedByModal}
+                      busy={busy === 'gateway-recheck'} disabled={busy !== null || blockedByModal || updateSnap.active}
                       onPress={() => { void recheckGateway(); }} style={{ marginTop: 10 }} />
                     <Note style={{ marginTop: 8 }}>再起動は送信せず、現在の状態だけを再確認します。</Note>
                   </>
@@ -718,9 +719,9 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
 
               <SectionCard icon="user-round" title="Runtime">
                 <KVList rows={[
-                  { label: 'アクティブなプロファイル', value: profilesPending ? '…' : nonEmptyText(activeProfiles?.active) ?? '—' },
-                  { label: '現在のプロファイル', value: profilesPending ? '…' : nonEmptyText(activeProfiles?.current) ?? '—' },
-                  { label: 'プロファイル', value: profilesLabel(status, profilesFallback) },
+                  { label: 'CLI の既定', value: profilesPending ? '…' : nonEmptyText(activeProfiles?.active) ?? '—' },
+                  { label: 'Dashboard の現在', value: profilesPending ? '…' : nonEmptyText(activeProfiles?.current) ?? '—' },
+                  { label: 'プロファイル一覧', value: profilesLabel(status, profilesFallback) },
                   { label: 'サインイン方式', value: appSignIn },
                 ]} />
                 {profilesError ? (
@@ -735,13 +736,13 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
                     : 'このサーバーは更新に対応していない旧版です。'} />
                 ) : (
                   <>
-                    {updateState === 'rollback' && nonEmptyText(check?.rollback_to) ? (
+                    {!updateSnap.active && nonEmptyText(check?.rollback_to) ? (
                       <Notice tone="warn" text={`このビルドは配布版より新しいため、更新すると ${nonEmptyText(check?.rollback_to)} に戻ります。`}
                         style={{ marginBottom: 10 }} />
                     ) : null}
                     {summary ? (
                       <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg }}>{summary}</Text>
-                    ) : !check && !checkError && !checking && !extLoading ? (
+                    ) : !check && !checkError && !checking && !extLoading && !updateSnap.active ? (
                       <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
                         更新情報はまだ確認していません。下の「更新を確認」で取得できます。
                       </Text>
@@ -752,20 +753,13 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
                     {externalCommand ? (
                       <View style={{ marginTop: 10 }}>
                         <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>サーバー上での更新コマンド</Text>
-                        <Text selectable style={{ marginTop: 5, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14, backgroundColor: theme.surface,
+                        <Text selectable style={{ marginTop: 5, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14, backgroundColor: theme.fill,
                           ...fontStyle('400', true), fontSize: 14, lineHeight: 22, color: theme.fg }}>{externalCommand}</Text>
                       </View>
                     ) : null}
-                    <MainButton label="更新を確認" icon="refresh-cw" tone="secondary" height={48}
-                      busy={checking} disabled={checkDisabled}
-                      onPress={() => { void checkUpdates(); }} style={{ marginTop: 14 }} />
-                    <MainButton label="Hermes を更新" icon="arrow-down" tone={canUpdate ? 'primary' : 'secondary'}
-                      height={48}
-                      busy={busy === 'update-start' || busy === 'update-prepare'} disabled={updateDisabled}
-                      onPress={() => { void prepare('update'); }} style={{ marginTop: 10 }} />
-                    {updateBlockedReason ? <Note style={{ marginTop: 8 }}>{updateBlockedReason}</Note> : null}
                     {updateSnap.phase !== 'idle' ? (
                       <>
+                        {alreadyRunning && updateSnap.active ? <Note>すでに実行中の更新を確認しています。</Note> : null}
                         <TrackingPanel view={updateView} />
                         {updateSnap.canCancel ? (
                           <MainButton label="更新をキャンセル" icon="x" tone="secondary" height={48}
@@ -775,6 +769,14 @@ export function ServerSystemScreen({ navigation }: RootScreenProps<'ServerSystem
                       </>
                     ) : null}
                     {updateActionError ? <Notice tone="error" text={updateActionError} style={{ marginTop: 10 }} /> : null}
+                    <MainButton label="更新を確認" icon="refresh-cw" tone="secondary" height={48}
+                      busy={checking} disabled={checkDisabled}
+                      onPress={() => { void checkUpdates(); }} style={{ marginTop: 14 }} />
+                    <MainButton label="Hermes を更新" icon="arrow-down" tone={canUpdate ? 'primary' : 'secondary'}
+                      height={48}
+                      busy={busy === 'update-start' || busy === 'update-prepare'} disabled={updateDisabled}
+                      onPress={() => { void prepare('update'); }} style={{ marginTop: 10 }} />
+                    {updateBlockedReason ? <Note style={{ marginTop: 8 }}>{updateBlockedReason}</Note> : null}
                   </>
                 )}
               </SectionCard>
